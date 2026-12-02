@@ -4,6 +4,23 @@ All notable changes to this project are documented here. The format is
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Security
+
+- **cross-spawn 7.1.2**, replacing 7.0.6, for GHSA-ghv9-86vm-4v8m (critical)
+  and GHSA-w3gc-668g-rf8f (high): on Windows, an argument passed to a batch file
+  could break out of its quoting and run a command. The shipped copy comes
+  through Excalidraw's `cross-env` and through node-llama-cpp.
+- **cmake-js is no longer installed with the app.** Its copy of node-tar was
+  affected by twenty node-tar advisories published on 2026-12-01 and
+  2026-12-02, and it goes with it. node-llama-cpp runs cmake-js only to compile
+  llama.cpp from source, which Nexus never does.
+- **node-tar 7.5.24** in the build toolchain, for GHSA-ph3c-p786-j4rp. The other
+  node-tar advisories are fixed only in tar 8, which electron-builder and
+  node-gyp do not accept yet. Their build-time copies read no untrusted archive
+  and are tolerated in the toolchain audit, each with its reason.
+
 ## [3.0.0] - 2026-10-24
 
 This release removes the first-run questionnaire, makes the account passcode

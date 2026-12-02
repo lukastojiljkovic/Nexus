@@ -30,6 +30,10 @@ allowBuilds:
   # binaries on Linux x64 only, and its Windows binaries ship in the package.
   # protobufjs's checks its dependants' version ranges, and tesseract.js's is a
   # donation message.
+  #
+  # node-llama-cpp's denial is also LOAD-BEARING since 2026-12-02: an override
+  # below takes cmake-js out of the tree, so a postinstall that fell back to
+  # compiling would now fail instead of building.
   node-llama-cpp: false
   onnxruntime-node: false
   protobufjs: false
@@ -152,7 +156,20 @@ overrides:
   # advisory was cut on a tree nothing here had touched. Retires when both
   # dependants' floors clear 7.5.20 — at which point ordinary resolution reaches
   # the patch on its own and this entry must come out.
-  tar@7: ^7.5.22
+  #
+  # 2026-12-02 — RAISED to 7.5.24 for GHSA-ph3c-p786-j4rp (high): a non-finite
+  # PAX size passes validation, drops entries on extraction and throws when the
+  # archive is packed again. Twenty node-tar advisories were published on
+  # 2026-12-01 and 2026-12-02, and this is the only one fixed on the 7.x line.
+  # The other nineteen, eighteen high and one moderate, are fixed in tar 8
+  # alone, and tar 8 is a different API: promises and web streams, where 7 has
+  # Node streams. Every dependant here (app-builder-lib, node-gyp, cmake-js)
+  # asks for `^7.5.x` and calls the 7 API, so an override to 8 would break them
+  # instead of patching them. The shipped copy is removed (the `cmake-js` entry
+  # below), and the build-time copies are tolerated in
+  # `.github/scripts/audit-toolchain.mjs`, which says why. Retires when both
+  # dependants' floors clear 7.5.23.
+  tar@7: ^7.5.24
   # GHSA-c83g-rgw3-j3cx — unbounded memory growth: the query cache never evicts,
   # so a process that resolves many distinct browserslist queries grows until it
   # is killed. And GHSA-73wf-gq98-2v4g — `normalizeStats` writes through an
@@ -306,6 +323,44 @@ overrides:
   # point ordinary resolution gets there and this entry must come out.
   simple-git: ^4.0.1
   "@simple-git/argv-parser": ^2.0.1
+  # GHSA-ghv9-86vm-4v8m (critical): on Windows, an argument passed to a batch
+  # file that is not an npm cmd-shim could break out of its quoting and run a
+  # command. SHIPPED by the audit's reckoning, through excalidraw > cross-env
+  # and through node-llama-cpp, and build-time through eslint and
+  # electron-builder. Every dependant asks for `^7.0.x`, which has admitted the
+  # fix since it was published, so this is `tar`'s mechanism: the lockfile's
+  # 7.0.6 still satisfies the range and is never re-resolved.
+  #
+  # The floor is 7.1.2, not the advisory's 7.1.0, for two reasons in upstream's
+  # release notes. 7.1.0's fix was incomplete: a command written with a space
+  # or a double quote could still reach a batch file with its arguments escaped
+  # for a program, and 7.1.1 closes that (GHSA-w3gc-668g-rf8f, high). And since
+  # 7.1.0 a batch file found on PATH saw the current directory as its own
+  # (upstream issue #203, Gradle's launcher), which 7.1.2 repairs. 8.x has named
+  # exports only, so `spawn.sync` is gone, and no dependant accepts it. Retires
+  # when the lockfile's own resolution reaches 7.1.2.
+  cross-spawn@7: ^7.1.2
+  # Twenty node-tar advisories published on 2026-12-01 and 2026-12-02 (see
+  # `tar@7` above), and nineteen are fixed in tar 8 alone, an API that nothing
+  # here can use. The SHIPPED copy came through node-llama-cpp > cmake-js, where
+  # this repository allows no exceptions, so it is removed, not excused: `-`
+  # takes cmake-js out of node-llama-cpp's dependencies, and its tar goes with
+  # it.
+  #
+  # cmake-js is the CMake driver node-llama-cpp uses to compile llama.cpp from
+  # source, and this app never does that. node-llama-cpp never imports
+  # cmake-js; it runs it only as `npm run cmake-js-llama` while compiling
+  # (`dist/bindings/utils/compileLLamaCpp.js`). `getLlama` is called with
+  # `build: "never"` (`assistant/runtime/llama.ts`), which turns that path off
+  # and throws `NoBinaryFoundError` instead, and `allowBuilds` above denies the
+  # postinstall that could compile. Both are now load-bearing for this entry.
+  #
+  # The key carries node-llama-cpp's exact version, like its patch, so a bump
+  # brings cmake-js back and the shipped audit asks the question again. The test
+  # of the rule is `pnpm why tar --prod`, which must print nothing. A plain
+  # `pnpm why tar` still lists the build-time copies. Retires when cmake-js
+  # depends on a patched tar, or node-llama-cpp stops depending on cmake-js.
+  "node-llama-cpp@3.22.1>cmake-js": "-"
 
 # One four-line patch, and it is a TYPES bug rather than a code one. 13.0.3
 # added an `exports` map whose `"."` is a bare `"./lib/index.js"` with no
