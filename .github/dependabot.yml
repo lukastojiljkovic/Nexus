@@ -41,6 +41,18 @@ updates:
       # views, which the crypto ports fail today. Lift when the runtime moves.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # Both carry a patch in `patchedDependencies` (pnpm-workspace.yaml), and a
+      # patch is keyed to the exact version it was written for. Dependabot
+      # cannot move the key or re-make the patch, so it can never bump either:
+      # every Monday run failed on them („leaves …@x in patchedDependencies
+      # without a package to apply to“), and the failure turned the whole run
+      # red. Bump both by hand, with the patch re-made and checked against the
+      # new version. This `ignore` also stops Dependabot's security updates for
+      # both, which would fail the same way; an advisory against either still
+      # raises its alert, and the shipped audit in `security.yml` still blocks
+      # on it, so a security fix for either is a hand bump too.
+      - dependency-name: "better-sqlite3-multiple-ciphers"
+      - dependency-name: "node-llama-cpp"
 
   - package-ecosystem: "github-actions"
     directory: "/"
