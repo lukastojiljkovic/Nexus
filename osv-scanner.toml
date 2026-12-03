@@ -1,12 +1,22 @@
 # Advisories osv-scanner (and OpenSSF Scorecard's Vulnerabilities check) should not count, each with its reason.
+# `ignoreUntil` makes the scanner raise every one of them again for review. The rule for a matching Dependabot alert:
+# dismiss it as tolerable risk with the entry's reason.
 #
-# Every entry is on `tar` 7, which reaches this tree only through app-builder-lib and node-gyp, at build time. It is
+# `tar` 7 entries. tar reaches this tree only through app-builder-lib and node-gyp, at build time. It is
 # not in the shipped app. Each advisory needs tar to read an archive that an attacker wrote, or to pack a file that an
 # attacker named, and here it packs this repository's own build output and unpacks electron-builder's tool archives,
 # each pinned by a SHA-256 in app-builder-lib. The fixes are in tar 8 alone, a different API that neither package
 # accepts. `.github/scripts/toolchain-allowlist.mjs` holds the same judgement for the Security workflow, and it lists
-# only the high ones, so the moderate GHSA-p96f-8xj2-g85p is here alone. The rule for a matching Dependabot alert:
-# dismiss it as tolerable risk with the same reason. `ignoreUntil` makes the scanner raise them again for review.
+# only the high ones, so the moderate GHSA-p96f-8xj2-g85p is here alone.
+#
+# `minimatch` entries, at the end of the file. The affected copies are 10.2.6 through app-builder-lib (`^10.2.5`, still
+# so in 26.18.0) and 9.0.9 through @electron/universal 2.0.3, which app-builder-lib pins: electron-builder's own, at
+# build time, not in the shipped app. GHSA-g3hv-75wg-m249 needs an attacker to choose the glob pattern, and both
+# packages match only patterns from this repository's packaging configuration and electron-builder's own defaults.
+# GHSA-c859-jr93-m5j4 is in `minimatch.escape()`, which neither calls. The fixes are in minimatch 11.0.1 and 11.0.8,
+# and neither package accepts minimatch 11. At each electron-builder bump, run `pnpm why minimatch`: the
+# GHSA-g3hv-75wg-m249 entry goes when no copy from 7.0.0 up to below 11.0.1 is left, and the GHSA-c859-jr93-m5j4 entry
+# when none from 7.4.0 up to below 11.0.8 is.
 
 [[IgnoredVulns]]
 id = "GHSA-mhqm-9wj8-w7r4"
@@ -102,3 +112,13 @@ reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; 
 id = "GHSA-p96f-8xj2-g85p"
 ignoreUntil = 2027-03-02T00:00:00Z
 reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-g3hv-75wg-m249"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "minimatch 10 via app-builder-lib and 9 via @electron/universal, build time only; not shipped; every glob pattern comes from the packaging configuration or electron-builder's defaults; fixed only in minimatch 11, which neither accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "minimatch 10 via app-builder-lib and 9 via @electron/universal, build time only; not shipped; neither calls minimatch.escape(); fixed only in minimatch 11.0.8, which neither accepts."
