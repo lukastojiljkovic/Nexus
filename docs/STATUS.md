@@ -1349,11 +1349,12 @@ away for being convenient.
   no longer reports fails the job as spent. `osv-scanner.toml` and the
   dependency review's `allow-ghsas` mirror the list, and
   `scripts/audit-toolchain.test.mjs` compares them. `osv-scanner.toml` alone
-  also tolerates two moderate minimatch advisories on the development and
-  build tools (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4), fixed only in
-  minimatch 11: at each bump of electron-builder, eslint or typescript-eslint,
-  check whether the new release accepts minimatch 11, and when one does, take
-  it and delete both entries. The audit's two halves were
+  also tolerates two moderate minimatch advisories (GHSA-g3hv-75wg-m249,
+  GHSA-c859-jr93-m5j4) on electron-builder's copies, 10.2.6 through
+  app-builder-lib and 9.0.9 through @electron/universal. Both are fixed only
+  in minimatch 11, which neither accepts: at each electron-builder bump, run
+  `pnpm why minimatch`, and when no copy from 7.0.0 up to below 11.0.8 is
+  left, delete both entries. The audit's two halves were
   consecutive steps of one job, so a failure in the first SKIPPED the second: on
   2026-09-09 a new `js-yaml` advisory ended the job and eight more on
   `@xmldom/xmldom` went unreported until both halves were run by hand

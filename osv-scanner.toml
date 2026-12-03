@@ -9,13 +9,13 @@
 # only the high ones, so the moderate GHSA-p96f-8xj2-g85p is here alone. The rule for a matching Dependabot alert:
 # dismiss it as tolerable risk with the same reason.
 #
-# `minimatch` entries, at the end of the file. minimatch 9.0.9 (through @electron/universal) and 10.2.6 (through
-# app-builder-lib, eslint, @eslint/config-array and @typescript-eslint/typescript-estree) are development and build
-# tools only; the shipped audit does not see them. GHSA-g3hv-75wg-m249 needs an attacker to choose the glob pattern,
-# and every pattern here is written in this repository's own configuration. GHSA-c859-jr93-m5j4 is in
-# `minimatch.escape()`, which none of these packages calls. Both are fixed only in minimatch 11, which none of them
-# accepts. Reopen when one of them does: at each bump of electron-builder, eslint or typescript-eslint, check whether
-# its new release accepts minimatch 11; if it does, take it and delete both entries.
+# `minimatch` entries, at the end of the file. The affected copies are 10.2.6 through app-builder-lib (`^10.2.5`, still
+# so in 26.18.0) and 9.0.9 through @electron/universal 2.0.3, which app-builder-lib pins: electron-builder's own, at
+# build time, not in the shipped app. GHSA-g3hv-75wg-m249 needs an attacker to choose the glob pattern, and both
+# packages match only patterns from this repository's packaging configuration and electron-builder's own defaults.
+# GHSA-c859-jr93-m5j4 is in `minimatch.escape()`, which neither calls. The fixes are in minimatch 11.0.1 and 11.0.8,
+# and neither package accepts minimatch 11. At each electron-builder bump, run `pnpm why minimatch`; when no copy
+# from 7.0.0 up to below 11.0.8 is left, delete both entries.
 
 [[IgnoredVulns]]
 id = "GHSA-mhqm-9wj8-w7r4"
@@ -115,9 +115,9 @@ reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; 
 [[IgnoredVulns]]
 id = "GHSA-g3hv-75wg-m249"
 ignoreUntil = 2027-03-02T00:00:00Z
-reason = "minimatch 9 and 10 via electron-builder and eslint, development and build only; not shipped; every glob pattern is the repository's own; fixed only in minimatch 11, which no dependant accepts. Reopen when one does."
+reason = "minimatch 10 via app-builder-lib and 9 via @electron/universal, build time only; not shipped; every glob pattern comes from the packaging configuration or electron-builder's defaults; fixed only in minimatch 11, which neither accepts."
 
 [[IgnoredVulns]]
 id = "GHSA-c859-jr93-m5j4"
 ignoreUntil = 2027-03-02T00:00:00Z
-reason = "minimatch 9 and 10 via electron-builder and eslint, development and build only; not shipped; no dependant calls minimatch.escape(); fixed only in minimatch 11, which no dependant accepts. Reopen when one does."
+reason = "minimatch 10 via app-builder-lib and 9 via @electron/universal, build time only; not shipped; neither calls minimatch.escape(); fixed only in minimatch 11.0.8, which neither accepts."
