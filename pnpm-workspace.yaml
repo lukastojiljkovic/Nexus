@@ -94,13 +94,21 @@ overrides:
   # confusion through an unclosed bracket. The subsystem finding above, a
   # sixth and seventh time.
   #
+  # 2026-12-02 — RAISED to 3.1.9 for FOUR more, published together on
+  # 2026-10-23 and all fixed by 3.1.9, the last 3.x release: GHSA-wjr9-j795-jxcr
+  # is host confusion again (an unchecked WHATWG host canonicalisation) and
+  # GHSA-w74x-v6f9-j3xg a scheme spoofed through percent-encoded decoding, both
+  # moderate; GHSA-333x-w4r6-6crp injects a scheme through an unescaped colon
+  # in a first segment and GHSA-xhq7-xmqj-769h normalises two different
+  # relative paths to one, both low.
+  #
   # `tar`'s and `browserslist`'s mechanism, not `nanoid`'s: ajv asks for
   # `^3.0.1` and has admitted every one of these releases since it was
   # published, so a clean install with no lockfile lands on the fix by itself.
-  # What does not move is the lockfile — 3.1.6 still satisfies `^3.0.1`, and a
+  # What does not move is the lockfile — 3.1.8 still satisfies `^3.0.1`, and a
   # resolved version that still satisfies its range is never re-resolved.
-  # Retires when the lockfile's own resolution reaches 3.1.7.
-  fast-uri@3: ^3.1.7
+  # Retires when the lockfile's own resolution reaches 3.1.9.
+  fast-uri@3: ^3.1.9
   # GHSA-5p4m-2wfm-xmqj — quadratic CPU in `!!omap` resolution. Reached BOTH
   # ways: `electron-updater` ships it (so the shipped audit sees it) and
   # `app-builder-lib` builds with it. Every dependant asks for `^4.1.0`, so
