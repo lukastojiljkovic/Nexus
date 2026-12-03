@@ -163,4 +163,44 @@ describe("the shipped third-party notices", () => {
     ).map((entry) => entry.id);
     expect(anonymous).toEqual([]);
   });
+
+  /**
+   * DC-153. These libraries compare objects by identity across module
+   * boundaries, so a second copy in the shipped tree fails at runtime while
+   * every type, lint and test still passes. three.js is how the class showed:
+   * dxf-viewer depends on `three: ^0.186.0`, below 1.0 a caret range stops at
+   * the next minor, so raising our own `three` to 0.187 left dxf-viewer on
+   * 0.186, and the Drawings page handed a `Color` from one copy to a viewer
+   * that tests `instanceof three.Color` against the other. The notices list
+   * the shipped tree with one entry per version, so a split shows up here. This
+   * asserts at most one version, not presence: a library that stops shipping
+   * is no finding. If this fails, align the two dependants' ranges; an
+   * override that pushes one copy outside its dependant's declared range is a
+   * second defect.
+   */
+  it("ships at most one version of each library that must be a single instance", () => {
+    const SINGLE_INSTANCE = new Set([
+      "three", // dxf-viewer's `instanceof three.Color`
+      "react", // hooks read one dispatcher
+      "react-dom",
+      "yjs", // `Yjs was already imported. This breaks constructor checks`
+      "prosemirror-model", // Tiptap's schema, nodes and steps by identity
+      "prosemirror-state",
+      "prosemirror-transform",
+      "prosemirror-view",
+      "@tiptap/core",
+      "@tiptap/pm",
+    ]);
+    const versions = new Map<string, Set<string>>();
+    for (const entry of LICENCE_PACKAGES) {
+      if (!SINGLE_INSTANCE.has(entry.name)) continue;
+      const seen = versions.get(entry.name) ?? new Set<string>();
+      seen.add(entry.version);
+      versions.set(entry.name, seen);
+    }
+    const split = [...versions]
+      .filter(([, seen]) => seen.size > 1)
+      .map(([name, seen]) => `${name}: ${[...seen].sort().join(", ")}`);
+    expect(split).toEqual([]);
+  });
 });
