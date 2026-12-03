@@ -936,6 +936,13 @@ and the app is finished where it is.**
   construction.** Dependabot cannot regenerate a generated artifact, so the
   third-party notices must be regenerated on the branch
   (`pnpm --filter @nexus/desktop licences`) and committed before the merge.
+- **Two patched packages are bumped by hand.** `better-sqlite3-multiple-ciphers`
+  and `node-llama-cpp` carry patches keyed to their exact versions
+  (`patchedDependencies` in `pnpm-workspace.yaml`), so `.github/dependabot.yml`
+  ignores both, security updates included. Check each for a new release when
+  the npm group arrives, and on every advisory against either: bump it on a
+  branch, re-make its patch against the new version, regenerate the notices
+  and run the full gate set.
 - **A Dependabot group bump is replaced, not rebased.** When the first fix was
   pushed, Dependabot closed that PR and opened a new one against the new
   `main` with more packages in it. Fix on the branch, push, and merge promptly;
