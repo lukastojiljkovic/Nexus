@@ -183,7 +183,6 @@ asarUnpack:
   # installed tree and names any line a dependency bump makes necessary.
   # `@reflink` is a scope because its native package differs per platform.
   - node_modules/@huggingface/jinja/**/*
-  - node_modules/@isaacs/fs-minipass/**/*
   - node_modules/@kwsites/file-exists/**/*
   - node_modules/@kwsites/promise-deferred/**/*
   - node_modules/@reflink/**/*
@@ -197,18 +196,15 @@ asarUnpack:
   - node_modules/bytes/**/*
   - node_modules/chalk/**/*
   - node_modules/chmodrp/**/*
-  - node_modules/chownr/**/*
   - node_modules/ci-info/**/*
   - node_modules/cli-cursor/**/*
   - node_modules/cli-spinners/**/*
   - node_modules/cliui/**/*
-  - node_modules/cmake-js/**/*
   - node_modules/color-convert/**/*
   - node_modules/color-name/**/*
   - node_modules/commander/**/*
   - node_modules/cross-spawn/**/*
   - node_modules/debug/**/*
-  - node_modules/deep-extend/**/*
   - node_modules/emoji-regex/**/*
   - node_modules/env-var/**/*
   - node_modules/escalade/**/*
@@ -220,7 +216,6 @@ asarUnpack:
   - node_modules/get-east-asian-width/**/*
   - node_modules/graceful-fs/**/*
   - node_modules/ignore/**/*
-  - node_modules/ini/**/*
   - node_modules/ipull/**/*
   - node_modules/is-fullwidth-code-point/**/*
   - node_modules/is-interactive/**/*
@@ -232,13 +227,9 @@ asarUnpack:
   - node_modules/log-symbols/**/*
   - node_modules/lowdb/**/*
   - node_modules/mimic-function/**/*
-  - node_modules/minimist/**/*
-  - node_modules/minipass/**/*
-  - node_modules/minizlib/**/*
   - node_modules/ms/**/*
   - node_modules/nanoid/**/*
   - node_modules/node-addon-api/**/*
-  - node_modules/node-api-headers/**/*
   - node_modules/onetime/**/*
   - node_modules/ora/**/*
   - node_modules/parse-ms/**/*
@@ -246,7 +237,6 @@ asarUnpack:
   - node_modules/pretty-bytes/**/*
   - node_modules/pretty-ms/**/*
   - node_modules/proper-lockfile/**/*
-  - node_modules/rc/**/*
   - node_modules/require-directory/**/*
   - node_modules/restore-cursor/**/*
   - node_modules/retry/**/*
@@ -262,15 +252,11 @@ asarUnpack:
   - node_modules/steno/**/*
   - node_modules/string-width/**/*
   - node_modules/strip-ansi/**/*
-  - node_modules/strip-json-comments/**/*
-  - node_modules/tar/**/*
   - node_modules/universalify/**/*
-  - node_modules/url-join/**/*
   - node_modules/validate-npm-package-name/**/*
   - node_modules/which/**/*
   - node_modules/wrap-ansi/**/*
   - node_modules/y18n/**/*
-  - node_modules/yallist/**/*
   - node_modules/yargs-parser/**/*
   - node_modules/yargs/**/*
   - node_modules/yoctocolors/**/*

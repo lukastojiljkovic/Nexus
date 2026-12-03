@@ -13,50 +13,16 @@
  * including the shipped-dependency one. An allow-list here cannot reach that
  * scan, which is the whole point.
  *
- * SEC-SC-04 makes the dependency scan a blocking gate; SEC-VER-03 sets the bar
- * it blocks at — "any known-exploitable dependency vulnerability". Deciding
- * that a given advisory is not exploitable in this repo is a human judgement,
- * so each entry below has to carry the reasoning and the condition that ends
- * it. An entry that stops matching is itself a failure: upstream has moved and
- * the excuse must go, rather than sit here forever unread.
+ * The allow-list, the reasoning behind each entry and the rules that apply it
+ * are in `toolchain-allowlist.mjs`. This file only runs the audit and reports,
+ * and it runs whenever it is loaded: nothing here asks whether it is the entry
+ * point, because a wrong answer to that would pass the job without an audit.
  */
 
 import { exec } from "node:child_process";
 import { promisify } from "node:util";
 
-const MINIMUM_SEVERITY = ["high", "critical"];
-
-/** Advisories this scan tolerates, each with why it is not exploitable here and what retires it. */
-/**
- * Advisories this scan tolerates, each with why it is not exploitable here and
- * what retires it.
- *
- * **Empty on 2026-08-07, and that is the healthy state.** The one entry it
- * carried — `GHSA-mh99-v99m-4gvg` on `brace-expansion` — argued that the fix
- * had shipped on 5.x alone and could therefore never reach the 1.x/2.x lines
- * `minimatch@3` and `minimatch@5/9` accept. Upstream has since backported it
- * (1.1.18, 2.1.4), the overrides in `pnpm-workspace.yaml` moved past it, and
- * the advisory stopped appearing at all — at which point this script failed the
- * job on the SPENT allowance rather than letting the excuse sit here unread,
- * which is exactly what it was built to do.
- *
- * **One entry since 2026-10-05**, for an advisory with no fix to move to.
- */
-const ALLOWED = [
-  {
-    // max-stale can serve a SHARED cache's security-zeroed entry, Set-Cookie
-    // and all, to another user. Build-time only: electron-builder >
-    // app-builder-lib > @electron/get > got > cacheable-request, the cache in
-    // front of the Electron download on the build machine. That cache has one
-    // user and holds a public binary with no cookie to leak. 4.3.0, published
-    // after the advisory, falls outside its range without touching the
-    // max-stale path, so overriding to it would silence the scan and change
-    // nothing it warns about.
-    ghsa: "GHSA-ch52-4w7c-c8xp",
-    package: "http-cache-semantics",
-    retireWhen: "a release fixes max-stale handling, or @electron/get stops using got",
-  },
-];
+import { advisoriesOf, judge } from "./toolchain-allowlist.mjs";
 
 /** Runs the audit and returns its JSON report. A non-zero exit is expected whenever findings exist. */
 async function runAudit() {
@@ -75,41 +41,26 @@ async function runAudit() {
   return JSON.parse(stdout);
 }
 
-const report = await runAudit();
-const advisories = Object.values(report.advisories ?? {});
+const { tolerated, blocking, stale } = judge(advisoriesOf(await runAudit()));
 
-const blocking = [];
-const matched = new Set();
-
-for (const advisory of advisories) {
-  if (!MINIMUM_SEVERITY.includes(advisory.severity)) continue;
-  const id = advisory.github_advisory_id;
-  const allowance = ALLOWED.find((entry) => entry.ghsa === id);
-  if (allowance) {
-    matched.add(id);
-    console.log(`· tolerated  ${id}  ${advisory.module_name}  — ${allowance.retireWhen}`);
-    continue;
-  }
-  blocking.push(advisory);
+for (const { advisory, allowance } of tolerated) {
+  console.log(`· tolerated  ${advisory.github_advisory_id}  ${advisory.module_name}  — ${allowance.retireWhen}`);
 }
-
-for (const advisory of blocking) {
+for (const { advisory, reason } of blocking) {
   console.error(
     `::error::${advisory.severity} in ${advisory.module_name} ` +
-      `(${advisory.vulnerable_versions}) — ${advisory.github_advisory_id}: ${advisory.title}`,
+      `(${advisory.vulnerable_versions}) — ${advisory.github_advisory_id}: ${advisory.title} — ${reason}`,
   );
 }
-
-const stale = ALLOWED.filter((entry) => !matched.has(entry.ghsa));
 for (const entry of stale) {
   console.error(
     `::error::${entry.ghsa} (${entry.package}) no longer appears in the audit. ` +
-      `Its allowance in .github/scripts/audit-toolchain.mjs is spent — delete it.`,
+      `Its allowance in .github/scripts/toolchain-allowlist.mjs is spent — delete it.`,
   );
 }
 
 if (blocking.length > 0 || stale.length > 0) process.exit(1);
 
 console.log(
-  `Build toolchain: no blocking advisories (${matched.size} tolerated, each documented in this script).`,
+  `Build toolchain: no blocking advisories (${tolerated.length} tolerated, each documented in toolchain-allowlist.mjs).`,
 );

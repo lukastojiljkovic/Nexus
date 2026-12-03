@@ -44,6 +44,23 @@ jobs:
           # `low` — that is the gate for what reaches a user, and this one is
           # for what a contributor is about to add.
           fail-on-severity: high
+          # The build-toolchain allowances of `.github/scripts/toolchain-allowlist.mjs`,
+          # and nothing else: since 2026-12-02 the high node-tar advisories that
+          # are fixed only in tar 8, on the copy app-builder-lib and node-gyp
+          # bring in at build time. That module holds the reasoning, and the
+          # required `Dependency audit` check that applies it is the stricter
+          # gate: it also checks the package, the dependants a path runs
+          # through, and the fix upstream names. This list only keeps a change
+          # of the tolerated copy, such as a tar 7 patch release, from failing
+          # here on a judgement already made there.
+          # `scripts/audit-toolchain.test.mjs` fails when the two lists differ.
+          allow-ghsas: >-
+            GHSA-mhqm-9wj8-w7r4, GHSA-jmj2-9c5q-vw73, GHSA-hqgx-p3r3-2cfg,
+            GHSA-gvrf-jx37-rjv5, GHSA-6wwr-g865-f46r, GHSA-4pf9-5fpx-xmr6,
+            GHSA-3wwj-8j6r-q339, GHSA-wpwg-r92p-fjjh, GHSA-rgjp-p5j7-w36x,
+            GHSA-qv2w-fc3h-pm27, GHSA-ffhw-4r4q-5cwv, GHSA-mpg7-vg3p-wc3m,
+            GHSA-25mm-r35j-6hgm, GHSA-98v3-7xjr-fg83, GHSA-72fp-85cc-g945,
+            GHSA-7c32-79xj-j3jp, GHSA-xm6h-2993-3ch9, GHSA-9hmx-4f52-v64x
           # Nexus is Apache-2.0. These are the licences that cannot be combined
           # with it in a distributed binary, or that restrict commercial use.
           # Deliberately NOT a blanket "only allow a list": a permissive licence

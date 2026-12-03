@@ -1,15 +1,104 @@
 # Advisories osv-scanner (and OpenSSF Scorecard's Vulnerabilities check) should not count, each with its reason.
 #
-# Both packages are reached only through @electron/get, the install-time downloader of the Electron binary. They
-# never ship in the app and never run in it, and no patched version exists upstream. The matching Dependabot alerts
-# are dismissed as tolerable risk with the same reason. `ignoreUntil` makes the scanner raise them again for review.
+# Every entry is on `tar` 7, which reaches this tree only through app-builder-lib and node-gyp, at build time. It is
+# not in the shipped app. Each advisory needs tar to read an archive that an attacker wrote, or to pack a file that an
+# attacker named, and here it packs this repository's own build output and unpacks electron-builder's tool archives,
+# each pinned by a SHA-256 in app-builder-lib. The fixes are in tar 8 alone, a different API that neither package
+# accepts. `.github/scripts/toolchain-allowlist.mjs` holds the same judgement for the Security workflow, and it lists
+# only the high ones, so the moderate GHSA-p96f-8xj2-g85p is here alone. The rule for a matching Dependabot alert:
+# dismiss it as tolerable risk with the same reason. `ignoreUntil` makes the scanner raise them again for review.
 
 [[IgnoredVulns]]
-id = "GHSA-ch52-4w7c-c8xp"
-ignoreUntil = 2027-04-07T00:00:00Z
-reason = "http-cache-semantics via @electron/get (got -> cacheable-request), install time only; not shipped; no patched version upstream."
+id = "GHSA-mhqm-9wj8-w7r4"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."
 
 [[IgnoredVulns]]
-id = "GHSA-hp3w-g68c-fv3c"
-ignoreUntil = 2027-04-07T00:00:00Z
-reason = "sprintf-js via @electron/get (global-agent -> roarr), install time only; not shipped; no patched version upstream."
+id = "GHSA-jmj2-9c5q-vw73"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-hqgx-p3r3-2cfg"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-gvrf-jx37-rjv5"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-6wwr-g865-f46r"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-4pf9-5fpx-xmr6"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-3wwj-8j6r-q339"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-wpwg-r92p-fjjh"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-rgjp-p5j7-w36x"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-qv2w-fc3h-pm27"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-ffhw-4r4q-5cwv"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-mpg7-vg3p-wc3m"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive and packs no untrusted file name; fixed only in tar 8, which neither accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-25mm-r35j-6hgm"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-98v3-7xjr-fg83"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-72fp-85cc-g945"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-7c32-79xj-j3jp"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-xm6h-2993-3ch9"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-9hmx-4f52-v64x"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-p96f-8xj2-g85p"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."
