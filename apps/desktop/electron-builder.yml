@@ -276,7 +276,7 @@ npmRebuild: false
 # Electron fuses
 # ---------------------------------------------------------------------------
 # Flipped at packaging time by electron-builder's `electronFuses` option
-# (supported since 24.8; this project is on 26.15.3), which drives
+# (supported since 24.8; this project is on 26.x), which drives
 # `@electron/fuses`. A fuse is a byte in the executable that Electron reads
 # before any application code runs, so these are the switches that still hold
 # if the main process is compromised or replaced. They are applied right
