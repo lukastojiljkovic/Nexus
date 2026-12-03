@@ -23,6 +23,10 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **fast-uri 3.1.9** in the build toolchain, replacing 3.1.8, for
   GHSA-wjr9-j795-jxcr, GHSA-w74x-v6f9-j3xg, GHSA-333x-w4r6-6crp and
   GHSA-xhq7-xmqj-769h. It is reached only through electron-builder's ajv.
+- **minimatch 11** for eslint and typescript-eslint, for GHSA-g3hv-75wg-m249
+  and GHSA-c859-jr93-m5j4. electron-builder's own copies, 10.2.6 and 9.0.9, are
+  fixed only in minimatch 11, which it does not accept yet. They run at build
+  time only and are tolerated in the scanner settings, each with its reason.
 
 ## [3.0.0] - 2026-10-24
 

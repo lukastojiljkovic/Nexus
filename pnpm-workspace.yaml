@@ -117,7 +117,7 @@ overrides:
   # `app-builder-lib` builds with it. Every dependant asks for `^4.1.0`, so
   # ordinary resolution reaches 4.3.1 on its own — the entry exists because the
   # two halves of the tree otherwise settle on one shared 4.3.0 and the build
-  # half keeps it there. Retires when nothing resolves below 4.3.1.
+  # half keeps it there.
   #
   # 2026-09-09 — RAISED to 4.3.2 for a SECOND advisory cut on the same feature:
   # GHSA-2883-xcg3-v3hh, where `maxTotalMergeKeys` does not bound CPU for EMPTY
