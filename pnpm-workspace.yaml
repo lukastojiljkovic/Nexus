@@ -153,9 +153,7 @@ overrides:
   # itself. What does not move is the lockfile: `pnpm update tar -r`, and the
   # same with `--depth Infinity`, both leave 7.5.19 exactly where it is, because
   # a resolved version that still satisfies its range is never re-resolved. The
-  # advisory was cut on a tree nothing here had touched. Retires when both
-  # dependants' floors clear 7.5.20 — at which point ordinary resolution reaches
-  # the patch on its own and this entry must come out.
+  # advisory was cut on a tree nothing here had touched.
   #
   # 2026-12-02 — RAISED to 7.5.24 for GHSA-ph3c-p786-j4rp (high): a non-finite
   # PAX size passes validation, drops entries on extraction and throws when the
@@ -163,12 +161,14 @@ overrides:
   # 2026-12-01 and 2026-12-02, and this is the only one fixed on the 7.x line.
   # The other nineteen, eighteen high and one moderate, are fixed in tar 8
   # alone, and tar 8 is a different API: promises and web streams, where 7 has
-  # Node streams. Every dependant here (app-builder-lib, node-gyp, cmake-js)
-  # asks for `^7.5.x` and calls the 7 API, so an override to 8 would break them
-  # instead of patching them. The shipped copy is removed (the `cmake-js` entry
-  # below), and the build-time copies are tolerated in
-  # `.github/scripts/audit-toolchain.mjs`, which says why. Retires when both
-  # dependants' floors clear 7.5.23.
+  # Node streams. Both dependants (app-builder-lib, node-gyp) ask for `^7.5.x`
+  # and call the 7 API, so an override to 8 would break them instead of
+  # patching them. The shipped copy, through node-llama-cpp > cmake-js, is
+  # removed (the `cmake-js` entry below), and the build-time copies are
+  # tolerated in `.github/scripts/toolchain-allowlist.mjs`, which says why.
+  #
+  # Retires when both dependants' floors reach 7.5.24, at which point ordinary
+  # resolution reaches the patch on its own and this entry must come out.
   tar@7: ^7.5.24
   # GHSA-c83g-rgw3-j3cx — unbounded memory growth: the query cache never evicts,
   # so a process that resolves many distinct browserslist queries grows until it
@@ -395,5 +395,5 @@ patchedDependencies:
 # a toolchain-only excuse would silently cover a shipped dependency the day one
 # grew the same advisory — and a gate taught to stay quiet stays quiet the next
 # time too, about something nobody chose to tolerate. The toolchain scan keeps
-# its allow-list in .github/scripts/audit-toolchain.mjs, where it covers that
+# its allow-list in .github/scripts/toolchain-allowlist.mjs, where it covers that
 # scan alone, each entry carrying its reasoning and its expiry.

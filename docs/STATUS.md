@@ -1340,7 +1340,15 @@ away for being convenient.
   „Shipped dependencies" is `pnpm audit --prod --audit-level low` with no
   exceptions of any kind; „Build toolchain" is
   `.github/scripts/audit-toolchain.mjs`, which blocks on every high and critical
-  and whose allow-list is currently empty — the healthy state. They were
+  that its allow-list (`.github/scripts/toolchain-allowlist.mjs`, with the
+  reasoning) does not name. Since 2026-12-02 the list holds the
+  eighteen high node-tar advisories fixed only in tar 8, on the build-time copy
+  app-builder-lib and node-gyp bring in; the shipped copy was removed instead.
+  An entry matches only on its package, reached only through the dependants it
+  names, with the fix upstream named when it was judged, and an entry the audit
+  no longer reports fails the job as spent. `osv-scanner.toml` and the
+  dependency review's `allow-ghsas` mirror the list, and
+  `scripts/audit-toolchain.test.mjs` compares them. They were
   consecutive steps of one job, so a failure in the first SKIPPED the second: on
   2026-09-09 a new `js-yaml` advisory ended the job and eight more on
   `@xmldom/xmldom` went unreported until both halves were run by hand
