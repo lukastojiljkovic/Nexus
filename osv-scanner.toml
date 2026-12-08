@@ -109,6 +109,21 @@ ignoreUntil = 2027-03-02T00:00:00Z
 reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."
 
 [[IgnoredVulns]]
+id = "GHSA-9239-v992-p74f"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-5qxq-cgm8-6j7r"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."
+
+[[IgnoredVulns]]
+id = "GHSA-343g-5v7x-x325"
+ignoreUntil = 2027-03-02T00:00:00Z
+reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."
+
+[[IgnoredVulns]]
 id = "GHSA-p96f-8xj2-g85p"
 ignoreUntil = 2027-03-02T00:00:00Z
 reason = "tar 7 via app-builder-lib and node-gyp, build time only; not shipped; reads no untrusted archive; fixed only in tar 8, which neither accepts."

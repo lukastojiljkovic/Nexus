@@ -1368,8 +1368,8 @@ away for being convenient.
   exceptions of any kind; „Build toolchain" is
   `.github/scripts/audit-toolchain.mjs`, which blocks on every high and critical
   that its allow-list (`.github/scripts/toolchain-allowlist.mjs`, with the
-  reasoning) does not name. Since 2026-12-02 the list holds the
-  eighteen high node-tar advisories fixed only in tar 8, on the build-time copy
+  reasoning) does not name. Since 2026-12-08 the list holds the
+  twenty-one high node-tar advisories fixed only in tar 8, on the build-time copy
   app-builder-lib and node-gyp bring in; the shipped copy was removed instead.
   An entry matches only on its package, reached only through the dependants it
   names, with the fix upstream named when it was judged, and an entry the audit

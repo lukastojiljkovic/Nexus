@@ -56,10 +56,11 @@ const tar = (ghsa, patched = ">=8.0.0") => ({ ghsa, package: "tar", via: TAR_VIA
  * it on 2026-10-28, the audit stopped reporting it, and the job failed on the
  * spent allowance a second time. It was deleted on 2026-12-02.
  *
- * **Eighteen entries since 2026-12-02, all on `tar`, and they are one
+ * **Twenty-one entries since 2026-12-08, all on `tar`, and they are one
  * judgement.** Nineteen node-tar advisories published on 2026-12-01 and
- * 2026-12-02 have no fix on the 7.x line. Eighteen are high and are listed
- * below; the nineteenth is moderate, which is under this scan's bar. Their
+ * 2026-12-02, and three more on 2026-12-05 and 2026-12-07, have no fix on the
+ * 7.x line. Twenty-one are high and are listed below; the remaining one is
+ * moderate, which is under this scan's bar. Their
  * fixes are in tar 8 alone (8.0.2 for GHSA-7c32-79xj-j3jp, 8.0.0 for the
  * rest), and tar 8 is a different API: promises and web streams, where 7 has
  * Node streams. Both packages that bring tar into this tree, app-builder-lib
@@ -117,6 +118,12 @@ export const ALLOWED = [
   tar("GHSA-7c32-79xj-j3jp", ">=8.0.2"),
   tar("GHSA-xm6h-2993-3ch9"),
   tar("GHSA-9hmx-4f52-v64x"),
+  // The same, published later: a compressed archive inflates past
+  // `maxDecompressionRatio` before the check runs, and a link target nested
+  // deep enough makes the path reservations quadratic.
+  tar("GHSA-9239-v992-p74f"),
+  tar("GHSA-5qxq-cgm8-6j7r"),
+  tar("GHSA-343g-5v7x-x325"),
 ];
 
 /** The package that depends on the last one in an audit path such as `a>b>tar`. */
