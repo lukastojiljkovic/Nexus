@@ -20,6 +20,11 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
+- **DOMPurify 3.5.1**, the sanitiser between a diagram's Mermaid source and
+  the window, replacing 3.4.17, for GHSA-hrxw-jjj6-2g2j (high) and
+  GHSA-qm7q-q8h9-jg8q (moderate): in its SAFE_FOR_TEMPLATES mode, which is
+  off in Mermaid's defaults, sanitised output could put a template expression
+  back together when it was parsed again.
 - **cross-spawn 7.1.2**, replacing 7.0.6, for GHSA-ghv9-86vm-4v8m (critical)
   and GHSA-w3gc-668g-rf8f (high): on Windows, an argument passed to a batch file
   could break out of its quoting and run a command. The shipped copy comes

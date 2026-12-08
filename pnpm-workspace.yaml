@@ -250,7 +250,14 @@ overrides:
   # surviving in shadow-root content; and GHSA-c6gr-qvv4-5v3f (low), a skipped
   # SMIL `href` guard under XHTML parsing. Retires when mermaid's own range
   # reaches 3.4.17.
-  dompurify: ^3.4.17
+  #
+  # 2026-12-08 — RAISED to 3.5.0 for two more SAFE_FOR_TEMPLATES bypasses, in
+  # which sanitised output reassembles a template expression when it is
+  # parsed again: GHSA-qm7q-q8h9-jg8q (moderate, fixed in 3.4.18) and
+  # GHSA-hrxw-jjj6-2g2j (high, nested `<form>`, fixed in 3.5.0 alone; upstream
+  # says there will be no further 3.4.x). Retires when mermaid's own range
+  # reaches 3.5.0.
+  dompurify: ^3.5.0
   # GHSA-r5fr-rjxr-66jc / -f23m-r3pf-42rh / -xxjr-mmjv-4gpg — prototype
   # pollution in `_.unset`/`_.omit` via array paths. SHIPPED, through
   # excalidraw > mermaid-to-excalidraw > @mermaid-js/parser > langium >
