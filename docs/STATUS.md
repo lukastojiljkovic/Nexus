@@ -943,6 +943,26 @@ and the app is finished where it is.**
   the npm group arrives, and on every advisory against either: bump it on a
   branch, re-make its patch against the new version, regenerate the notices
   and run the full gate set.
+- **three.js follows dxf-viewer's minor.** dxf-viewer depends on `three` and
+  `@types/three` at `^0.186.0`, which stops before 0.187, so a newer `three`
+  of our own would ship a second copy beside dxf-viewer's. `.github/dependabot.yml`
+  ignores their minor and major version updates; patches still come, and so
+  does a security update, which must then be matched with dxf-viewer by hand.
+  When dxf-viewer's range takes the next minor, lift both entries and bump them
+  with dxf-viewer. A split in either direction fails the single-instance test
+  in `licences.test.ts` ([DC-153](defect-classes.md#dc-153)).
+- **The translator's language guess leans on a bug in eld 2.1.0.** `detect.ts`
+  trusts eld when `isReliable()` says so and asks franc otherwise. eld 2.1.0's
+  reliability check compared the top score with the runner-up's language index
+  rather than its score, so its check for a 0.01 gap between the two best
+  scores almost never failed; 2.1.1 fixes that, and then „Добрий день, де
+  знаходиться вокзал?“ (uk 0.837, ru 0.828) goes to franc, which answers
+  Russian. eld is pinned to 2.1.0 and ignored by Dependabot until `detect.ts`
+  decides what a near-tie between eld's two best means (for example, keep eld's
+  order when franc names eld's runner-up); then bump eld and lift the ignore.
+  The ignore stops security updates too, so check eld for a new release when
+  the npm group arrives, and on an advisory against it make that decision and
+  bump by hand.
 - **A Dependabot group bump is replaced, not rebased.** When the first fix was
   pushed, Dependabot closed that PR and opened a new one against the new
   `main` with more packages in it. Fix on the branch, push, and merge promptly;

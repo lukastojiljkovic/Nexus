@@ -1,6 +1,6 @@
 # The defect-class ledger
 
-**One hundred and fifty-two recurring failure shapes, each recorded the first
+**One hundred and fifty-three recurring failure shapes, each recorded the first
 time it was recognised.** Opened 2026-08-07 on the founder's rule that *a reported bug is a
 sample and never an incident* — so the entry here is never the bug, it is the
 **rule that was wrong**, written so the next instance is something we spot
@@ -15,7 +15,7 @@ rather than something we discover.
 >
 > **How many of them are executable is not the gate count, and the arithmetic is
 > worth stating because it does not match — and is not meant to.** There are
-> **thirty** `check:` scripts and **one hundred and fifty-two** classes
+> **thirty** `check:` scripts and **one hundred and fifty-three** classes
 > below, and neither number is the other's inverse. `check:contrast` answers no
 > class at all, because it came from a design rule rather than from an observed
 > failure; `check:controls` answers TWO, [[DC-98]]'s native control that skips
@@ -43,7 +43,9 @@ rather than something we discover.
 > complete" and not „there is no second one"; and [[DC-149]]'s is a source scan
 > in `openEditors.test.ts`, because the rule is about WHICH MODULES construct a
 > write-behind, and that is a statement about the renderer's own sources and not
-> about how any one of them behaves. A
+> about how any one of them behaves; and [[DC-153]]'s is a test over the
+> generated notices in `licences.test.ts`, because they already list the shipped
+> tree one entry per version and `check:licences` keeps them current. A
 > class that can be made executable should be: a rule nobody can forget beats a
 > rule everybody has read — and „executable“ is the requirement, „one more
 > `check:` script“ only the usual way of meeting it.
@@ -231,6 +233,7 @@ file, and the class numbers are permanent: they are never reused.
 | [DC-150](#dc-150) | a local scheme treated as readable by a packaged page because its handler exists, without the cross-origin privileges and policy the browser actually checks. |
 | [DC-151](#dc-151) | a pack producer and its reader sharing a layout name while disagreeing about the runtime type or vocabulary of a field. |
 | [DC-152](#dc-152) | one shared metadata cluster rendered in two card shapes while only one container supplied the wrapping rule. |
+| [DC-153](#dc-153) | a direct dependency bumped past the range a dependant pins, so a library that must be one instance ships twice. |
 
 ---
 
@@ -6352,6 +6355,38 @@ rule as the Cards container.
 cluster before the rule and is the regression check after it.
 
 *Related:* [[DC-109]] (a rule copied beside a generated set fails by omission).
+
+<a name="dc-153"></a>
+
+**DC-153 — a direct dependency bumped past the range a dependant pins, so a
+library that must be one instance ships twice (2026-12-03).** Dependabot's
+minor-and-patch group raised `three` to `^0.187.0`. dxf-viewer 1.0.51 depends
+on `three: ^0.186.0`, and below 1.0 a caret range stops at the next minor, so
+pnpm kept 0.186.1 for dxf-viewer beside our 0.187.0. The Drawings page builds
+its `Color` from one copy and hands it to a viewer that tests
+`instanceof three.Color` against the other. Every gate the group had to pass
+was green or never reached: the types resolve, nothing lints, and a single
+`instanceof` miss falls back without an error.
+
+*Root cause, as the rule that was wrong:* a version bump was judged by our own
+range, not by the ranges of the packages that share the library with us. For a
+library that compares objects by identity (three.js, React, Yjs, ProseMirror,
+Tiptap), two versions in the shipped tree are two instances, whatever each
+range allows.
+
+*Fix:* `three` and `@types/three` go back to dxf-viewer's line, and
+`.github/dependabot.yml` ignores their minor and major version updates until
+dxf-viewer's own range moves.
+
+*Executable:* `apps/desktop/src/renderer/src/licences.test.ts`, „ships at most
+one version of each library that must be a single instance“. The notices are
+the shipped tree, one entry per version, and `check:licences` makes every
+packaged bump regenerate them, so a split in either direction fails there. That
+covers a bump of ours, a security update, and a dxf-viewer release that moves
+first.
+
+*Related:* [[DC-12]] (two constants kept in step are two constants, and one
+will be bumped alone).
 
 **Still open in C, and the only part of it that is:** item 14 (Tasks' capture
 form — its four bare selects are fixed, see DC-05), item 15 (Focus's two side-by-side primaries,

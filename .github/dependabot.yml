@@ -53,6 +53,33 @@ updates:
       # on it, so a security fix for either is a hand bump too.
       - dependency-name: "better-sqlite3-multiple-ciphers"
       - dependency-name: "node-llama-cpp"
+      # three.js stays on the minor dxf-viewer asks for. dxf-viewer depends on
+      # `three: ^0.186.0` and `@types/three: ^0.186.0`, and below 1.0 a caret
+      # range stops at the next minor, so moving our own `three` to 0.187 does
+      # not move dxf-viewer's: the lockfile keeps 0.186 for it, the renderer
+      # ships two copies of three.js, and the Drawings page hands a `Color` from
+      # one copy to a viewer built on the other. Lift both entries when
+      # dxf-viewer's own range takes the next minor, and bump with it. Patch
+      # releases still come through. `update-types` limits version updates
+      # only: a security update to a new minor is still opened, and it splits
+      # three.js the same way. Either split, ours or one from a dxf-viewer
+      # release that moves first, fails the single-instance test in
+      # `apps/desktop/src/renderer/src/licences.test.ts` (DC-153).
+      - dependency-name: "three"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "@types/three"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      # eld stays on 2.1.0 (an exact pin) for the translator's language guess.
+      # 2.1.1 fixes `isReliable()`: 2.1.0 compared the top score with the
+      # runner-up's language index instead of its score, so the check for a
+      # 0.01 gap between the two best scores almost never failed. With the
+      # check real, a short Ukrainian
+      # sentence (uk 0.837, ru 0.828) is unreliable, `detect.ts` falls back to
+      # franc, and franc reads it as Russian (`detect.test.ts`). The detector
+      # has to decide how to treat a near-tie between eld's two best before eld
+      # moves; lift this entry then. Like the two patched packages above, this
+      # `ignore` also stops security updates for eld.
+      - dependency-name: "eld"
 
   - package-ecosystem: "github-actions"
     directory: "/"
