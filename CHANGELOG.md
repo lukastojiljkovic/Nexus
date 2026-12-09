@@ -8,8 +8,8 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- **Electron 44.11.6**, from 44.9.3.
-- **Updated libraries:** the Tiptap editor 3.35.1, MapLibre GL 6.20.0,
+- **Electron 44.12.1**, from 44.9.3.
+- **Updated libraries:** the Tiptap editor 3.35.1, MapLibre GL 6.21.0,
   dxf-viewer 1.0.51, mathjs 15.3.0, KaTeX 0.19.1, Transformers.js 4.3.2,
   sharp 0.35.6, hash-wasm 4.13.0 (the Argon2id behind the passcode and the
   Recovery Kit) and pbf 5.2.1. three.js stays on 0.186, the line dxf-viewer
