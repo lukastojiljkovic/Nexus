@@ -34,12 +34,20 @@ env:
 # holds a `CLOUDFLARE_API_TOKEN` or a Supabase key: at that point a third-party
 # action is a path to the production credentials, and the rule is that the
 # deploy workflow uses NO third-party action at all.
+#
+# EVERY CHECKOUT SETS `persist-credentials: false`, in every workflow. By
+# default the job's token stays in the git configuration after the checkout,
+# where every later step can read it, `pnpm install` and its packages included.
+# Nothing here pushes, so nothing needs it there.
+# `scripts/ci-workflow.test.mjs` holds both rules.
 
 jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # pnpm version is read from the root package.json "packageManager" field.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -387,7 +395,9 @@ jobs:
   database:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # The CLI is a pinned VERSION with a pinned DIGEST. Until 2026-08-31 it was
       # `latest`, and each CLI release pins its own set of Docker image tags for
