@@ -1458,6 +1458,40 @@ describe("the stage 2 archive members", () => {
     expect(target.listPlans()).toHaveLength(2);
   });
 
+  it("carries a visit and a plan whose venue was deleted without the link, and restores a 3.0.0 backup that kept it", () => {
+    const source = store();
+    const visit = source.createVisit(
+      { kind: "museum", title: "Tesla", venue: "Narodni muzej", date: "2026-05-01" },
+      NOW,
+    );
+    const plan = source.createPlan({ ...PLAN, venue: "Narodni muzej" }, NOW);
+    expect(visit.venueId).not.toBeNull();
+    expect(plan.venueId).not.toBeNull();
+    // Each place the two named is deleted (the plan's city makes it a place of its own).
+    for (const venueId of new Set([visit.venueId ?? "", plan.venueId ?? ""])) {
+      source.softDeleteVenue(venueId, LATER);
+    }
+
+    // A deleted venue does not travel, so its id would name nothing on the other side.
+    const exported = source.exportData();
+    expect(exported.venues).toEqual([]);
+    expect(exported.visits.map((row) => row.venueId)).toEqual([null]);
+    expect(exported.plans.map((row) => row.venueId)).toEqual([null]);
+
+    // 3.0.0 wrote the link all the same, and that archive is somebody's backup on disk.
+    const earlier = broken(exported);
+    const visits = earlier["visits"] as Mutable[];
+    visits[0] = { ...visits[0], venueId: visit.venueId };
+    const plans = earlier["plans"] as Mutable[];
+    plans[0] = { ...plans[0], venueId: plan.venueId };
+    for (const value of [exported, earlier]) {
+      const target = freshStore();
+      target.importData(value, LAST);
+      expect(target.listVisits().map((row) => [row.venue, row.venueId])).toEqual([["Narodni muzej", null]]);
+      expect(target.listPlans().map((row) => [row.venue, row.venueId])).toEqual([["Narodni muzej", null]]);
+    }
+  });
+
   it("refuses a value whose links dangle, rather than writing half of it", () => {
     const source = store();
     source.createVisit(
@@ -1466,13 +1500,7 @@ describe("the stage 2 archive members", () => {
     );
     source.createPlan(PLAN, NOW);
     const exported = source.exportData();
-
-    const danglingVenue = broken(exported);
-    const visits = danglingVenue["visits"] as Mutable[];
-    visits[0] = { ...visits[0], venueId: "nema-ovog-mesta" };
     const target = freshStore();
-    expect(() => target.importData(danglingVenue, LAST)).toThrow(/does not carry/);
-    expect(target.listVisits()).toEqual([]);
 
     const danglingVisit = broken(exported);
     const plans = danglingVisit["plans"] as Mutable[];

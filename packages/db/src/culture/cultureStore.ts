@@ -2060,23 +2060,32 @@ export class CultureStore {
       itemsByPlaylist.set(row.playlist_id, list);
     }
 
+    // Only live places travel. A visit or a plan keeps its link when its place
+    // is deleted (the place name stays on the row as text), so a link to a place
+    // the export does not carry travels as none: otherwise it would name nothing
+    // on the other side, and the reader would refuse the whole value.
+    const venues = (this.selectAllVenues.all(this.profileId) as VenueRow[]).map((row) => {
+      const venue = toVenue(row);
+      return {
+        id: venue.id,
+        name: venue.name,
+        city: venue.city,
+        kind: venue.kind,
+        notes: venue.notes,
+        createdAt: venue.createdAt,
+        updatedAt: venue.updatedAt,
+      };
+    });
+    const carriedVenueIds = new Set(venues.map((venue) => venue.id));
+    const carriedVenue = (venueId: string | null): string | null =>
+      venueId !== null && carriedVenueIds.has(venueId) ? venueId : null;
+
     return {
       version: CULTURE_EXPORT_VERSION,
       // The places first, because every `venueId` below names one: a section a
       // reader walks in order should be able to resolve a link it has already
       // met, which is the rule this store's own `parseCultureExport` enforces.
-      venues: (this.selectAllVenues.all(this.profileId) as VenueRow[]).map((row) => {
-        const venue = toVenue(row);
-        return {
-          id: venue.id,
-          name: venue.name,
-          city: venue.city,
-          kind: venue.kind,
-          notes: venue.notes,
-          createdAt: venue.createdAt,
-          updatedAt: venue.updatedAt,
-        };
-      }),
+      venues,
       visits: (this.selectVisits.all(this.profileId) as VisitRow[]).map((row) => {
         const visit = toVisit(row);
         return {
@@ -2084,7 +2093,7 @@ export class CultureStore {
           kind: visit.kind,
           title: visit.title,
           venue: visit.venue,
-          venueId: visit.venueId,
+          venueId: carriedVenue(visit.venueId),
           city: visit.city,
           date: visit.date,
           startTime: visit.startTime,
@@ -2104,7 +2113,7 @@ export class CultureStore {
           kind: plan.kind,
           title: plan.title,
           venue: plan.venue,
-          venueId: plan.venueId,
+          venueId: carriedVenue(plan.venueId),
           city: plan.city,
           date: plan.date,
           startTime: plan.startTime,
@@ -3330,21 +3339,19 @@ function parseCultureExport(value: unknown): CultureExport {
   assertUniqueIds(venues, "The export's venues");
   const venueIds = new Set(venues.map((venue) => venue.id));
 
-  const visits = asArray(row["visits"], "visits").map((visit, index) =>
-    parseExportVisit(visit, `visits[${index}]`),
-  );
+  // A visit's link and a plan's link to a place this value does not carry are
+  // read as none, never written as-is (the store's INSERTs are bound statements
+  // and the foreign key's `SET NULL` is never leaned on). 3.0.0 exported such a
+  // link whenever a place had been deleted, so refusing it refused every later
+  // backup of the profile; the row keeps the place's name as text either way.
+  const linkedVenue = (venueId: string | null): string | null =>
+    venueId !== null && venueIds.has(venueId) ? venueId : null;
+
+  const visits = asArray(row["visits"], "visits").map((visit, index) => {
+    const parsed = parseExportVisit(visit, `visits[${index}]`);
+    return { ...parsed, venueId: linkedVenue(parsed.venueId) };
+  });
   assertUniqueIds(visits, "The export's visits");
-  // A visit's link and a plan's link both name a place this value has to
-  // carry, exactly as an entry's `trackId` has to name one of its tracks: a
-  // dangling link would be written as-is, because the store's INSERTs are
-  // bound statements and the foreign key's `SET NULL` is never leaned on.
-  for (const [index, visit] of visits.entries()) {
-    if (visit.venueId !== null && !venueIds.has(visit.venueId)) {
-      throw new CultureValidationError(
-        `visits[${index}].venueId names the venue "${visit.venueId}", which this value does not carry.`,
-      );
-    }
-  }
   // Photos are one table, so their ids have to be unique across the WHOLE
   // export and not merely within one visit's own array.
   assertUniqueIds(
@@ -3353,17 +3360,11 @@ function parseCultureExport(value: unknown): CultureExport {
   );
   const visitIds = new Set(visits.map((visit) => visit.id));
 
-  const plans = asArray(row["plans"], "plans").map((plan, index) =>
-    parseExportPlan(plan, `plans[${index}]`, visitIds),
-  );
+  const plans = asArray(row["plans"], "plans").map((plan, index) => {
+    const parsed = parseExportPlan(plan, `plans[${index}]`, visitIds);
+    return { ...parsed, venueId: linkedVenue(parsed.venueId) };
+  });
   assertUniqueIds(plans, "The export's plans");
-  for (const [index, plan] of plans.entries()) {
-    if (plan.venueId !== null && !venueIds.has(plan.venueId)) {
-      throw new CultureValidationError(
-        `plans[${index}].venueId names the venue "${plan.venueId}", which this value does not carry.`,
-      );
-    }
-  }
 
   const entries = asArray(row["entries"], "entries").map((entry, index) =>
     parseExportEntry(entry, `entries[${index}]`, trackIds),
