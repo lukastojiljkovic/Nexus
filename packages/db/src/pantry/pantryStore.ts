@@ -844,8 +844,8 @@ export class PantryStore {
    * typed and the keys are made here.
    *
    * The `itemId` links are NOT resolved here: they name rows the archive
-   * carried, the module's own `parse` has already checked that (a link to an
-   * item the archive does not carry is refused there), and `importData` has
+   * carried, the module's own `parse` has already seen to that (a link to an
+   * item the archive does not carry is read as none), and `importData` has
    * written those items by the time the module applies this half.
    */
   replaceShoppingFromArchive(

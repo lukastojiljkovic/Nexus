@@ -628,19 +628,48 @@ describe("the pantry archive section", () => {
     const wrongVersion = { ...(payload as object), version: 99 };
     const noArray = { ...(payload as object), shopping: null };
     const emptyName = { ...payload, shopping: [{ name: "", quantity: 1, unit: "l", itemId: null }] };
-    const danglingLink = {
-      ...payload,
-      shopping: [{ name: "Mleko", quantity: 1, unit: "l", itemId: "nema" }],
-    };
+    const badLink = { ...payload, shopping: [{ name: "Mleko", quantity: 1, unit: "l", itemId: 7 }] };
     const badItem = {
       ...payload,
       data: { ...payload.data, items: [{ ...(payload.data.items[0] as object), barcode: "123" }] },
     };
 
-    for (const bad of [wrongVersion, noArray, emptyName, danglingLink, badItem]) {
+    for (const bad of [wrongVersion, noArray, emptyName, badLink, badItem]) {
       expect(() => kit.host.applyImports([{ moduleId: "pantry", payload: bad }], [profileId])).toThrow();
       const after = await call<View>(kit.host, "pantry:list", { profileId });
       expect(after.items.map((item) => item.id)).toEqual([itemId]);
+    }
+  });
+
+  it("carries a line whose item was removed without its link, and reads an archive that kept the link", async () => {
+    const kit = harness();
+    const source = createProfile();
+    const seeded = await call<View>(kit.host, "pantry:createItem", {
+      profileId: source,
+      ...itemFields({ name: "Mleko" }),
+    });
+    const itemId = seeded.items[0]?.id ?? "";
+    await call(kit.host, "pantry:addShoppingLine", {
+      profileId: source,
+      name: "Mleko",
+      quantity: 2,
+      unit: "l",
+      itemId,
+    });
+    await call(kit.host, "pantry:removeItem", { profileId: source, id: itemId });
+
+    // A removed item does not travel, so its id would name nothing on the other side.
+    const [section] = kit.host.collectExports([source]);
+    const payload = section?.payload as { shopping: object[] };
+    expect(payload.shopping).toEqual([{ name: "Mleko", quantity: 2, unit: "l", itemId: null }]);
+
+    // 3.0.0 wrote the link, and its archive is somebody's backup.
+    const earlier = { ...payload, shopping: [{ ...payload.shopping[0], itemId }] };
+    for (const each of [payload, earlier]) {
+      const target = createProfile();
+      kit.host.applyImports([{ moduleId: "pantry", payload: each }], [target]);
+      const restored = await call<View>(kit.host, "pantry:list", { profileId: target });
+      expect(restored.shopping).toMatchObject([{ name: "Mleko", quantity: 2, unit: "l", itemId: null }]);
     }
   });
 
