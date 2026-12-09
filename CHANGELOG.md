@@ -20,6 +20,10 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
+- **music-metadata 13.0.5**, which reads the tags of the music you import in
+  Culture, replacing 12.2.2, for GHSA-6fmh-662p-w6f5 (moderate): a crafted M4A
+  file could fill the app's memory and close it. Such a file is now refused as
+  unreadable.
 - **DOMPurify 3.5.1**, the sanitiser between a diagram's Mermaid source and
   the window, replacing 3.4.17, for GHSA-hrxw-jjj6-2g2j (high) and
   GHSA-qm7q-q8h9-jg8q (moderate): in its SAFE_FOR_TEMPLATES mode, which is

@@ -1,6 +1,6 @@
 import { parseBuffer } from "music-metadata";
 import type { CultureAudioMime } from "@nexus/core";
-import { MAX_CULTURE_DURATION_MS } from "@nexus/db";
+import { MAX_CULTURE_DURATION_MS, MAX_CULTURE_YEAR, MIN_CULTURE_YEAR } from "@nexus/db";
 
 /**
  * Reading an audio file's tags in main (SEC-FILE-02: the renderer hands over
@@ -11,6 +11,14 @@ import { MAX_CULTURE_DURATION_MS } from "@nexus/db";
  * text file must be refused, and a correctly tagged FLAC named without an
  * extension must be accepted. `sniffAudioMime` knows the five containers the
  * store accepts (migration 073's own list) and nothing else.
+ *
+ * **The sniff also decides which of the library's parsers can run.**
+ * `music-metadata` 13 chooses its parser from the bytes and reads the type it
+ * is given only when the bytes say nothing. A file is sniffed at its first byte
+ * except after an ID3v2 tag, which says nothing about the audio behind it. So
+ * the sniff looks past the tags too, and refuses a file whose tags lead to
+ * anything but MPEG frames or a FLAC stream. Without that, a crafted `.mp3`
+ * could reach the library's Matroska, ASF or WavPack parser in main.
  *
  * **`music-metadata` is given the decoded container, and is asked not to
  * parse cover art** (`skipCovers`): the cover is another megabyte of somebody
@@ -66,24 +74,48 @@ const RIFF = ASCII("RIFF");
 const WAVE = ASCII("WAVE");
 
 /**
- * The five formats the library accepts, told apart by their first bytes, or
- * null for anything else.
- *
  * MPEG audio has no magic string: a frame begins with eleven set bits, which is
  * `0xFF` followed by a byte whose top three bits are also set. That is loose
- * enough to be worth stating as the rule it is - a byte pair, not a signature -
- * and it is what every MP3 begins with after an optional ID3 tag.
+ * enough to be worth stating as the rule it is - a byte pair, not a signature.
+ */
+function isMpegFrame(bytes: Uint8Array, offset: number): boolean {
+  const second = bytes[offset + 1];
+  return bytes[offset] === 0xff && second !== undefined && (second & 0xe0) === 0xe0;
+}
+
+/**
+ * Where the audio begins: past every ID3v2 tag at the start of the file and the
+ * zero bytes some taggers leave after one, or null when a tag's length is not
+ * one. The length is ten bytes of header, ten of footer when flag 0x10 says so,
+ * and a size stored seven bits to a byte.
+ */
+function afterId3Tags(bytes: Uint8Array): number | null {
+  let offset = 0;
+  while (startsWith(bytes, ID3, offset)) {
+    const size = bytes.subarray(offset + 6, offset + 10);
+    if (size.length < 4 || size.some((byte) => byte >= 0x80)) return null;
+    const footer = ((bytes[offset + 5] ?? 0) & 0x10) === 0 ? 0 : 10;
+    offset += 10 + footer + size.reduce((total, byte) => total * 128 + byte, 0);
+    while (bytes[offset] === 0) offset += 1;
+  }
+  return offset;
+}
+
+/**
+ * The five formats the library accepts, told apart by their first bytes, or
+ * null for anything else. A file that begins with ID3v2 tags is told apart by
+ * what follows them: MPEG frames, which is every MP3, or a FLAC stream, which
+ * some taggers put behind an ID3 tag.
  */
 export function sniffAudioMime(bytes: Uint8Array): CultureAudioMime | null {
-  if (startsWith(bytes, ID3)) return "audio/mpeg";
-  if (
-    bytes.byteLength >= 2 &&
-    bytes[0] === 0xff &&
-    bytes[1] !== undefined &&
-    (bytes[1] & 0xe0) === 0xe0
-  ) {
-    return "audio/mpeg";
+  if (startsWith(bytes, ID3)) {
+    const audio = afterId3Tags(bytes);
+    if (audio === null) return null;
+    if (isMpegFrame(bytes, audio)) return "audio/mpeg";
+    if (startsWith(bytes, FLAC, audio)) return "audio/flac";
+    return null;
   }
+  if (isMpegFrame(bytes, 0)) return "audio/mpeg";
   if (startsWith(bytes, FLAC)) return "audio/flac";
   if (startsWith(bytes, OGG)) return "audio/ogg";
   if (startsWith(bytes, FTYP, 4)) return "audio/mp4";
@@ -97,8 +129,13 @@ function stemOf(fileName: string): string {
   return dot > 0 ? fileName.slice(0, dot) : fileName;
 }
 
-function text(value: string | undefined, max: number): string | null {
-  if (value === undefined) return null;
+/**
+ * One text tag, or null. `unknown`, because the library does not always answer
+ * with a string: an MP4 text tag stored with a number type comes back as a
+ * number, and its `.trim()` would throw outside the parser's `try`.
+ */
+function text(value: unknown, max: number): string | null {
+  if (typeof value !== "string") return null;
   const trimmed = value.trim().replace(/\s+/g, " ");
   if (trimmed.length === 0) return null;
   // A tag longer than the store's own bound is refused rather than truncated:
@@ -141,7 +178,7 @@ export async function readAudioTags(
 
   const common = metadata.common;
   const title = text(common.title, bounds.title) ?? stemOf(fileName).slice(0, bounds.title);
-  const trackNumber = common.track.no;
+  const trackNumber = common.trackNumber;
   const year = common.year;
   const seconds = metadata.format.duration;
   return {
@@ -154,7 +191,10 @@ export async function readAudioTags(
         ? Math.min(trackNumber, bounds.trackNumber)
         : null,
     releaseYear:
-      typeof year === "number" && Number.isInteger(year) && year >= 1000 && year <= 9999
+      typeof year === "number" &&
+      Number.isInteger(year) &&
+      year >= MIN_CULTURE_YEAR &&
+      year <= MAX_CULTURE_YEAR
         ? year
         : null,
     // A decoder that could not measure the file answers 0, which the schema
