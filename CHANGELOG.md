@@ -6,6 +6,11 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-09
+
+A security release: every Nexus 3.0.0 user should update. It also carries the
+dependency updates since 3.0.0.
+
 ### Changed
 
 - **Electron 44.12.1**, from 44.9.3.
@@ -18,8 +23,18 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Build tools:** electron-builder 26.18.0, Vite 7.3.8, Vitest 5.1.2 and
   Turborepo 2.11.13.
 
+### Fixed
+
+- **Backups that named a deleted Culture venue or a removed pantry item could
+  not be restored.** A visit or plan whose venue was deleted, or a shopping line
+  whose pantry item was removed, kept its link in the backup, and restoring
+  refused the whole profile. Such backups, including the ones 3.0.0 wrote, now
+  restore; the row keeps the venue's or the item's name.
+
 ### Security
 
+- **Security fixes in the desktop app.** The details will be published in a
+  security advisory once the release is out.
 - **music-metadata 13.0.5**, which reads the tags of the music you import in
   Culture, replacing 12.2.2, for GHSA-6fmh-662p-w6f5 (moderate): a crafted M4A
   file could fill the app's memory and close it. Such a file is now refused as
