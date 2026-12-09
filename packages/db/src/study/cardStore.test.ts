@@ -334,6 +334,153 @@ describe("CardStore", () => {
     });
   });
 
+  /**
+   * One card's history, with every date and number frozen at what ts-fsrs 5.4.2
+   * answered, at the default retention of 0.9. A card's memory is user data: a
+   * library update that answers differently moves the due dates of every deck
+   * people already have, and nothing else in this file would notice. When this
+   * fails after an update, the update changes schedules. Keep the old version,
+   * or decide the change on purpose; do not copy the new numbers in.
+   */
+  describe("the schedule of a fixed history", () => {
+    const history = [
+      // Hard on a new card: the middle of the 1 and 10 minute steps, rounded to 6.
+      {
+        now: "2026-07-08T10:00:00.000Z",
+        rating: 2,
+        preview: ["2026-07-08T10:01", "2026-07-08T10:06", "2026-07-08T10:10", "2026-07-16T10:00"],
+        state: 1, scheduledDays: 0, elapsedDays: 0,
+        stability: 1.2931, difficulty: 5.11217071, lapses: 0,
+      },
+      {
+        now: "2026-07-08T10:06:00.000Z",
+        rating: 3,
+        preview: ["2026-07-08T10:07", "2026-07-08T10:12", "2026-07-08T10:16", "2026-07-10T10:06"],
+        state: 1, scheduledDays: 0, elapsedDays: 0,
+        stability: 1.33589976, difficulty: 5.10228691, lapses: 0,
+      },
+      // Good on the last step: the card graduates.
+      {
+        now: "2026-07-08T10:16:00.000Z",
+        rating: 3,
+        preview: ["2026-07-08T10:17", "2026-07-08T10:22", "2026-07-09T10:16", "2026-07-10T10:16"],
+        state: 2, scheduledDays: 1, elapsedDays: 0,
+        stability: 1.37716224, difficulty: 5.09241299, lapses: 0,
+      },
+      // Four days late, then before the card is due.
+      {
+        now: "2026-07-13T09:00:00.000Z",
+        rating: 2,
+        preview: ["2026-07-13T09:10", "2026-07-20T09:00", "2026-07-23T09:00", "2026-07-31T09:00"],
+        state: 2, scheduledDays: 7, elapsedDays: 5,
+        stability: 6.82550852, difficulty: 6.72734342, lapses: 0,
+      },
+      {
+        now: "2026-07-16T20:00:00.000Z",
+        rating: 4,
+        preview: ["2026-07-16T20:10", "2026-07-26T20:00", "2026-07-29T20:00", "2026-08-03T20:00"],
+        state: 2, scheduledDays: 18, elapsedDays: 3,
+        stability: 18.09977782, difficulty: 5.61900247, lapses: 0,
+      },
+      // A lapse, Hard while relearning, and back to review.
+      {
+        now: "2026-09-01T08:00:00.000Z",
+        rating: 1,
+        preview: ["2026-09-01T08:10", "2026-10-25T08:00", "2026-11-17T08:00", "2027-01-08T08:00"],
+        state: 3, scheduledDays: 0, elapsedDays: 47,
+        stability: 2.0939646, difficulty: 8.54522427, lapses: 1,
+      },
+      {
+        now: "2026-09-01T08:10:00.000Z",
+        rating: 2,
+        preview: ["2026-09-01T08:20", "2026-09-01T08:25", "2026-09-03T08:10", "2026-09-05T08:10"],
+        state: 3, scheduledDays: 0, elapsedDays: 0,
+        stability: 2.0939646, difficulty: 9.01948044, lapses: 1,
+      },
+      {
+        now: "2026-09-01T08:25:00.000Z",
+        rating: 3,
+        preview: ["2026-09-01T08:35", "2026-09-01T08:40", "2026-09-03T08:25", "2026-09-05T08:25"],
+        state: 2, scheduledDays: 2, elapsedDays: 0,
+        stability: 2.09573664, difficulty: 9.00568933, lapses: 1,
+      },
+      {
+        now: "2026-09-20T08:00:00.000Z",
+        rating: 3,
+        preview: ["2026-09-20T08:10", "2026-09-26T08:00", "2026-09-29T08:00", "2026-10-04T08:00"],
+        state: 2, scheduledDays: 9, elapsedDays: 19,
+        stability: 8.51905134, difficulty: 8.99191201, lapses: 1,
+      },
+    ] as const;
+
+    /**
+     * The same answers at a deck retention of 0.8, also from ts-fsrs 5.4.2. At
+     * 0.9 the library's interval modifier is exactly 1, so every interval above
+     * is the stability rounded and says nothing about how a target becomes an
+     * interval; people set their own target for each deck. Retention only
+     * spaces the reviews, so the memory is the same at both.
+     */
+    const at80 = [
+      { preview: ["2026-07-08T10:01", "2026-07-08T10:06", "2026-07-08T10:10", "2026-08-05T10:00"], scheduledDays: 0 },
+      { preview: ["2026-07-08T10:07", "2026-07-08T10:12", "2026-07-08T10:16", "2026-07-16T10:06"], scheduledDays: 0 },
+      { preview: ["2026-07-08T10:17", "2026-07-08T10:22", "2026-07-13T10:16", "2026-07-16T10:16"], scheduledDays: 5 },
+      { preview: ["2026-07-13T09:10", "2026-08-05T09:00", "2026-08-17T09:00", "2026-09-12T09:00"], scheduledDays: 23 },
+      { preview: ["2026-07-16T20:10", "2026-08-20T20:00", "2026-08-28T20:00", "2026-09-14T20:00"], scheduledDays: 60 },
+      { preview: ["2026-09-01T08:10", "2027-02-26T08:00", "2027-05-16T08:00", "2027-11-03T08:00"], scheduledDays: 0 },
+      { preview: ["2026-09-01T08:20", "2026-09-01T08:25", "2026-09-08T08:10", "2026-09-13T08:10"], scheduledDays: 0 },
+      { preview: ["2026-09-01T08:35", "2026-09-01T08:40", "2026-09-08T08:25", "2026-09-13T08:25"], scheduledDays: 7 },
+      { preview: ["2026-09-20T08:10", "2026-10-10T08:00", "2026-10-18T08:00", "2026-11-06T08:00"], scheduledDays: 28 },
+    ];
+
+    type Schedule = { readonly preview: readonly string[]; readonly scheduledDays: number };
+    type Step = Omit<(typeof history)[number], keyof Schedule> & Schedule;
+
+    /** Answers the history on a new card, at the deck's own retention when one is given. */
+    function replay(steps: readonly Step[], retention?: number): void {
+      const { cards, deckId } = fixture();
+      if (retention !== undefined) {
+        db.raw.prepare("UPDATE decks SET target_retention = ? WHERE id = ?").run(retention, deckId);
+      }
+      const { id } = cards.create({ deckId, front: "Q", back: "A" }, T0);
+
+      for (const step of steps) {
+        const due = step.preview.map((minute) => `${minute}:00.000Z`);
+        expect(Object.values(cards.previewIntervals(id, step.now))).toEqual(due);
+
+        // Undo reads the log row back, and the same answer again must land on
+        // the same card: the second review is the one that is checked.
+        cards.review(id, step.rating, step.now);
+        cards.undoLastReview(id, step.now);
+        const card = cards.review(id, step.rating, step.now);
+
+        expect(card).toMatchObject({
+          due: due[step.rating - 1],
+          state: step.state,
+          scheduledDays: step.scheduledDays,
+          elapsedDays: step.elapsedDays,
+          lapses: step.lapses,
+          lastReview: step.now,
+        });
+        // The library rounds both to eight decimals.
+        expect(card.stability).toBeCloseTo(step.stability, 6);
+        expect(card.difficulty).toBeCloseTo(step.difficulty, 6);
+      }
+      expect(countReviewLogs(id)).toBe(steps.length);
+    }
+
+    it("answers with the same due dates and stores the same memory as ts-fsrs 5.4.2", () => {
+      replay(history);
+    });
+
+    it("answers with ts-fsrs 5.4.2's due dates at a deck retention of 0.8 too", () => {
+      expect(at80).toHaveLength(history.length);
+      replay(
+        history.map((step, i) => ({ ...step, ...at80[i] })),
+        0.8,
+      );
+    });
+  });
+
   describe("undoLastReview", () => {
     it("restores the exact pre-review card and removes the log row", () => {
       const { cards, deckId } = fixture();

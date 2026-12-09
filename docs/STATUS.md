@@ -963,6 +963,19 @@ and the app is finished where it is.**
   The ignore stops security updates too, so check eld for a new release when
   the npm group arrives, and on an advisory against it make that decision and
   bump by hand.
+- **ts-fsrs stays on 5, and Dependabot ignores its majors.** It decides when a
+  study card comes back, so a card's schedule is user data. 6.0.1 loads the
+  cards and review logs 5.4.2 wrote, with the same algorithm (FSRS-6) and the
+  same default parameters, but it does not give every card the same due date:
+  Hard on a learning step comes back after 5.5 minutes instead of 6, and a card
+  that leaves relearning can be scheduled past the 36 500-day limit. 6 also
+  drops `elapsed_days`, which the card and review tables and the archive format
+  carry, and deprecates every function `cardStore.ts` calls. The schedule test
+  in `cardStore.test.ts` freezes what 5.4.2 answers for one card's history, at
+  the default retention and at a deck's own 0.8, so a minor or patch that moves
+  a due date fails there. **Open feature decision:** moving to 6 and its new
+  model, FSRS-7, which needs each card's memory rebuilt from its whole review
+  history and must not reschedule existing decks unseen.
 - **A Dependabot group bump is replaced, not rebased.** When the first fix was
   pushed, Dependabot closed that PR and opened a new one against the new
   `main` with more packages in it. Fix on the branch, push, and merge promptly;
