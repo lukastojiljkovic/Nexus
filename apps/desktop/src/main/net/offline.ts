@@ -11,6 +11,8 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { isFileUrlUnder, isHostlessFileUrl } from "../../shared/fileUrl.js";
+
 /**
  * THE OFF SWITCH, AND WHY IT IS A BOUNDARY RATHER THAN A PREFERENCE.
  *
@@ -50,10 +52,14 @@ import { dirname, join } from "node:path";
  * see `cloudRequiresRestart`, and the mistake its comment records.
  */
 
-/** Schemes a request may use while cloud is off. Everything else is cancelled. */
+/**
+ * Schemes a request may use while cloud is off. Everything else is cancelled.
+ *
+ * `file:` is not on the list: it is local only when it names no other machine
+ * (`isHostlessFileUrl`), and `isRequestAllowed` asks that first. The renderer
+ * bundle of a packaged build is a `file:///…` URL and passes it.
+ */
 const LOCAL_SCHEMES: readonly string[] = [
-  // The renderer bundle itself in a packaged build.
-  "file:",
   // Chromium's own internals. Blocking these breaks devtools and the built-in
   // error pages while blocking nothing an attacker wants.
   "devtools:",
@@ -114,11 +120,15 @@ export function devServerOrigin(env: NodeJS.ProcessEnv): string | null {
  * exactly the Supabase project's REST and Realtime origins — never a wildcard,
  * never „any https". A compromised renderer that wants to exfiltrate then has
  * one reachable host, which is the one that already holds the ciphertext.
+ *
+ * `ownFileRoot` is `ownFileRootOf`'s answer: null unless the app runs from
+ * another machine, and then the one folder of `file://host/…` URLs it may load.
  */
 export function isRequestAllowed(
   url: string,
   allowedRemoteOrigins: readonly string[],
   devOrigin: string | null,
+  ownFileRoot: string | null = null,
 ): boolean {
   let parsed: URL;
   try {
@@ -129,9 +139,39 @@ export function isRequestAllowed(
     // whose destination it cannot vouch for.
     return false;
   }
+  // `file://host/share` is an SMB connection on Windows (`shared/fileUrl.ts`).
+  if (parsed.protocol === "file:") {
+    return isHostlessFileUrl(url) || (ownFileRoot !== null && isFileUrlUnder(url, ownFileRoot));
+  }
   if (LOCAL_SCHEMES.includes(parsed.protocol)) return true;
   if (devOrigin !== null && parsed.origin === devOrigin) return true;
   return allowedRemoteOrigins.includes(parsed.origin);
+}
+
+/**
+ * The `file:` folder the app's own files load from, as a URL ending in `/`, when
+ * that folder is on another machine — or null when it is not.
+ *
+ * An install on a UNC path (the installer lets the folder be chosen) loads its
+ * own page as `file://host/…/index.html`, and the hostless rule would cancel it
+ * and leave a blank window. The app is already reached over SMB to run at all,
+ * so its own folder adds no machine to talk to; nothing outside it is admitted.
+ * `rootHref` is the folder's `file:` URL (`pathToFileURL` of the `resources`
+ * folder, which holds `app.asar` and every file the renderer loads).
+ */
+export function ownFileRootOf(rootHref: string): string | null {
+  const root = rootHref.endsWith("/") ? rootHref : `${rootHref}/`;
+  let parsed: URL;
+  try {
+    parsed = new URL(root);
+  } catch {
+    return null;
+  }
+  // A root that is not a folder below a host's root would admit far more than
+  // the app's own files (`file:/` is a prefix of every file URL), so anything
+  // else answers null and admits nothing.
+  if (parsed.protocol !== "file:" || parsed.host === "" || parsed.pathname === "/") return null;
+  return parsed.href;
 }
 
 // ── The device-level switch ──────────────────────────────────────────────────

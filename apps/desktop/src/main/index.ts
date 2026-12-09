@@ -9,6 +9,7 @@ import {
   writeFile as writeFileAsync,
 } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   app,
   BrowserWindow,
@@ -50,6 +51,7 @@ import {
   modeAllowsDownloads,
   networkChoiceRecorded,
   networkModeRequiresRestart,
+  ownFileRootOf,
   readNetworkChoice,
   readNetworkMode,
   resolverRules,
@@ -14739,9 +14741,14 @@ app.whenReady().then(async () => {
   const allowedRemoteOrigins: readonly string[] = syncService().allowedOrigins();
 
   // Layer 1: every request Chromium initiates — fetch, XHR, a stylesheet
-  // `url()`, an `<img>`, a redirect, a service worker, a preconnect.
+  // `url()`, an `<img>`, a redirect, a service worker, a preconnect. A `file:`
+  // URL naming a host is an SMB connection on Windows and is cancelled, except
+  // under the app's own folder when it runs from another machine.
+  const ownFileRoot = ownFileRootOf(pathToFileURL(dirname(app.getAppPath())).href);
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
-    callback({ cancel: !isRequestAllowed(details.url, allowedRemoteOrigins, devOrigin) });
+    callback({
+      cancel: !isRequestAllowed(details.url, allowedRemoteOrigins, devOrigin, ownFileRoot),
+    });
   });
 
   // Layer 2: nowhere to connect even if something reaches the socket layer.

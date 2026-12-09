@@ -39,6 +39,8 @@
  * refusal to widen the policy for them).
  */
 
+import { isHostlessFileUrl } from "../../../shared/fileUrl.js";
+
 /** The tessdata models this build knows: the two Serbian scripts and English. */
 export const OCR_LANGUAGES = ["srp", "srp_latn", "eng"] as const;
 
@@ -77,8 +79,12 @@ export interface ScanOcrConfig extends ScanOcrOptions {
   readonly languages: string;
 }
 
-/** The schemes that are this machine and nowhere else. */
-const LOCAL_SCHEMES = new Set(["file:", "nx-pack:"]);
+/**
+ * The schemes that are this machine and nowhere else. `file:` is not one of
+ * them: `file://host/share` is a UNC path on Windows, fetched over SMB, so a
+ * file URL is local only when `isHostlessFileUrl` says so.
+ */
+const LOCAL_SCHEMES = new Set(["nx-pack:"]);
 
 /**
  * The loopback hosts, allowed for ONE reason: `pnpm dev` serves the renderer
@@ -94,9 +100,9 @@ const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
  * Whether a path may be handed to tesseract.js, and the answer is deliberately
  * strict in both directions.
  *
- * **A remote URL is refused** - any scheme that is not `file:` or `nx-pack:`
- * (and, for the dev server only, loopback http). That is the property the whole
- * config exists for.
+ * **A remote URL is refused** - any scheme that is not `nx-pack:` or a `file:`
+ * URL naming no other machine (and, for the dev server only, loopback http).
+ * That is the property the whole config exists for.
  *
  * **A relative URL is refused too**, and that is the half a plausible-looking
  * config gets wrong. tesseract.js's browser worker does
@@ -112,6 +118,7 @@ export function isLocalOcrSource(url: string): boolean {
   } catch {
     return false;
   }
+  if (parsed.protocol === "file:") return isHostlessFileUrl(url);
   if (LOCAL_SCHEMES.has(parsed.protocol)) return true;
   return (
     (parsed.protocol === "http:" || parsed.protocol === "https:") &&
@@ -162,7 +169,8 @@ export function buildOcrOptions(
   ] as const) {
     if (!isLocalOcrSource(url)) {
       throw new Error(
-        `Refusing a non-local ${name}: "${url}" is not a file:, nx-pack: or dev-server URL.`,
+        `Refusing a non-local ${name}: "${url}" is not a file: URL naming no host, ` +
+          "an nx-pack: URL or the dev server.",
       );
     }
   }

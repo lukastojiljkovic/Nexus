@@ -69,9 +69,10 @@ export function disarmMediaAccess(): void {
  * The origins this launch serves its own interface from: the dev server's
  * origin while one is running, and `file://` otherwise — the packaged renderer
  * is loaded with `loadFile`, whose document origin Chromium reports as
- * `file://` (see `isRequestAllowed`'s `LOCAL_SCHEMES`, which treats the same
- * scheme as ours). A dev server URL this code cannot parse answers `[]` rather
- * than a guess, so a malformed `ELECTRON_RENDERER_URL` grants nothing at all.
+ * `file://` (the request filter, `isRequestAllowed` in `net/offline.ts`, admits
+ * a `file:` URL only when it names no other machine). A dev server URL this code
+ * cannot parse answers `[]` rather than a guess, so a malformed
+ * `ELECTRON_RENDERER_URL` grants nothing at all.
  *
  * **Why an ORIGIN and not the document's whole URL.** In a packaged build
  * `file://` is every local file's origin, so this comparison is one step wider

@@ -114,6 +114,10 @@ describe("buildOcrOptions", () => {
       { ...PACKAGED, core: "https://cdn.jsdelivr.net/npm/tesseract.js-core@v7.0.0" },
       { ...PACKAGED, worker: "./ocr/worker.min.js" },
       { ...PACKAGED, core: "blob:file:///9f1e" },
+      // A file URL that names another machine is a UNC path to Windows: the
+      // worker would be fetched over SMB.
+      { ...PACKAGED, worker: "file://host/share/worker.min.js" },
+      { ...PACKAGED, core: "file:////host/share/ocr/" },
     ]) {
       expect(() => buildOcrOptions(assets, ["eng"])).toThrow(/non-local/);
     }
