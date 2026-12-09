@@ -80,6 +80,18 @@ updates:
       # moves; lift this entry then. Like the two patched packages above, this
       # `ignore` also stops security updates for eld.
       - dependency-name: "eld"
+      # ts-fsrs stays on 5: it decides when a study card comes back, and 6 does
+      # not answer the same for the cards people already have. Measured with
+      # 6.0.1 on cards that 5.4.2 wrote: Hard on a learning step comes back after
+      # 5.5 minutes instead of 6, and a card that leaves relearning can be
+      # scheduled past the 36 500-day limit. 6 also drops `elapsed_days`, which
+      # the card and review tables and the archive format carry, and deprecates
+      # every function `cardStore.ts` calls. Its new model, FSRS-7, needs each
+      # card's memory rebuilt from its whole history, so moving to it is a
+      # feature with its own decision, not a bump. The schedule test in
+      # `cardStore.test.ts` freezes what 5 answers.
+      - dependency-name: "ts-fsrs"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: "github-actions"
     directory: "/"

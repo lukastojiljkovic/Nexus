@@ -61,7 +61,7 @@ describe("the CI workflow", () => {
  */
 describe("every workflow pins its actions", () => {
   const dir = join(root, ".github", "workflows");
-  const files = readdirSync(dir).filter((name) => name.endsWith(".yml"));
+  const files = readdirSync(dir).filter((name) => /\.ya?ml$/.test(name));
 
   it("has workflows to check", () => {
     expect(files.length).toBeGreaterThanOrEqual(2);
@@ -89,5 +89,67 @@ describe("every workflow pins its actions", () => {
       if (!/^\s*-?\s*uses:/.test(line)) continue;
       expect(line, `${name}: ${line.trim()} has no version comment`).toMatch(/#\s*v?\d/);
     }
+  });
+
+  // A bump that misses one step leaves two versions of an action running side by
+  // side, and nothing fails: that is how old pins survive. The rule is per
+  // REPOSITORY, because `github/codeql-action/init` and `.../analyze` come from
+  // one, and the analysis fails when their versions differ.
+  it("pins each action's repository to one SHA under one label", () => {
+    const pins = new Map();
+    for (const name of files) {
+      const text = readFileSync(join(dir, name), "utf8");
+      for (const [, repository, pin] of text.matchAll(
+        /^\s*-?\s*uses:\s*([^/\s]+\/[^/@\s]+)[^@\s]*@(\S+\s+#.*?)\s*$/gm,
+      )) {
+        pins.set(repository, (pins.get(repository) ?? new Set()).add(pin));
+      }
+    }
+    expect(pins.get("actions/checkout")).toBeDefined();
+    const split = [...pins].filter(([, found]) => found.size > 1);
+    expect(split.map(([repository, found]) => `${repository}: ${[...found].join(" and ")}`)).toEqual(
+      [],
+    );
+  });
+});
+
+/**
+ * What a job leaves behind for the steps after it: the token a checkout keeps,
+ * and the store a release build could restore. Both are options whose default
+ * is the wrong one here, so a step added without them looks finished.
+ */
+describe("every workflow turns off the defaults it must not have", () => {
+  const dir = join(root, ".github", "workflows");
+  const files = readdirSync(dir).filter((name) => /\.ya?ml$/.test(name));
+
+  /** Every step of one workflow that uses `action`, as text. A step starts at six spaces and a dash. */
+  const stepsUsing = (name, action) =>
+    readFileSync(join(dir, name), "utf8")
+      .split(/^ {6}- /m)
+      .filter((step) => new RegExp(`^\\s*uses:\\s*${action}@`, "m").test(step));
+
+  it("keeps no checkout's token for the later steps", () => {
+    const checkouts = files.flatMap((name) =>
+      stepsUsing(name, "actions/checkout").map((step) => ({ name, step })),
+    );
+    // Every `uses:` line is one of the steps found, so none is outside the rule.
+    const lines = files.flatMap(
+      (name) =>
+        readFileSync(join(dir, name), "utf8").match(/^\s*-?\s*uses:\s*actions\/checkout@/gm) ?? [],
+    );
+    expect(checkouts).toHaveLength(lines.length);
+    expect(checkouts.length).toBeGreaterThan(0);
+    const keeping = checkouts.filter(({ step }) => !/^ +persist-credentials: false\s*$/m.test(step));
+    expect(keeping.map(({ name }) => name)).toEqual([]);
+  });
+
+  it("restores no package store in a release build", () => {
+    const release = readFileSync(join(dir, "release.yml"), "utf8");
+    // `cache:` is an input of both setup-node and pnpm/action-setup.
+    expect(release).not.toMatch(/^\s+cache:/m);
+    expect(release).not.toMatch(/^\s*-?\s*uses:\s*actions\/cache\b/m);
+    const steps = stepsUsing("release.yml", "actions/setup-node");
+    expect(steps.length).toBeGreaterThan(0);
+    for (const step of steps) expect(step).toMatch(/^ +package-manager-cache: false\s*$/m);
   });
 });

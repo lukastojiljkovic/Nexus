@@ -147,6 +147,40 @@ describe("the live allow-list", () => {
     expect(ALLOWED.map((e) => e.ghsa).filter((id) => !ignored.has(id))).toEqual([]);
   });
 
+  // The other direction. An entry of the allow-list that the audit no longer
+  // reports fails the Security workflow as spent, but an entry that only
+  // osv-scanner.toml has is below the audit's bar, and it would stay there
+  // unseen after the copy it excuses is gone. So each of those is checked
+  // against the lockfile here, with the range from its advisory.
+  it("leaves nothing in osv-scanner.toml that the tree no longer needs", () => {
+    const ranges = {
+      "GHSA-p96f-8xj2-g85p": { package: "tar", from: "7.0.0", below: "8.0.0" },
+      "GHSA-g3hv-75wg-m249": { package: "minimatch", from: "7.0.0", below: "11.0.1" },
+      "GHSA-c859-jr93-m5j4": { package: "minimatch", from: "7.4.0", below: "11.0.8" },
+      "GHSA-c6wh-w8c3-cv3g": { package: "glob", from: "0.0.0", below: "14.0.6" },
+    };
+    const osv = readFileSync(join(REPO_ROOT, "osv-scanner.toml"), "utf8");
+    // Every `id` key, whatever its prefix or spacing: a CVE- or GO- entry
+    // must meet the same rule as a GHSA- one.
+    const ignored = [...osv.matchAll(/^\s*id\s*=\s*["']([^"']+)["']/gm)].map((m) => m[1]);
+    expect(new Set(ignored).size).toBe(ignored.length);
+    // A new entry needs its range above, and a removed one takes its range with it.
+    const allowed = new Set(ALLOWED.map((e) => e.ghsa));
+    expect(ignored.filter((id) => !allowed.has(id)).sort()).toEqual(Object.keys(ranges).sort());
+
+    const lockfile = readFileSync(join(REPO_ROOT, "pnpm-lock.yaml"), "utf8");
+    const before = (a, b) => a.localeCompare(b, "en", { numeric: true }) < 0;
+    for (const [id, range] of Object.entries(ranges)) {
+      const installed = [
+        ...lockfile.matchAll(new RegExp(`^ {2}${range.package}@(\\d+\\.\\d+\\.\\d+):`, "gm")),
+      ].map((m) => m[1]);
+      expect(
+        installed.filter((version) => !before(version, range.from) && before(version, range.below)),
+        `${id}: no installed ${range.package} is in its range (${installed.join(", ")}); delete the entry`,
+      ).not.toEqual([]);
+    }
+  });
+
   it("is exactly the dependency review's allow-ghsas", () => {
     const yml = readFileSync(join(REPO_ROOT, ".github/workflows/dependency-review.yml"), "utf8");
     const block = /allow-ghsas: >-\r?\n((?:[ \t]+GHSA[^\r\n]*\r?\n)+)/.exec(yml);

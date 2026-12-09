@@ -14,16 +14,18 @@
 # build time, not in the shipped app. GHSA-g3hv-75wg-m249 needs an attacker to choose the glob pattern, and both
 # packages match only patterns from this repository's packaging configuration and electron-builder's own defaults.
 # GHSA-c859-jr93-m5j4 is in `minimatch.escape()`, which neither calls. The fixes are in minimatch 11.0.1 and 11.0.8,
-# and neither package accepts minimatch 11. At each electron-builder bump, run `pnpm why minimatch`: the
-# GHSA-g3hv-75wg-m249 entry goes when no copy from 7.0.0 up to below 11.0.1 is left, and the GHSA-c859-jr93-m5j4 entry
-# when none from 7.4.0 up to below 11.0.8 is.
+# and neither package accepts minimatch 11. The GHSA-g3hv-75wg-m249 entry goes when no copy from 7.0.0 up to below
+# 11.0.1 is left, and the GHSA-c859-jr93-m5j4 entry when none from 7.4.0 up to below 11.0.8 is.
 #
 # `glob` entry, the last one. The affected copy is 7.2.3, through @electron/asar 3.4.1 (`^7.1.6`), which app-builder-lib
 # pins, and rimraf 2.6.3 (`^7.1.3`), which electron-winstaller brings in: build time, not in the shipped app.
 # GHSA-c6wh-w8c3-cv3g drops an absolute `ignore` pattern when the root path contains braces. No caller here passes
 # `ignore`, and glob 7 does not join the root to an ignore pattern. The fix is in glob 14.0.6, which neither package
-# accepts. At each electron-builder bump, run `pnpm why glob`: the entry goes when no copy below 14.0.6 is left, or when
-# upstream narrows the advisory's range (`<= 14.0.5`) so that it no longer covers the installed copy.
+# accepts. The entry goes when no copy below 14.0.6 is left, or when upstream narrows the advisory's range
+# (`<= 14.0.5`) so that it no longer covers the installed copy.
+#
+# `scripts/audit-toolchain.test.mjs` holds these ranges and fails when an entry has no installed copy left to excuse.
+# It cannot see a range that upstream narrows.
 
 [[IgnoredVulns]]
 id = "GHSA-mhqm-9wj8-w7r4"

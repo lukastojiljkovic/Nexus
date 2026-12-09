@@ -963,6 +963,19 @@ and the app is finished where it is.**
   The ignore stops security updates too, so check eld for a new release when
   the npm group arrives, and on an advisory against it make that decision and
   bump by hand.
+- **ts-fsrs stays on 5, and Dependabot ignores its majors.** It decides when a
+  study card comes back, so a card's schedule is user data. 6.0.1 loads the
+  cards and review logs 5.4.2 wrote, with the same algorithm (FSRS-6) and the
+  same default parameters, but it does not give every card the same due date:
+  Hard on a learning step comes back after 5.5 minutes instead of 6, and a card
+  that leaves relearning can be scheduled past the 36 500-day limit. 6 also
+  drops `elapsed_days`, which the card and review tables and the archive format
+  carry, and deprecates every function `cardStore.ts` calls. The schedule test
+  in `cardStore.test.ts` freezes what 5.4.2 answers for one card's history, at
+  the default retention and at a deck's own 0.8, so a minor or patch that moves
+  a due date fails there. **Open feature decision:** moving to 6 and its new
+  model, FSRS-7, which needs each card's memory rebuilt from its whole review
+  history and must not reschedule existing decks unseen.
 - **A Dependabot group bump is replaced, not rebased.** When the first fix was
   pushed, Dependabot closed that PR and opened a new one against the new
   `main` with more packages in it. Fix on the branch, push, and merge promptly;
@@ -1376,17 +1389,15 @@ away for being convenient.
   no longer reports fails the job as spent. `osv-scanner.toml` and the
   dependency review's `allow-ghsas` mirror the list, and
   `scripts/audit-toolchain.test.mjs` compares them. `osv-scanner.toml` alone
-  also holds four moderate advisories, which no test checks against the tree:
+  also holds four moderate advisories:
   tar's GHSA-p96f-8xj2-g85p; minimatch's GHSA-g3hv-75wg-m249 and
   GHSA-c859-jr93-m5j4 on electron-builder's copies (10.2.6 through
   app-builder-lib, 9.0.9 through @electron/universal), fixed only in
   minimatch 11, which neither accepts; and glob's GHSA-c6wh-w8c3-cv3g on 7.2.3
   (through @electron/asar and rimraf), fixed only in glob 14.0.6, which neither
-  accepts. At each electron-builder bump, run `pnpm why` on tar, minimatch and
-  glob, and delete each entry once no copy in its range is left
-  (GHSA-p96f-8xj2-g85p below 8.0.0, GHSA-g3hv-75wg-m249 below 11.0.1,
-  GHSA-c859-jr93-m5j4 below 11.0.8, GHSA-c6wh-w8c3-cv3g below 14.0.6, or
-  upstream narrows the range past the installed copy). The audit's two halves were
+  accepts. The same test holds their ranges and fails when the lockfile has no
+  copy in one of them, which is when that entry is deleted. It cannot see a range
+  that upstream narrows past the installed copy. The audit's two halves were
   consecutive steps of one job, so a failure in the first SKIPPED the second: on
   2026-09-09 a new `js-yaml` advisory ended the job and eight more on
   `@xmldom/xmldom` went unreported until both halves were run by hand
