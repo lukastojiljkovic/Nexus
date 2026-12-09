@@ -23,7 +23,11 @@ import {
 } from "../fitness/exercise.js";
 import type { MuscleGroup } from "../fitness/exercise.js";
 import { SET_KINDS } from "../fitness/training.js";
-import { MAX_CANVAS_SCENE_LENGTH, validateCanvasScene } from "../canvas/canvasScene.js";
+import {
+  MAX_CANVAS_SCENE_LENGTH,
+  foreignCanvasFiles,
+  validateCanvasScene,
+} from "../canvas/canvasScene.js";
 import type { CanvasScene } from "../canvas/canvasScene.js";
 import {
   CHASSIS_LENGTHS,
@@ -161,7 +165,9 @@ export type ImportProblemCode =
   | "reference-cycle"
   | "invalid-ydoc"
   | "missing-ydoc"
-  | "missing-blob";
+  | "missing-blob"
+  /** A board's image named a file elsewhere instead of being embedded; the board restores without it (`foreignCanvasFiles`). */
+  | "foreign-image";
 
 export interface ImportProblem {
   severity: "error" | "warning";
@@ -4377,6 +4383,12 @@ function dispatchRecord(
     }
     case "canvas-board": {
       const row = parseCanvasBoard(raw);
+      // The board restores; an image of it that names a file elsewhere was
+      // dropped by `validateCanvasScene` and is said here, once per board.
+      const scene = raw.scene;
+      if (isRecord(scene) && isRecord(scene.files) && foreignCanvasFiles(scene.files).length > 0) {
+        ctx.problems.push(problem("warning", "foreign-image", { path, line, detail: row.id }));
+      }
       pushRow(collections.canvasBoards, row.id, row, type, path, line, ctx);
       return;
     }

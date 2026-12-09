@@ -183,6 +183,23 @@ describe("CanvasStore.readScene", () => {
     });
   });
 
+  it("hands back a stored image that is not embedded WITHOUT it, so opening the board fetches nothing", () => {
+    // A board written before the rule (or by another writer) whose image names
+    // a place to fetch it from: `file://host/…` is another machine to Windows.
+    const boards = store();
+    const board = boards.create({ name: "Tabla", scene: drawn() }, NOW);
+    const own = { mimeType: "image/png", dataURL: "data:image/png;base64,AAA" };
+    const stored = {
+      ...(JSON.parse(drawn()) as Record<string, unknown>),
+      files: { own, far: { mimeType: "image/png", dataURL: "file://host/share/x.png" } },
+    };
+    db.raw.prepare("UPDATE canvas_boards SET scene = ? WHERE id = ?").run(JSON.stringify(stored), board.id);
+    const scene = JSON.parse(boards.readScene(board.id).scene) as { files: Record<string, unknown> };
+    expect(scene.files).toEqual({ own });
+    const listed = JSON.parse(boards.listActiveWithScenes()[0]?.scene ?? "{}") as { files: unknown };
+    expect(listed.files).toEqual({ own });
+  });
+
   it("refuses an unknown id, a deleted board and another profile's board alike", () => {
     const mine = store();
     const theirs = store();

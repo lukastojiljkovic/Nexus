@@ -176,6 +176,7 @@ export {
   CANVAS_SCENE_TYPE,
   MAX_CANVAS_SCENE_LENGTH,
   emptyCanvasScene,
+  foreignCanvasFiles,
   parseCanvasScene,
   serializeCanvasScene,
   validateCanvasScene,

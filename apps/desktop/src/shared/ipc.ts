@@ -7127,6 +7127,7 @@ export type RestoreProblemCode =
   | "invalid-ydoc"
   | "missing-ydoc"
   | "missing-blob"
+  | "foreign-image"
   | "profile-kind-mismatch"
   | "unknown-module"
   | "invalid-module-data";

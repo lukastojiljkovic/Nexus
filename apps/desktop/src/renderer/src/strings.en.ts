@@ -5561,6 +5561,7 @@ export const en = {
     },
     /** The resolve failed, so the cards on screen have no titles to show. Named separately from `saveError`: nothing is at risk here, only unreadable. */
     cardsError: "The cards were not loaded, so their titles are not shown.",
+    foreignImagesRefused: "Images that point to a file outside this computer were not loaded.",
     /**
      * „Dodaj karticu"'s picker (CANV slice c) — the profile's beleške, zadaci
      * and događaji, over the search channels the palette already uses.
@@ -6506,6 +6507,8 @@ export const en = {
         "invalid-ydoc": "A note's content in the archive is not valid.",
         "missing-ydoc": "A note in the archive is missing its content.",
         "missing-blob": "An attachment is missing its file in the archive — the record is restored without it.",
+        "foreign-image":
+          "A board in the archive has an image that points to a file outside this computer — the board is restored without it.",
         // ADR-058: arhiva se vraća samo u profil svoje vrste (lični ↔ poslovni).
         "profile-kind-mismatch":
           "The archive belongs to another profile type (personal/business) and cannot be restored into this profile — pick a profile of the same type.",

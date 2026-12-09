@@ -3,6 +3,27 @@
  * tested without an editor (`focusPhases.ts`'s arrangement).
  */
 
+import { foreignCanvasFiles } from "@nexus/core";
+
+/**
+ * Takes every image that is not embedded out of `files`, IN PLACE, and answers
+ * how many it took.
+ *
+ * In place because of where it runs: `onPaste` gets the clipboard's parsed data
+ * and, when it answers `true`, Excalidraw adds `data.files` from that same
+ * object. An image the editor is handed loads at once, and its `dataURL` loads
+ * as it stands — so a `file://host/…` or `//host/…` there is a request to
+ * another machine (`foreignCanvasFiles` in `@nexus/core` holds the rule; the
+ * request filter in `net/offline.ts` refuses it too). The element that named
+ * the file stays and is drawn as the editor's placeholder.
+ */
+export function dropForeignImages(files: Record<string, unknown> | undefined): number {
+  if (files === undefined) return 0;
+  const foreign = foreignCanvasFiles(files);
+  for (const id of foreign) delete files[id];
+  return foreign.length;
+}
+
 /**
  * The diagram keywords Excalidraw's own paste handler recognises, restated.
  *

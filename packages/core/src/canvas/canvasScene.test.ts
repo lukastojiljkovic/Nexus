@@ -3,6 +3,7 @@ import {
   CANVAS_SCENE_TYPE,
   MAX_CANVAS_SCENE_LENGTH,
   emptyCanvasScene,
+  foreignCanvasFiles,
   parseCanvasScene,
   serializeCanvasScene,
   validateCanvasScene,
@@ -51,6 +52,24 @@ describe("validateCanvasScene", () => {
     expect(validateCanvasScene(scene({ files }))?.files).toEqual(files);
   });
 
+  it("drops every file whose image is not embedded in the scene, and keeps the rest", () => {
+    // Excalidraw loads `files[id].dataURL` into an image as it stands. Anything
+    // but an embedded `data:image/…` names a place to fetch from, and on a page
+    // served from `file:` a `file://host/…` (or `//host/…`) is another machine.
+    const files = {
+      kept: { mimeType: "image/png", dataURL: "data:image/png;base64,AAA" },
+      unc: { mimeType: "image/png", dataURL: "file://host/share/x.png" },
+      relative: { mimeType: "image/png", dataURL: "//host/share/x.png" },
+      backslash: { mimeType: "image/png", dataURL: String.raw`\\host\share\x.png` },
+      web: { mimeType: "image/png", dataURL: "https://example.org/x.png" },
+      page: { mimeType: "text/html", dataURL: "data:text/html,<p>x</p>" },
+      spaced: { mimeType: "image/png", dataURL: " data:image/png;base64,AAA" },
+      missing: { mimeType: "image/png" },
+      notRecord: "data:image/png;base64,AAA",
+    };
+    expect(validateCanvasScene(scene({ files }))?.files).toEqual({ kept: files.kept });
+  });
+
   it.each([
     ["a non-object", 42],
     ["null", null],
@@ -67,6 +86,24 @@ describe("validateCanvasScene", () => {
     ["files that are not an object", scene({ files: "none" })],
   ])("refuses %s", (_label, value) => {
     expect(validateCanvasScene(value)).toBeNull();
+  });
+});
+
+describe("foreignCanvasFiles", () => {
+  it("names the files whose image is not embedded, and nothing else", () => {
+    expect(
+      foreignCanvasFiles({
+        a: { dataURL: "data:image/svg+xml;base64,PHN2Zy8+" },
+        b: { dataURL: "file:////host/share/x.png" },
+        c: { dataURL: "DATA:IMAGE/PNG;base64,AAA" },
+        d: null,
+      }),
+    ).toEqual(["b", "d"]);
+  });
+
+  it("names nothing for a scene with no files, or only embedded ones", () => {
+    expect(foreignCanvasFiles({})).toEqual([]);
+    expect(foreignCanvasFiles({ a: { dataURL: "data:image/jpeg;base64,/9j/" } })).toEqual([]);
   });
 });
 

@@ -21,7 +21,7 @@ import type {
 } from "@excalidraw/excalidraw/types";
 import "@excalidraw/excalidraw/index.css";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { isCanvasRefText } from "@nexus/core";
+import { foreignCanvasFiles, isCanvasRefText } from "@nexus/core";
 import type { CanvasRef, CanvasSketch } from "@nexus/core";
 import type { ThemeName } from "@nexus/tokens";
 import {
@@ -39,7 +39,7 @@ import {
 import { MAX_CANVAS_BOARD_NAME_LENGTH, MAX_CANVAS_SCENE_LENGTH } from "../../shared/ipc.js";
 import type { CanvasBoard, CanvasRefCard } from "../../shared/ipc.js";
 import { CanvasAutosave, type SceneObservation } from "./canvasAutosave.js";
-import { looksLikeMermaid } from "./canvasBoards.js";
+import { dropForeignImages, looksLikeMermaid } from "./canvasBoards.js";
 import { registerOpenEditor } from "./openEditors.js";
 import { neighbourAfterDelete, resolveOpenItem } from "./pickedList.js";
 import { moduleName } from "./moduleName.js";
@@ -308,6 +308,22 @@ export function CanvasPage({
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const api = useRef<ExcalidrawImperativeAPI | null>(null);
+  /**
+   * The board and the foreign images (`foreignCanvasFiles`) last named on it,
+   * so a dropped drawing that carried one says so once and not on every
+   * pointer move, and a later drop with another one says so again. Its request
+   * was refused by `net/offline.ts`; the file is left out when the board is
+   * saved, so a reopened board no longer has it.
+   */
+  const foreignNamedRef = useRef<string | null>(null);
+  /**
+   * Names a refused foreign image, but never over a notice already showing: the
+   * same slot carries a failed save of the board just left, which is said
+   * nowhere else.
+   */
+  const showForeignImagesRefused = useCallback(() => {
+    setActionError((previous) => previous ?? s.foreignImagesRefused);
+  }, [s.foreignImagesRefused]);
 
   const { boards, activeId } = state;
 
@@ -510,7 +526,12 @@ export function CanvasPage({
    */
   const writeScene = useCallback(
     async ({ boardId, scene }: SceneObservation<CanvasScene>): Promise<boolean> => {
-      const json = serializeAsJSON(scene.elements, scene.appState, scene.files, "local");
+      // A foreign image a drop brought stays in the editor's files; main would
+      // drop it anyway, but only after measuring the text against the size
+      // ceiling, so it is left out here, from a copy, before that.
+      const files = { ...scene.files };
+      dropForeignImages(files);
+      const json = serializeAsJSON(scene.elements, scene.appState, files, "local");
       // The save line speaks for the board on screen. A write for the board
       // just left still happens; it just does not put „Sačuvano" on this one.
       const onScreen = (): boolean => boardId === activeIdRef.current;
@@ -618,6 +639,14 @@ export function CanvasPage({
       const sceneRefs = canvasSceneRefs(elements);
       setRefs((previous) => (sameCanvasRefs(previous, sceneRefs) ? previous : sceneRefs));
       if (activeId === null) return;
+      // A drop reaches the editor without passing `onPaste`, so a foreign image
+      // it carried is first seen here, already refused by the request filter.
+      const foreign = foreignCanvasFiles(files);
+      const foreignKey = foreign.length === 0 ? null : `${activeId}\n${foreign.join("\n")}`;
+      if (foreignKey !== null && foreignNamedRef.current !== foreignKey) {
+        foreignNamedRef.current = foreignKey;
+        showForeignImagesRefused();
+      }
       autosave.observe({
         boardId: activeId,
         version: sceneVersionOf(elements),
@@ -628,7 +657,7 @@ export function CanvasPage({
       loadedRef.current = activeId;
       settleRef.current();
     },
-    [activeId, autosave],
+    [activeId, autosave, showForeignImagesRefused],
   );
 
   /**
@@ -655,11 +684,15 @@ export function CanvasPage({
    *
    * Only mermaid-shaped TEXT is intercepted — an image, a spreadsheet, a copied
    * set of Excalidraw elements and ordinary prose all still paste exactly as
-   * they did. The intercepted text is inserted as a text element at the centre
-   * of what is on screen, which is where a paste with no cursor position
-   * belongs.
+   * they did, less any image of theirs that is not embedded
+   * (`dropForeignImages`), which is taken out and named. The intercepted text
+   * is inserted as a text element at the centre of what is on screen, which is
+   * where a paste with no cursor position belongs.
    */
   const onPaste = useCallback((data: ClipboardData): boolean => {
+    // Copied Excalidraw elements carry their images in `data.files`, which the
+    // editor adds after this answers `true`; a foreign one is taken out first.
+    if (dropForeignImages(data.files) > 0) showForeignImagesRefused();
     const text = data.text;
     if (typeof text !== "string" || !looksLikeMermaid(text)) return true;
     const editor = api.current;
@@ -679,7 +712,7 @@ export function CanvasPage({
       ],
     });
     return false;
-  }, []);
+  }, [showForeignImagesRefused]);
 
   /** Opens the editor's own mermaid dialog — the explicit trigger the paste used to be. */
   const openMermaid = useCallback(() => {

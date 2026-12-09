@@ -5577,6 +5577,12 @@ export const sr = {
     /** The resolve failed, so the cards on screen have no titles to show. Named separately from `saveError`: nothing is at risk here, only unreadable. */
     cardsError: "Kartice nisu učitane, pa im se ne vide naslovi.",
     /**
+     * A paste or a dropped drawing carried an image that is not inside it but
+     * names a file somewhere else (`dropForeignImages`), so the image is not
+     * loaded.
+     */
+    foreignImagesRefused: "Slike koje pokazuju na fajl van ovog računara nisu učitane.",
+    /**
      * „Dodaj karticu"'s picker (CANV slice c) — the profile's beleške, zadaci
      * and događaji, over the search channels the palette already uses.
      *
@@ -6530,6 +6536,8 @@ export const sr = {
         "invalid-ydoc": "Sadržaj beleške u arhivi nije ispravan.",
         "missing-ydoc": "Belešci u arhivi nedostaje sadržaj.",
         "missing-blob": "Prilogu nedostaje datoteka u arhivi — zapis se vraća bez nje.",
+        "foreign-image":
+          "Tabla iz arhive ima sliku koja pokazuje na fajl van ovog računara — tabla se vraća bez nje.",
         // ADR-058: arhiva se vraća samo u profil svoje vrste (lični ↔ poslovni).
         "profile-kind-mismatch":
           "Arhiva pripada drugoj vrsti profila (lični/poslovni) i ne može se vratiti u ovaj profil — izaberi profil iste vrste.",

@@ -4295,8 +4295,30 @@ describe("parseImportArchive — CANV (slice a / 1.36.0)", () => {
   it("refuses a scene past the size ceiling before a store ever sees it", () => {
     // Big enough to pass the ceiling on the SERIALISED form, which is what the
     // column will hold and what the store would otherwise refuse mid-restore.
-    const huge = { ...SCENE, files: { big: { dataURL: "A".repeat(9 * 1024 * 1024) } } };
+    // An EMBEDDED image: a file that is not one is dropped before the ceiling
+    // is measured (`foreignCanvasFiles`), so it could not test the ceiling.
+    const huge = {
+      ...SCENE,
+      files: { big: { dataURL: `data:image/png;base64,${"A".repeat(9 * 1024 * 1024)}` } },
+    };
     expect(invalidDetails(parseCanvasFile([{ ...BOARD, scene: huge }]))).toEqual(["scene"]);
+  });
+
+  it("drops a board's image that is not embedded, keeps the board, and warns naming it", () => {
+    // A board from somebody else's archive whose image names a place to fetch
+    // it from (`//host/…` is another machine on a page served from `file:`).
+    const foreign = {
+      ...SCENE,
+      files: {
+        own: { mimeType: "image/png", dataURL: "data:image/png;base64,AAA" },
+        far: { mimeType: "image/png", dataURL: "//host/share/x.png" },
+      },
+    };
+    const result = parseCanvasFile([{ ...BOARD, scene: foreign }]);
+    expect(result.problems).toEqual([
+      { severity: "warning", code: "foreign-image", path: "data/canvas.ndjson", line: 1, detail: "cb1" },
+    ]);
+    expect(result.data?.canvasBoards[0]?.scene.files).toEqual({ own: foreign.files.own });
   });
 
   it("refuses a second board carrying the same id", () => {
