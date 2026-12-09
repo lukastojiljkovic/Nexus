@@ -141,7 +141,7 @@ export async function readAudioTags(
 
   const common = metadata.common;
   const title = text(common.title, bounds.title) ?? stemOf(fileName).slice(0, bounds.title);
-  const trackNumber = common.track.no;
+  const trackNumber = common.trackNumber;
   const year = common.year;
   const seconds = metadata.format.duration;
   return {
