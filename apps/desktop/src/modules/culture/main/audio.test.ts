@@ -5,6 +5,8 @@ import {
   MAX_CULTURE_NAME_LENGTH,
   MAX_CULTURE_TITLE_LENGTH,
   MAX_CULTURE_TRACK_NUMBER,
+  MAX_CULTURE_YEAR,
+  MIN_CULTURE_YEAR,
 } from "@nexus/db";
 import { AudioImportError, type AudioTags, readAudioTags, sniffAudioMime } from "./audio.js";
 
@@ -278,32 +280,40 @@ function id3Frame(id: string, payload: Uint8Array): Uint8Array {
   return concat(ascii(id), u32be(payload.byteLength), new Uint8Array(2), payload);
 }
 
-/** One MP3 file: an ID3v2.3 tag with a picture, then 100 silent frames of 128 kbit/s at 44.1 kHz. */
-function mp3WithTag(mime: string, picture: Uint8Array): Uint8Array {
-  const text = (id: string, value: string): Uint8Array =>
-    id3Frame(id, concat(new Uint8Array([0]), ascii(value)));
-  const tag = concat(
-    text("TIT2", "Zvucni test"),
-    text("TPE1", "Test Izvodjac"),
-    text("TALB", "Test Album"),
-    text("TRCK", "3/12"),
-    text("TYER", "1999"),
-    id3Frame(
-      "APIC",
-      // Latin-1 text, the type, a front cover, an empty description, the picture.
-      concat(new Uint8Array([0]), ascii(`${mime}\0`), new Uint8Array([3, 0]), picture),
-    ),
-  );
-  const size = tag.byteLength;
-  // 144 * 128 000 / 44 100 bytes, rounded down, for a frame without padding.
-  const frame = concat(new Uint8Array([0xff, 0xfb, 0x90, 0x00]), new Uint8Array(413));
+/** An ID3v2.3 tag around `frames`: a ten-byte header whose length is stored seven bits to a byte. */
+function id3Tag(frames: Uint8Array): Uint8Array {
+  const size = frames.byteLength;
   return concat(
     ascii("ID3"),
     new Uint8Array([3, 0, 0]),
-    // The tag's length, seven bits in each byte.
     new Uint8Array([(size >> 21) & 0x7f, (size >> 14) & 0x7f, (size >> 7) & 0x7f, size & 0x7f]),
-    tag,
-    ...Array.from({ length: 100 }, () => frame),
+    frames,
+  );
+}
+
+/** One silent MPEG frame of 128 kbit/s at 44.1 kHz: 144 * 128 000 / 44 100 bytes, rounded down. */
+const MPEG_FRAME = concat(new Uint8Array([0xff, 0xfb, 0x90, 0x00]), new Uint8Array(413));
+
+/** One MP3 file: an ID3v2.3 tag with a picture, then 100 silent frames. */
+function mp3WithTag(mime: string, picture: Uint8Array): Uint8Array {
+  const text = (id: string, value: string): Uint8Array =>
+    id3Frame(id, concat(new Uint8Array([0]), ascii(value)));
+  return concat(
+    id3Tag(
+      concat(
+        text("TIT2", "Zvucni test"),
+        text("TPE1", "Test Izvodjac"),
+        text("TALB", "Test Album"),
+        text("TRCK", "3/12"),
+        text("TYER", "1999"),
+        id3Frame(
+          "APIC",
+          // Latin-1 text, the type, a front cover, an empty description, the picture.
+          concat(new Uint8Array([0]), ascii(`${mime}\0`), new Uint8Array([3, 0]), picture),
+        ),
+      ),
+    ),
+    ...Array.from({ length: 100 }, () => MPEG_FRAME),
   );
 }
 
@@ -317,8 +327,13 @@ function box(type: string, ...payload: Uint8Array[]): Uint8Array {
 
 const NO_FLAGS = new Uint8Array(4);
 
-/** One M4A file: a movie header of two seconds and iTunes tags with a picture, and no audio. */
-function m4aWithTags(): Uint8Array {
+/**
+ * One M4A file: a movie header of two seconds and iTunes tags with a picture,
+ * and no audio. `title` is the title's data type and bytes; type 1 is UTF-8.
+ */
+function m4aWithTags(
+  title: readonly [number, Uint8Array] = [1, ascii("Severni vetar")],
+): Uint8Array {
   const value = (type: string, kind: number, bytes: Uint8Array): Uint8Array =>
     box(type, box("data", u32be(kind), new Uint8Array(4), bytes));
   return concat(
@@ -335,7 +350,7 @@ function m4aWithTags(): Uint8Array {
           box("hdlr", NO_FLAGS, new Uint8Array(4), ascii("mdir"), new Uint8Array(13)),
           box(
             "ilst",
-            value("©nam", 1, ascii("Severni vetar")),
+            value("©nam", ...title),
             value("©ART", 1, ascii("Test Izvođač")),
             value("©alb", 1, ascii("Test Album")),
             value("©day", 1, ascii("2001-05-06")),
@@ -366,7 +381,7 @@ function m4aWithSampleRun(samples: number): Uint8Array {
 
 describe("sniffAudioMime", () => {
   it("knows the five containers the library holds", () => {
-    expect(sniffAudioMime(ascii("ID3\u0004\u0000"))).toBe("audio/mpeg");
+    expect(sniffAudioMime(concat(id3Tag(new Uint8Array()), MPEG_FRAME))).toBe("audio/mpeg");
     expect(sniffAudioMime(new Uint8Array([0xff, 0xfb, 0x90, 0x00]))).toBe("audio/mpeg");
     expect(sniffAudioMime(ascii("fLaC"))).toBe("audio/flac");
     expect(sniffAudioMime(ascii("OggS"))).toBe("audio/ogg");
@@ -381,6 +396,24 @@ describe("sniffAudioMime", () => {
     expect(sniffAudioMime(new Uint8Array())).toBeNull();
     // A frame sync byte pair is required, not just a 0xFF: 0xFF 0x00 is not MPEG.
     expect(sniffAudioMime(new Uint8Array([0xff, 0x00]))).toBeNull();
+  });
+
+  // music-metadata 13 picks its parser from the bytes after an ID3 tag, so
+  // what follows the tags decides which parser runs in main.
+  it("classifies a file that begins with ID3 tags by what follows them", () => {
+    const tag = id3Tag(id3Frame("TIT2", concat(new Uint8Array([0]), ascii("T"))));
+    expect(sniffAudioMime(concat(tag, new Uint8Array(64), MPEG_FRAME))).toBe("audio/mpeg");
+    expect(sniffAudioMime(concat(tag, tag, MPEG_FRAME))).toBe("audio/mpeg");
+    expect(sniffAudioMime(concat(tag, flacWithComments()))).toBe("audio/flac");
+
+    // Formats the store does not hold, behind a tag: Matroska, WavPack, ASF.
+    expect(sniffAudioMime(concat(tag, new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0, 0])))).toBeNull();
+    expect(sniffAudioMime(concat(tag, ascii("wvpk"), new Uint8Array(32)))).toBeNull();
+    expect(sniffAudioMime(concat(tag, new Uint8Array([0x30, 0x26, 0xb2, 0x75])))).toBeNull();
+    // A tag with nothing after it, a tag longer than the file, a size that is not seven bits to a byte.
+    expect(sniffAudioMime(tag)).toBeNull();
+    expect(sniffAudioMime(tag.subarray(0, tag.byteLength - 1))).toBeNull();
+    expect(sniffAudioMime(concat(ascii("ID3"), new Uint8Array([3, 0, 0, 0, 0, 0, 0x80]), MPEG_FRAME))).toBeNull();
   });
 });
 
@@ -483,7 +516,7 @@ function expectStorable(tags: AudioTags): void {
   }
   for (const [value, low, high] of [
     [tags.trackNumber, 1, MAX_CULTURE_TRACK_NUMBER],
-    [tags.releaseYear, 1_000, 9_999],
+    [tags.releaseYear, MIN_CULTURE_YEAR, MAX_CULTURE_YEAR],
     [tags.durationMs, 0, MAX_CULTURE_DURATION_MS],
   ] as const) {
     if (value === null) continue;
@@ -547,6 +580,28 @@ describe("readAudioTags on files from outside", () => {
     expect(refused).toBeGreaterThan(0);
   });
 
+  it("refuses a Matroska file behind an ID3 tag, so that its parser never runs", async () => {
+    const tag = id3Tag(id3Frame("TIT2", concat(new Uint8Array([0]), ascii("Naslov"))));
+    const failure = await readAudioTags(
+      concat(tag, new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]), new Uint8Array(200)),
+      "lazna.mp3",
+      BOUNDS,
+    ).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(AudioImportError);
+    expect((failure as AudioImportError).problem).toBe("unsupported-format");
+  });
+
+  it("takes a tag that the library reads as a number for a missing one", async () => {
+    // An MP4 data atom of type 21 is a signed integer, here 5.
+    const tags = await readAudioTags(
+      m4aWithTags([21, new Uint8Array([0, 0, 0, 5])]),
+      "broj.m4a",
+      BOUNDS,
+    );
+    expect(tags.title).toBe("broj");
+    expect(tags.artist).toBe("Test Izvođač");
+  });
+
   it("refuses an M4A file whose sample list would fill the memory (GHSA-6fmh-662p-w6f5)", async () => {
     // 64 MB, a third of what the import accepts. music-metadata before 12.3.0
     // built an object for each sample until the process died.
@@ -558,8 +613,14 @@ describe("readAudioTags on files from outside", () => {
   });
 
   it("opens no connection, not even for a cover the file only links to", async () => {
-    // Node announces every client socket and every `fetch` on these channels.
-    const channels = ["net.client.socket", "udp.socket", "undici:request:create"];
+    // Node announces `net.connect`, a UDP socket, an `http` or `https` request
+    // and a `fetch` on these channels. A DNS lookup alone has no channel.
+    const channels = [
+      "net.client.socket",
+      "udp.socket",
+      "http.client.request.start",
+      "undici:request:create",
+    ];
     const opened: string[] = [];
     const onOpen = (_message: unknown, name: string | symbol): void => {
       opened.push(String(name));
