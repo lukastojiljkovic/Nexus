@@ -47,7 +47,7 @@ jobs:
       # analyses the source as written. That matters here because the app's own
       # build needs Electron's binary and a native SQLite module, neither of
       # which this job should have to fetch to read TypeScript.
-      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: javascript-typescript
           # The query pack and the one path exclusion live in that file, because
@@ -57,7 +57,7 @@ jobs:
           # else is.
           config-file: ./.github/codeql/codeql-config.yml
 
-      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: "/language:javascript-typescript"
 
