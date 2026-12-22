@@ -75,10 +75,13 @@ request. Participation is covered by
 
 Apache License 2.0. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
 
-Third-party notices are generated from the shipped dependency tree, never
-written by hand: they are shown inside the application under **Settings →
+Third-party notices are generated from the shipped dependency tree and from
+[`third-party.json`](apps/desktop/build/licences/third-party.json), which records
+what a package cannot say about itself: the parts inside native libraries, the
+fonts and the data tables. They are shown inside the application under **Settings →
 Licences**, attached to each release as `THIRD-PARTY-NOTICES.md`, and regenerated
-with `pnpm --filter @nexus/desktop licences`.
+with `pnpm --filter @nexus/desktop licences`. The source code of libvips and of the
+LGPL and MPL libraries built into it is attached to each release too.
 
 ---
 
