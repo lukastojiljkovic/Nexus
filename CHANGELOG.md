@@ -37,6 +37,12 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   affected by twenty node-tar advisories published on 2026-12-01 and
   2026-12-02, and it goes with it. node-llama-cpp runs cmake-js only to compile
   llama.cpp from source, which Nexus never does.
+- **semver 7.8.6, 6.3.2 and 5.7.3**, for GHSA-rfgr-cjwv-66j6 (moderate): parsing
+  a crafted version range could take very long. The shipped copy, 7.8.5 until
+  now, comes through node-llama-cpp, which parses no range with it; the others
+  are build tools.
+- **http-cache-semantics 4.3.0** in the build toolchain, replacing 4.2.0, for
+  GHSA-f27v-pv5m-c5g6. It is reached only through electron-builder's downloads.
 - **node-tar 7.5.24** in the build toolchain, for GHSA-ph3c-p786-j4rp. The other
   node-tar advisories are fixed only in tar 8, which electron-builder and
   node-gyp do not accept yet. Their build-time copies read no untrusted archive
