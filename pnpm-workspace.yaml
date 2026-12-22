@@ -384,6 +384,33 @@ overrides:
   # `pnpm why tar` still lists the build-time copies. Retires when cmake-js
   # depends on a patched tar, or node-llama-cpp stops depending on cmake-js.
   "node-llama-cpp@3.22.1>cmake-js": "-"
+  # GHSA-rfgr-cjwv-66j6 (moderate) — parsing a version RANGE with a long run of
+  # `v` or `=` takes quadratic time. Three majors of semver are in this tree,
+  # and each has its own fixed release: 7.8.6, 6.3.2 and 5.7.3.
+  #
+  # One affected copy was SHIPPED, 7.8.5 through node-llama-cpp, which uses it
+  # only to order the version folders of installed CUDA toolkits and parses no
+  # range. The others are build-time only, through electron-builder (5.x, 6.x
+  # and 7.x) and Babel (6.x), and none of them parses an untrusted range.
+  #
+  # Every dependant but one asks for a caret range that admits the fix, so this
+  # is `tar`'s mechanism: the lockfile's older copies still satisfy those
+  # ranges and are never re-resolved. The one is app-builder-lib, which asks for
+  # `~7.7.3`, and no 7.7 release has the fix. It calls `valid`, `validRange`,
+  # `satisfies`, `coerce`, `clean` and the comparisons, all still in 7.8.
+  #
+  # Each line retires when every dependant's own range for that major starts at
+  # its fixed release; these entries moved the lockfile, so it is not the test.
+  semver@5: ^5.7.3
+  semver@6: ^6.3.2
+  semver@7: ^7.8.6
+  # GHSA-f27v-pv5m-c5g6 (high) — a cached response whose `Vary` header has `*`
+  # beside other names could be served for a request it does not match. Fixed in
+  # 4.3.0. Build-time only, through @electron/get > got > cacheable-request in
+  # electron-builder, which downloads public release files. cacheable-request
+  # asks for `^4.0.0`, so this is `tar`'s mechanism again. Retires when
+  # cacheable-request's own range starts at 4.3.0.
+  http-cache-semantics@4: ^4.3.0
 
 # One four-line patch, and it is a TYPES bug rather than a code one. 13.0.3
 # added an `exports` map whose `"."` is a bare `"./lib/index.js"` with no
