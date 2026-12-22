@@ -17,9 +17,9 @@ dependency updates since 3.0.0.
 - **Updated libraries:** the Tiptap editor 3.35.1, MapLibre GL 6.21.0,
   dxf-viewer 1.0.51, mathjs 15.3.0, KaTeX 0.19.1, Transformers.js 4.3.2,
   sharp 0.35.6, hash-wasm 4.13.0 (the Argon2id behind the passcode and the
-  Recovery Kit) and pbf 5.2.1. three.js stays on 0.186, the line dxf-viewer
-  accepts, so the app ships one copy of it. The third-party notices list the
-  new versions.
+  Recovery Kit), pbf 5.2.1 and music-metadata 13.6.3. three.js stays on 0.186,
+  the line dxf-viewer accepts, so the app ships one copy of it. The third-party
+  notices list the new versions.
 - **Build tools:** electron-builder 26.18.0, Vite 7.3.8, Vitest 5.1.2 and
   Turborepo 2.11.13.
 

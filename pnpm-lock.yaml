@@ -163,8 +163,8 @@ importers:
         specifier: ^6.21.0
         version: 6.21.0(@types/react@19.3.3)(react@19.3.1)(use-sync-external-store@1.7.0(react@19.3.1))
       music-metadata:
-        specifier: ^13.0.5
-        version: 13.0.5
+        specifier: ^13.6.2
+        version: 13.6.3
       node-llama-cpp:
         specifier: ^3.22.1
         version: 3.22.1(patch_hash=b963df808e57625a6825d2c6446323938e0a2a16737c17d8c512c8084637f5b9)(typescript@5.9.3)
@@ -2184,8 +2184,8 @@ packages:
       y-protocols: ^1.0.1
       yjs: ^13.6.13
 
-  '@tokenizer/token@0.3.0':
-    resolution: {integrity: sha512-OvjF+z51L3ov0OyAU0duzsYuvO01PH7x4t6DJx+guahgTnBHkhJdG7soQeTSFLWN3efnHyibZ4Z8l2EuWwJN3A==}
+  '@tokenizer/token@1.0.0':
+    resolution: {integrity: sha512-Tjk9lFJpKHumVDx+AnOG4JZcdIiD2gbuJxDxaaS+5RJc3uM7vlxrH8UxTMehO1wg6JARkcohRqaECQ3vyw39gw==}
 
   '@tracespace/xml-id@4.2.7':
     resolution: {integrity: sha512-4T7uAx5HB6qwKNH7jQDiij4EDe+uP+zlFcccMpZageZA5S2V2GFxm3g5lThJdTaQhp8Or4FLsmu8C/BRdYS7hg==}
@@ -2804,10 +2804,6 @@ packages:
 
   concat-map@0.0.1:
     resolution: {integrity: sha512-/Srv4dswyQNBfohGpz9o6Yb3Gz3SrUDqBH5rTuhGR7ahtlbYKnVxw2bCFMRljaA7EXHaXZ8wsHdodFvbkhKmqg==}
-
-  content-type@3.1.1:
-    resolution: {integrity: sha512-GW4qUsfFo59d0HbUibDlWv5wPz+vAAcaTWbKIuKCf0JkC7wWkSyf8f13IpXn5JkeMlB2P8iTSSIjwXljorg2vA==}
-    engines: {node: '>=22'}
 
   convert-source-map@2.0.0:
     resolution: {integrity: sha512-Kvp459HrV2FEJ1CAsi1Ku+MY3kasH19TFykTz2xWmMeq6bk2NU3XXvfJ+Q61m0xktWwt+1HSYf3JZsTms3aRJg==}
@@ -3909,9 +3905,9 @@ packages:
   murmurhash-js@1.0.0:
     resolution: {integrity: sha512-TvmkNhkv8yct0SVBSy+o8wYzXjE4Zz3PCesbfs8HiCXXdcTuocApFv11UWlNFWKYsP2okqrhb7JNlSm9InBhIw==}
 
-  music-metadata@13.0.5:
-    resolution: {integrity: sha512-X/J4Zg956RSbcujM2PA3RYAV5LbS2QRneg96oLFLjLnc+i3cCwOXVLTgatcgmCsJEAY4DD9Y02n+3wMHzeORaw==}
-    engines: {node: '>=22'}
+  music-metadata@13.6.3:
+    resolution: {integrity: sha512-eqqC7MlL2ud9PP44chrppMMx6iqwBOknxFyRJA2Slx+K8jsgghgLmCAti40JrkY8102l/iqCeoTwUjZ66/+oMg==}
+    engines: {node: '>=20'}
 
   n-gram@2.0.2:
     resolution: {integrity: sha512-S24aGsn+HLBxUGVAUFOwGpKs7LBcG4RudKU//eWzt/mQ97/NMKQxDWHyHx63UNWk/OOdihgmzoETn1tf5nQDzQ==}
@@ -4542,8 +4538,8 @@ packages:
     resolution: {integrity: sha512-yDPMNjp4WyfYBkHnjIRLfca1i6KMyGCtsVgoKe/z1+6vukgaENdgGBZt+ZmKPc4gavvEZ5OgHfHdrazhgNyG7w==}
     engines: {node: '>=12'}
 
-  strtok3@10.8.0:
-    resolution: {integrity: sha512-e6bW3fD6V01DPmcbLfNtn0cjsiHvTKS/hivgbzqYMfHb/nLes4QQ0H5QBxlkPQayF4xv08AvlSgptGwN86Eemw==}
+  strtok3@10.10.1:
+    resolution: {integrity: sha512-uuXU2KlNtsS0DzVX2XrWkinJexA8aKUORvf4h1sbejC8YB572RgXo5iwo3hK/io/dEp77eR2101wHZF3Tm2z9A==}
     engines: {node: '>=18'}
 
   stylis@4.4.0:
@@ -4608,8 +4604,8 @@ packages:
     resolution: {integrity: sha512-e0votIpp4Uo2AJYSzVHV6xCcawuiez3DzqDAbrTc3YxBkplN6e+dM13ZeIcZnDg/QpSuU2zfZ3rzwY8ukEnaXw==}
     engines: {node: '>=14.14'}
 
-  token-types@6.2.0:
-    resolution: {integrity: sha512-s9euYHM//T3loJtbNUYdbAzsMlvKBeRS+XCLFy+UGosMQH19Hwjap5k19i4PPAEJJBsVIpMpVTxl4fIqCuNfUg==}
+  token-types@6.2.1:
+    resolution: {integrity: sha512-FxXI5//am2o0yQYSKpBU+suNWz6sQOL4Mtx8joVCQ506nnf8V/S/l+9iSH2FwDLK4EyHHf0eVv6U3P6okpKWdw==}
     engines: {node: '>=14.16'}
 
   tr46@0.0.3:
@@ -6498,7 +6494,7 @@ snapshots:
       y-protocols: 1.0.7(yjs@13.6.33)
       yjs: 13.6.33
 
-  '@tokenizer/token@0.3.0': {}
+  '@tokenizer/token@1.0.0': {}
 
   '@tracespace/xml-id@4.2.7': {}
 
@@ -7194,8 +7190,6 @@ snapshots:
   complex.js@2.4.2: {}
 
   concat-map@0.0.1: {}
-
-  content-type@3.1.1: {}
 
   convert-source-map@2.0.0: {}
 
@@ -8417,18 +8411,15 @@ snapshots:
 
   murmurhash-js@1.0.0: {}
 
-  music-metadata@13.0.5:
+  music-metadata@13.6.3:
     dependencies:
       '@borewit/text-codec': 0.2.3
-      '@tokenizer/token': 0.3.0
-      content-type: 3.1.1
-      debug: 4.4.3
+      '@tokenizer/token': 1.0.0
       media-typer: 2.0.0
-      strtok3: 10.8.0
-      token-types: 6.2.0
+      obug: 3.0.0
+      strtok3: 10.10.1
+      token-types: 6.2.1
       win-guid: 0.2.1
-    transitivePeerDependencies:
-      - supports-color
 
   n-gram@2.0.2: {}
 
@@ -9184,9 +9175,9 @@ snapshots:
     dependencies:
       ansi-regex: 6.4.0
 
-  strtok3@10.8.0:
+  strtok3@10.10.1:
     dependencies:
-      '@tokenizer/token': 0.3.0
+      '@tokenizer/token': 1.0.0
 
   stylis@4.4.0: {}
 
@@ -9261,10 +9252,10 @@ snapshots:
 
   tmp@0.2.7: {}
 
-  token-types@6.2.0:
+  token-types@6.2.1:
     dependencies:
       '@borewit/text-codec': 0.2.3
-      '@tokenizer/token': 0.3.0
+      '@tokenizer/token': 1.0.0
       ieee754: 1.2.1
 
   tr46@0.0.3: {}
