@@ -124,7 +124,9 @@ const SKELETON = [
   "apps/desktop/scripts/package-notice.mjs",
   // The notices no package carries, and what they are read from.
   "apps/desktop/scripts/third-party.mjs",
-  "apps/desktop/build/libvips-sources.json",
+  ...readdirSync(join(REPO_ROOT, "apps/desktop/build"))
+    .filter((name) => name.endsWith("-sources.json"))
+    .map((name) => `apps/desktop/build/${name}`),
   ...readdirSync(join(REPO_ROOT, LICENCES), { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => relative(REPO_ROOT, join(entry.parentPath, entry.name))),

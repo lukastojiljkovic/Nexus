@@ -210,24 +210,28 @@ jobs:
           node apps/desktop/scripts/render-notices.mjs release-docs/THIRD-PARTY-NOTICES.md
 
       # sharp's platform builds carry libvips and the LGPL and MPL libraries
-      # built into it, so their sources go beside the installers, in one archive:
-      # each library's release, the patches a build applies, and the build
-      # recipes, pinned to the sharp-libvips release in use
-      # (scripts/libvips-sources.test.mjs ties the pins to the installed sharp). A
-      # file that is not the pinned one, or a recipe that is not the pinned
-      # commit, stops the release.
-      - name: The libvips sources, checked against their pins
+      # built into it, and the AppImage starts with a program linked with libfuse
+      # (LGPL), so their sources go beside the installers, in one archive: each
+      # library's release, the patches a build applies, and the build recipes,
+      # pinned to the versions in use (scripts/libvips-sources.test.mjs and
+      # scripts/appimage-runtime.test.mjs tie the pins to them). A file that is
+      # not the pinned one, or a recipe that is not the pinned commit, stops the
+      # release.
+      - name: The sources of the copyleft libraries, checked against their pins
         run: |
           set -euo pipefail
-          pins=apps/desktop/build/libvips-sources.json
+          pins=(
+            apps/desktop/build/libvips-sources.json
+            apps/desktop/build/appimage-runtime-sources.json
+          )
           sources=$(mktemp -d)
-          out="$sources/libvips-sources"
+          out="$sources/third-party-sources"
           mkdir "$out"
-          jq -r '.files[] | [.file, .url, .sha256] | @tsv' "$pins" | while IFS=$'\t' read -r file url sha256; do
+          jq -r '.files[] | [.file, .url, .sha256] | @tsv' "${pins[@]}" | while IFS=$'\t' read -r file url sha256; do
             curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --output "$out/$file" "$url"
             printf '%s  %s\n' "$sha256" "$out/$file" | sha256sum --check --strict
           done
-          jq -r '.recipes[] | [.file, .repository, .commit] | @tsv' "$pins" | while IFS=$'\t' read -r file repository commit; do
+          jq -r '.recipes[] | [.file, .repository, .commit] | @tsv' "${pins[@]}" | while IFS=$'\t' read -r file repository commit; do
             checkout=$(mktemp -d)
             git -C "$checkout" init --quiet
             git -C "$checkout" fetch --quiet --depth 1 "$repository" "$commit"
@@ -235,7 +239,7 @@ jobs:
             git -C "$checkout" archive --format=tar.gz --prefix="${file%.tar.gz}/" --output "$out/$file" FETCH_HEAD
             rm -rf "$checkout"
           done
-          tar --create --file "release-docs/libvips-sources.tar" --directory "$sources" libvips-sources
+          tar --create --file "release-docs/third-party-sources.tar" --directory "$sources" third-party-sources
 
       # pnpm's own CycloneDX generator, reading the lockfile and the store this
       # job installed. It covers the whole workspace, development dependencies
@@ -298,7 +302,7 @@ jobs:
             echo "- [LICENSE](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/LICENSE) · [NOTICE](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/NOTICE)"
             echo "- [PRIVACY.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/PRIVACY.md) · [TERMS.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/TERMS.md)"
             echo "- [SECURITY.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/SECURITY.md) · [SUPPORT.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/SUPPORT.md)"
-            echo "- Third-party notices are attached as \`THIRD-PARTY-NOTICES.md\`, and are also shown in the application under Settings → Licences. The sources of libvips and of the LGPL and MPL libraries built into it are attached as \`libvips-sources.tar\`."
+            echo "- Third-party notices are attached as \`THIRD-PARTY-NOTICES.md\`, and are also shown in the application under Settings → Licences. The sources of libvips, of the LGPL and MPL libraries built into it and of the AppImage's start program are attached as \`third-party-sources.tar\`."
           } > release-docs/release-notes.md
 
       - id: docs
@@ -596,7 +600,7 @@ jobs:
         with:
           subject-path: |
             release-assets/*
-            release-docs/libvips-sources.tar
+            release-docs/third-party-sources.tar
             release-docs/THIRD-PARTY-NOTICES.md
             release-docs/sbom.cdx.json
 
@@ -613,6 +617,6 @@ jobs:
             --title "Nexus ${GITHUB_REF_NAME}" \
             --notes-file "$RUNNER_TEMP/release-notes.md" \
             release-assets/* \
-            release-docs/libvips-sources.tar \
+            release-docs/third-party-sources.tar \
             release-docs/THIRD-PARTY-NOTICES.md \
             release-docs/sbom.cdx.json

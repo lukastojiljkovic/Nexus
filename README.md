@@ -80,8 +80,9 @@ Third-party notices are generated from the shipped dependency tree and from
 what a package cannot say about itself: the parts inside native libraries, the
 fonts and the data tables. They are shown inside the application under **Settings →
 Licences**, attached to each release as `THIRD-PARTY-NOTICES.md`, and regenerated
-with `pnpm --filter @nexus/desktop licences`. The source code of libvips and of the
-LGPL and MPL libraries built into it is attached to each release too.
+with `pnpm --filter @nexus/desktop licences`. The source code of libvips, of the
+LGPL and MPL libraries built into it and of the AppImage's start program is attached
+to each release too.
 
 ---
 

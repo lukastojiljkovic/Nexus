@@ -2,8 +2,6 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { SOURCES_ARCHIVE } from "../apps/desktop/scripts/third-party.mjs";
-
 /**
  * sharp's platform builds carry libvips and the libraries built into it, several
  * of them under the LGPL and one (cairo) under the MPL 1.1, so every release
@@ -86,37 +84,8 @@ describe("the libvips sources", () => {
     }
   });
 
-  it("names each file by its URL, with a SHA-256, and each recipe by its commit", () => {
-    const names = [...pins.files, ...pins.recipes].map((entry) => entry.file);
-    expect(new Set(names).size).toBe(names.length);
-    for (const file of pins.files) {
-      expect(file.url, file.file).toMatch(/^https:\/\//);
-      expect(file.sha256, file.file).toMatch(/^[0-9a-f]{64}$/);
-      expect(file.file, file.file).toMatch(/^[A-Za-z0-9][A-Za-z0-9._-]*$/);
-    }
-    for (const recipe of pins.recipes) {
-      expect(recipe.repository).toMatch(/^https:\/\/github\.com\/[^/]+\/[^/]+\.git$/);
-      expect(recipe.commit).toMatch(/^[0-9a-f]{40}$/);
-      expect(recipe.file).toMatch(/^[A-Za-z0-9][A-Za-z0-9._-]*\.tar\.gz$/);
-    }
-    // The two builds' recipes are the releases this sharp-libvips names.
+  it("has the recipes of the two builds, at the releases this sharp-libvips names", () => {
     expect(pins.recipes.find((recipe) => recipe.component === "sharp-libvips").ref).toBe(`v${pins.sharpLibvips}`);
     expect(pins.recipes.find((recipe) => recipe.component === "build-win64-mxe").ref).toBe(`v${pins.vips}`);
-  });
-
-  it("is fetched, checked against the pins, attested and attached by the release workflow, as one named file", () => {
-    const release = readFileSync(join(ROOT, ".github", "workflows", "release.yml"), "utf8");
-    expect(release).toContain("apps/desktop/build/libvips-sources.json");
-    expect(release).toMatch(/\.files\[\]/);
-    expect(release).toMatch(/sha256sum --check --strict/);
-    // A recipe is the commit it was pinned to, never a moving branch head.
-    expect(release).toMatch(/\.recipes\[\]/);
-    expect(release).toMatch(/rev-parse FETCH_HEAD\)" = "\$commit"/);
-    const publish = release.slice(release.indexOf("\n  publish:"));
-    expect(release).toContain(`--file "release-docs/${SOURCES_ARCHIVE}"`);
-    expect(publish.split("\n").filter((line) => line.trim().replace(/ \\$/, "") === `release-docs/${SOURCES_ARCHIVE}`)).toHaveLength(2);
-    // The job that publishes takes files out of `release-docs` by name only: a file
-    // with an installer's name in there must not reach the release page.
-    expect(publish).not.toMatch(/release-docs\/\S*\*/);
   });
 });

@@ -21,10 +21,11 @@
 // build/gentoo/README.md).
 
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 
+import { appImageToolsPath, assertAppImage } from "./appimage-tools.mjs";
 import { assertSinglePrebuild, resourcesDir } from "./packaged-binary.mjs";
 import { assertPackagedNotices } from "./packaged-notices.mjs";
 import { platformNoticeEntriesHere } from "./platform-notices.mjs";
@@ -78,6 +79,8 @@ const electronViteBin = join(
 );
 run(process.execPath, [electronViteBin, "build"]);
 
+if (process.platform === "linux") process.env.APPIMAGE_TOOLS_PATH = await appImageToolsPath();
+
 const electronBuilderCli = require.resolve("electron-builder/cli.js");
 run(process.execPath, [
   electronBuilderCli,
@@ -88,6 +91,7 @@ run(process.execPath, [
 ]);
 
 assertPackaged();
+if (process.platform === "linux") assertBuiltAppImage();
 writeTargetNotices();
 
 /**
@@ -104,6 +108,21 @@ function assertPackaged() {
       `\nPackaging check: ${only} is the only prebuild in the package, each of its ${parts} binaries and fonts ` +
         `has a notice, and ${texts} licence texts lie beside it.`,
     );
+  } catch (error) {
+    console.error(`\n${error.message}`);
+    process.exit(1);
+  }
+}
+
+/** Reads the AppImage back: its start program is the one the notices name, and no library travels beside the app. */
+function assertBuiltAppImage() {
+  const { runtime } = JSON.parse(readFileSync(join("build", "appimage-runtime-sources.json"), "utf8"));
+  try {
+    const { version } = JSON.parse(readFileSync("package.json", "utf8"));
+    const built = readdirSync("release").filter((name) => name.endsWith(".AppImage") && name.includes(version));
+    if (built.length === 0) throw new Error(`Packaging check failed: release/ holds no AppImage of ${version}.`);
+    for (const name of built) assertAppImage({ file: join("release", name), runtime });
+    console.log(`Packaging check: ${built.join(", ")} starts with type2-runtime ${runtime.release} and carries no library in usr/lib.`);
   } catch (error) {
     console.error(`\n${error.message}`);
     process.exit(1);

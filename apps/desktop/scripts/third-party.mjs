@@ -12,7 +12,8 @@
 // NOTHING IS TYPED BY HAND THAT AN UPSTREAM PUBLISHES. A licence text is a file,
 // byte for byte, with the address it came from and its SHA-256; a file whose hash
 // differs stops the generator. What is written here in our own words (`statement`)
-// is the credit a licence asks for and what was changed.
+// is the credit a licence asks for and what was changed. A record whose licence asks
+// for the source names the file with its pins, beside this folder (`sources`).
 //
 // WHAT TIES A RECORD TO THE TREE. `covers` names the packaged files a record
 // speaks for, and `scripts/check-notices.mjs` fails on a native binary, a font or
@@ -21,7 +22,7 @@
 // inside a binary fails too, instead of leaving an old version in the notices.
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -37,7 +38,7 @@ export const SUPPLEMENT_FILE = "third-party.json";
 export const SOURCES_FILE = "SOURCES.txt";
 
 /** The archive those sources are in, attached to every release. */
-export const SOURCES_ARCHIVE = "libvips-sources.tar";
+export const SOURCES_ARCHIVE = "third-party-sources.tar";
 
 /** The record groups whose entries carry an id, a version and a notice of their own. */
 const GROUPS = { parts: "part", fonts: "font", data: "data" };
@@ -69,8 +70,13 @@ export function readSupplement(dir = LICENCES_DIR) {
   const unused = [...texts.keys()].filter((file) => !used.has(file));
   if (unused.length > 0) throw new Error(`no record uses ${unused.join(", ")}`);
 
-  const pins = join(dir, "..", "libvips-sources.json");
-  return { ...raw, texts, sources: existsSync(pins) ? sourcesNotice(JSON.parse(readFileSync(pins, "utf8")), releasesPage()) : "" };
+  const sourcesOf = new Map();
+  for (const { sources } of raw.parts) {
+    if (sources !== undefined) {
+      sourcesOf.set(sources, sourcesNotice(JSON.parse(readFileSync(join(dir, "..", sources), "utf8")), releasesPage()));
+    }
+  }
+  return { ...raw, texts, sourcesOf, sources: [...sourcesOf.values()].join(`\n${"-".repeat(80)}\n\n`) };
 }
 
 /** The repository's releases page, from the root manifest's `repository.url`. */
@@ -80,38 +86,38 @@ function releasesPage() {
 }
 
 /**
- * SOURCES.txt: where the source of each copyleft library built into libvips is.
- * GPL-3.0 section 6(d), which LGPL-3.0 builds on, MPL 1.1 section 3.6 and MPL 2.0
- * section 3.2 all ask for directions beside the object code. The release workflow
+ * One part of SOURCES.txt: where the source of each copyleft library in a record is.
+ * GPL-3.0 section 6(d), which LGPL-3.0 builds on, LGPL-2.1 section 6, MPL 1.1 section
+ * 3.6 and MPL 2.0 section 3.2 all ask for directions beside the object code. The release workflow
  * fetches the files named here, from the same pins, and attaches them as one
  * archive.
  */
-export function sourcesNotice(pins, releases) {
-  const lines = [
-    "The sources of libvips and of the LGPL and MPL libraries built into it",
-    "",
-    "sharp's build for each system carries libvips and the libraries its licensing",
-    "notice lists. The source of each copyleft one, the patches its build applies and",
-    `the recipes it is built with are in ${SOURCES_ARCHIVE}, as the files named`,
-    "below. It is attached to the release of this version of the app, beside its",
-    "installers:",
-    releases,
-    "",
-    ...pins.files.map(
+export function sourcesNotice({ title, about, files, recipes, crates = [] }, releases) {
+  const paragraphs = [
+    [title],
+    [
+      ...about,
+      `They are in ${SOURCES_ARCHIVE}, as the files named below, which is`,
+      "attached to the release of this version of the app, beside its installers:",
+      releases,
+    ],
+    files.map(
       ({ component, version, file, sha256, url }) =>
         `${component}${version === undefined ? "" : ` ${version}`}: ${file} (SHA-256 ${sha256}), from ${url}`,
     ),
-    "",
-    ...pins.recipes.map(
+    recipes.map(
       ({ component, builds, ref, commit, file, repository }) =>
         `${component}, the recipe of the ${builds} build, at ${ref} (commit ${commit}): ${file}, from ${repository}`,
     ),
-    "",
-    "librsvg is also built from these Rust crates under the Mozilla Public License 2.0,",
-    "whose source is on crates.io:",
-    ...pins.crates.map(({ name, version }) => `${name} ${version}: https://crates.io/crates/${name}/${version}`),
+    crates.length === 0
+      ? []
+      : [
+          "librsvg is also built from these Rust crates under the Mozilla Public License 2.0,",
+          "whose source is on crates.io:",
+          ...crates.map(({ name, version }) => `${name} ${version}: https://crates.io/crates/${name}/${version}`),
+        ],
   ];
-  return `${lines.join("\n")}\n`;
+  return `${paragraphs.filter((lines) => lines.length > 0).map((lines) => lines.join("\n")).join("\n\n")}\n`;
 }
 
 /**
@@ -121,7 +127,7 @@ export function sourcesNotice(pins, releases) {
 function noticeOf(record, supplement) {
   return [
     record.statement ?? "",
-    record.sources === true ? normalise(supplement.sources) : "",
+    record.sources === undefined ? "" : normalise(supplement.sourcesOf.get(record.sources)),
     ...record.texts.map((file) => supplement.texts.get(file).text),
   ]
     .filter((text) => text.length > 0)

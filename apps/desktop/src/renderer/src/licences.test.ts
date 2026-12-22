@@ -137,6 +137,7 @@ describe("the shipped third-party notices", () => {
 
   it("names what the native binaries contain", () => {
     expect(LICENCE_PACKAGES.filter((entry) => entry.id.startsWith("part:")).map((entry) => entry.id)).toEqual([
+      "part:appimage-runtime",
       "part:libvips",
       "part:llama.cpp",
       "part:onnxruntime",

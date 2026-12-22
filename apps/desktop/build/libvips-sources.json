@@ -7,6 +7,12 @@
     "crates: the Rust crates under the Mozilla Public License 2.0 that librsvg 2.63.4 locks in its Cargo.lock.",
     "release.yml fetches every file and checks it against its sha256, fetches every recipe by its commit and checks the commit, and attaches them all beside the installers."
   ],
+  "title": "The sources of libvips and of the LGPL and MPL libraries built into it",
+  "about": [
+    "sharp's build for each system carries libvips and the libraries its licensing",
+    "notice lists. These are the source of each copyleft one, the patches its build",
+    "applies and the recipes it is built with."
+  ],
   "sharpLibvips": "1.3.5",
   "vips": "8.18.8",
   "files": [

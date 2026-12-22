@@ -24,8 +24,11 @@ dependency updates since 3.0.0.
 - **Every licence notice is in one place.** Settings → Licences also lists the
   parts inside the native libraries, every font and the data tables, each with
   its full text, and the texts are in the installed app under
-  `resources/licences`. The sources of libvips and of the LGPL and MPL libraries
-  built into it are attached to the release.
+  `resources/licences`. The sources of libvips, of the LGPL and MPL libraries
+  built into it and of the AppImage's start program are attached to the release.
+- **The AppImage no longer brings six system libraries of its own** (the tray
+  icon's and notifications' among them). Nexus uses the ones the desktop has, as
+  the tar.gz does.
 - **The texts about the network are exact.** The privacy page, the README, the
   manual and Settings say what each network mode contacts, what a web search
   sends and how a download is checked. ONNX Runtime, the library behind voice and

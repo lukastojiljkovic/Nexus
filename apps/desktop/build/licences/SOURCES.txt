@@ -1,10 +1,25 @@
+The sources of libfuse and of the AppImage's start program
+
+The AppImage starts with type2-runtime, which is linked with libfuse. These are
+libfuse's source and the program's own, with its patch to libfuse and the scripts
+it is built with.
+They are in third-party-sources.tar, as the files named below, which is
+attached to the release of this version of the app, beside its installers:
+https://github.com/lukastojiljkovic/Nexus/releases
+
+libfuse 3.15.0: fuse-3.15.0.tar.xz (SHA-256 70589cfd5e1cff7ccd6ac91c86c01be340b227285c5e200baa284e401eea2ca0), from https://github.com/libfuse/libfuse/releases/download/fuse-3.15.0/fuse-3.15.0.tar.xz
+
+type2-runtime, the recipe of the AppImage build, at 20251108 (commit dd6cebedcbddde9c82f89b011e8e1d40b6e43868): type2-runtime-20251108.tar.gz, from https://github.com/AppImage/type2-runtime.git
+
+--------------------------------------------------------------------------------
+
 The sources of libvips and of the LGPL and MPL libraries built into it
 
 sharp's build for each system carries libvips and the libraries its licensing
-notice lists. The source of each copyleft one, the patches its build applies and
-the recipes it is built with are in libvips-sources.tar, as the files named
-below. It is attached to the release of this version of the app, beside its
-installers:
+notice lists. These are the source of each copyleft one, the patches its build
+applies and the recipes it is built with.
+They are in third-party-sources.tar, as the files named below, which is
+attached to the release of this version of the app, beside its installers:
 https://github.com/lukastojiljkovic/Nexus/releases
 
 libvips 8.18.8: vips-8.18.8.tar.xz (SHA-256 7871fc98498d90879d866b7de46cb52209dc859de7662dd6f596e7b0ff95014b), from https://github.com/libvips/libvips/releases/download/v8.18.8/vips-8.18.8.tar.xz
