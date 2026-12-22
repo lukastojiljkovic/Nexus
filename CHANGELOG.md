@@ -35,7 +35,7 @@ dependency updates since 3.0.0.
 
 - **Security fixes in the desktop app.** The details will be published in a
   security advisory once the release is out.
-- **music-metadata 13.0.5**, which reads the tags of the music you import in
+- **music-metadata 13.6.3**, which reads the tags of the music you import in
   Culture, replacing 12.2.2, for GHSA-6fmh-662p-w6f5 (moderate): a crafted M4A
   file could fill the app's memory and close it. Such a file is now refused as
   unreadable.
