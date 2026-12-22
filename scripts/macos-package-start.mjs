@@ -1,16 +1,20 @@
 // Starts the published macOS package on a hosted runner and records what happens.
 //
-//   node scripts/macos-package-start.mjs <work folder>
+//   node scripts/macos-package-start.mjs <work folder> <part>
+//
+// The parts are independent, each on a runner of its own:
+//   keychain  a copy with another signature meets the Keychain entry of an earlier copy
+//   opening   the steps a person takes to open the package, without Apple's developer tools
 //
 // Everything worth reading afterwards goes to `<work folder>/report`: `report.json`, one PNG of the whole
-// screen per step, and the crash reports macOS wrote. No dependencies: Node's own `fetch` and `WebSocket` are enough to talk to
+// screen per step. No dependencies: Node's own `fetch` and `WebSocket` are enough to talk to
 // Chromium's debugging port.
 
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, createReadStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const PACKAGE = {
@@ -22,9 +26,9 @@ const PORT = 9333;
 const LIMIT = 15_000;
 const APP = "/Applications/Nexus.app";
 const DATA = join(homedir(), "Library/Application Support/Nexus");
-const CRASHES = [join(homedir(), "Library/Logs/DiagnosticReports"), "/Library/Logs/DiagnosticReports"];
 
 const work = resolve(process.argv[2] ?? "macos-package");
+const part = process.argv[3];
 const reportDir = join(work, "report");
 mkdirSync(reportDir, { recursive: true });
 
@@ -60,34 +64,6 @@ async function sha256(file) {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(file)) hash.update(chunk);
   return hash.digest("hex");
-}
-
-const crashFiles = () =>
-  CRASHES.flatMap((dir) => (existsSync(dir) ? readdirSync(dir).map((name) => join(dir, name)) : [])).filter((file) =>
-    /Nexus.*\.(ips|crash)$/.test(file),
-  );
-
-/** Waits for a crash report that was not there before and returns the parts that say why the process ended. */
-async function newCrash(before, seconds) {
-  for (let i = 0; i < seconds; i += 1) {
-    const file = crashFiles().find((candidate) => !before.includes(candidate));
-    if (file !== undefined) {
-      await sleep(1500);
-      copyFileSync(file, join(reportDir, `crash-${file.split("/").pop()}`));
-      const text = readFileSync(file, "utf8");
-      const body = JSON.parse(text.slice(text.indexOf("\n") + 1));
-      const thread = body.threads?.[body.faultingThread];
-      return {
-        file: file.split("/").pop(),
-        exception: body.exception,
-        termination: body.termination,
-        signing: Object.fromEntries(Object.entries(body).filter(([key]) => key.startsWith("codeSigning"))),
-        frames: thread?.frames?.slice(0, 6).map((f) => `${body.usedImages?.[f.imageIndex]?.name}: ${f.symbol ?? f.imageOffset}`),
-      };
-    }
-    await sleep(1000);
-  }
-  return null;
 }
 
 /** The page's debugging target, or null when no window answers in time. */
@@ -151,39 +127,6 @@ async function stop() {
   for (let i = 0; i < 20 && running().length > 0; i += 1) await sleep(250);
 }
 
-/** Starts the program file itself. The exit status is the kernel's own answer, with nothing in between. */
-async function startDirectly(name, env = {}) {
-  const before = crashFiles();
-  const child = spawn(`${APP}/Contents/MacOS/Nexus`, [`--remote-debugging-port=${PORT}`], {
-    stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, ...env },
-  });
-  let output = "";
-  child.stdout.on("data", (chunk) => (output += chunk));
-  child.stderr.on("data", (chunk) => (output += chunk));
-  const ended = new Promise((ok) => child.once("exit", (code, signal) => ok({ code, signal })));
-  const first = await Promise.race([ended, page(30)]);
-  const alive = child.exitCode === null && child.signalCode === null;
-  const result = { alive, window: null, exit: alive ? null : first, output: output.slice(0, 4000) };
-  if (alive && first !== null) result.window = await describe(first);
-  result.picture = picture(name);
-  if (!alive) result.crash = await newCrash(before, 25);
-  await stop();
-  return result;
-}
-
-/** Starts the app the way a double click does, through LaunchServices. */
-async function startLikeAUser(name) {
-  const before = crashFiles();
-  // `open` waits as long as a system dialog is up; the picture below shows the dialog.
-  const opened = run("open", ["-n", APP, "--args", `--remote-debugging-port=${PORT}`], { timeout: 20_000 });
-  const target = await page(25);
-  const result = { open: opened, processes: running(), window: target === null ? null : await describe(target), picture: picture(name) };
-  if (target === null) result.crash = await newCrash(before, 15);
-  await stop();
-  return result;
-}
-
 async function describe(target) {
   const client = await connect(target);
   if (client === null) return { error: "the debugging socket did not open" };
@@ -197,47 +140,134 @@ async function describe(target) {
   return seen;
 }
 
-const signature = () => ({
-  verify: run("codesign", ["--verify", "--deep", "--strict", "--verbose=4", APP]),
-  verifyFramework: run("codesign", ["--verify", "--verbose=4", `${APP}/Contents/Frameworks/Electron Framework.framework`]),
-  display: run("codesign", ["-dvvv", APP]),
-  assess: run("spctl", ["--assess", "--type", "execute", "-vvv", APP]),
-});
-
 const quarantine = () =>
   run("xattr", ["-r", "-w", "com.apple.quarantine", `0081;${Math.floor(Date.now() / 1000).toString(16)};Safari;7A3F0C52-0000-4000-8000-000000000000`, APP]);
 
-/** The Privacy & Security page of System Settings: its text says whether macOS offers to open the app anyway. */
-async function privacySettings(name) {
-  run("open", ["x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security"], { timeout: 20_000 });
-  await sleep(6000);
-  const text = run("osascript", ["-e",
-    'tell application "System Events" to tell process "System Settings" to get value of static texts of entire contents of window 1'],
-    { timeout: 60_000 });
-  const result = { text, picture: picture(name) };
-  run("killall", ["System Settings"]);
-  return result;
+// --- System dialogs ------------------------------------------------------------------------------
+
+const jxa = (script, args = [], timeout = 60_000) =>
+  run("osascript", ["-l", "JavaScript", "-e", script, ...args], { timeout }).output;
+
+/** Every window on the screen that is not the program's own page: its texts, fields and buttons, as assistive tools see them. */
+function windows(only = []) {
+  const answer = jxa(`
+    const READ = ["AXStaticText", "AXButton", "AXTextField", "AXSecureTextField", "AXCheckBox", "AXTextArea", "AXLink"];
+    function run(argv) {
+      const out = [];
+      for (const p of Application("System Events").processes()) {
+        let name = "", list = [];
+        try { name = p.name(); if (argv.length > 0 && !argv.includes(name)) continue; list = p.windows(); } catch (e) { continue; }
+        for (const w of list) {
+          const seen = { process: name, title: "", parts: [] };
+          try { seen.title = w.name(); } catch (e) {}
+          if (argv.length === 0 && ["Finder", "Dock", "Nexus"].includes(name)) { out.push(seen); continue; }
+          let all = [];
+          try { all = w.entireContents(); } catch (e) { seen.error = String(e); }
+          for (const el of all.slice(0, 600)) {
+            try {
+              const role = el.role();
+              if (!READ.includes(role)) continue;
+              seen.parts.push([role.slice(2), el.name() ?? "", String(el.value() ?? "")].filter((v) => v !== "").join(": "));
+            } catch (e) {}
+          }
+          out.push(seen);
+        }
+      }
+      return JSON.stringify(out);
+    }`, only);
+  try {
+    return JSON.parse(answer);
+  } catch {
+    return answer;
+  }
 }
 
-const KEYCHAIN_ENTRY = "Nexus Safe Storage";
-/** Attributes only: the secret itself is never asked for. */
-const keychainEntry = () => run("security", ["find-generic-password", "-s", KEYCHAIN_ENTRY]).code === 0;
+/** Presses a button by its name, first as assistive tools do, then with a real click on its middle. */
+function press(process, button) {
+  return jxa(`
+    ObjC.import("CoreGraphics");
+    function find(process, button) {
+      const p = Application("System Events").processes.byName(process);
+      for (const w of p.windows()) {
+        for (const el of w.entireContents()) {
+          try { if (el.role() === "AXButton" && el.name() === button) return el; } catch (e) {}
+        }
+      }
+      return null;
+    }
+    function run([process, button]) {
+      let el = null;
+      try { el = find(process, button); } catch (e) { return "no such process: " + e; }
+      if (el === null) return "no such button";
+      const [x, y] = el.position(), [w, h] = el.size();
+      try { el.click(); } catch (e) {}
+      delay(1.5);
+      try { if (find(process, button) === null) return "pressed"; } catch (e) { return "pressed"; }
+      const at = $.CGPointMake(x + w / 2, y + h / 2);
+      for (const kind of [$.kCGEventMouseMoved, $.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp]) {
+        $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent($(), kind, at, $.kCGMouseButtonLeft));
+        delay(0.2);
+      }
+      delay(1.5);
+      try { return find(process, button) === null ? "clicked" : "still there"; } catch (e) { return "clicked"; }
+    }`, [process, button]);
+}
 
-function install({ quarantined = false } = {}) {
+const type = (text) => run("osascript", ["-e", "on run argv", "-e", 'tell application "System Events" to keystroke (item 1 of argv)', "-e", "end run", text]);
+const key = (code) => run("osascript", ["-e", `tell application "System Events" to key code ${code}`]);
+
+// --- The program ---------------------------------------------------------------------------------
+
+/** Opens the app as a double click does and attaches to its page. The client is null when no page answers. */
+async function openApp(seconds = 25) {
+  run("open", ["-n", APP, "--args", `--remote-debugging-port=${PORT}`], { timeout: 20_000 });
+  const target = await page(seconds);
+  return target === null ? null : connect(target);
+}
+
+const call = (client, expression) => client.evaluate(`(async () => { ${expression} })()`);
+const bodyText = (client) => client.evaluate("document.body.innerText.slice(0, 1500)");
+
+const install = () => {
   rmSync(APP, { recursive: true, force: true });
-  const copied = run("ditto", [join(volume, "Nexus.app"), APP]);
-  return quarantined ? { copied, quarantined: quarantine() } : { copied };
+  return run("ditto", [join(volume, "Nexus.app"), APP]).code;
+};
+const signAgain = () => run("codesign", ["--force", "--deep", "--sign", "-", APP]).code;
+
+/** A copy whose signature differs from every other copy's, as the next version's would. */
+function copyWithItsOwnSignature(name) {
+  const installed = install();
+  writeFileSync(join(APP, "Contents/Resources/copy.txt"), name);
+  const signed = signAgain();
+  const hash = /^CDHash=(.*)$/m.exec(run("codesign", ["-dvvv", APP]).output)?.[1];
+  return { installed, signed, hash };
 }
 
-/** As on a computer that has never run the program. */
-function forget() {
-  rmSync(DATA, { recursive: true, force: true });
-  run("security", ["delete-generic-password", "-s", KEYCHAIN_ENTRY]);
-  return { data: existsSync(DATA), keychainEntry: keychainEntry() };
+/** The program's own files, without Chromium's caches: size and hash, to see what a step changed. */
+async function dataFiles() {
+  const out = {};
+  const walk = async (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!/cache|storage|blob_storage|crashpad|shared_proto|webrtc/i.test(entry.name)) await walk(path);
+      } else if (entry.isFile() && /\.(json|db|key|guard|bin)$|guard|keychain/i.test(entry.name)) {
+        out[relative(DATA, path)] = `${statSync(path).size} ${(await sha256(path)).slice(0, 16)}`;
+      }
+    }
+  };
+  if (existsSync(DATA)) await walk(DATA);
+  return out;
 }
 
-const signAgain = () => run("codesign", ["--force", "--deep", "--sign", "-", APP]);
-const closeSystemDialogs = () => run("killall", ["CoreServicesUIAgent"]);
+/** Where each account keeps the secret that belongs to this computer: the field's name, never its value. */
+function guardStorage() {
+  const found = run("find", [DATA, "-name", "keychain.json"]).output.split("\n").filter(Boolean);
+  return found.map((path) => {
+    const parsed = JSON.parse(readFileSync(path, "utf8"));
+    return { file: relative(DATA, path), version: parsed.version, storage: parsed.guard?.storage };
+  });
+}
 
 // --- The machine and the package ---------------------------------------------------------------
 
@@ -245,86 +275,249 @@ step("machine", {
   system: run("sw_vers", []).output,
   arch: run("uname", ["-m"]).output,
   integrityProtection: run("csrutil", ["status"]).output,
-  bootArguments: run("sysctl", ["-n", "kern.bootargs"]).output,
-  codeSigningSettings: run("sh", ["-c", "sysctl -a 2>/dev/null | grep -Ei 'vm.cs_|amfi|codesign'"]).output,
   gatekeeper: run("spctl", ["--status"]).output,
-  session: run("stat", ["-f", "%Su", "/dev/console"]).output,
 });
+// The system's own "quit unexpectedly" window would cover the dialogs this check reads.
+run("defaults", ["write", "com.apple.CrashReporter", "DialogType", "none"]);
 
 const dmg = join(work, "Nexus.dmg");
-step("download", run("curl", ["-fsSL", "--retry", "3", "-o", dmg, PACKAGE.url], { timeout: 600_000 }));
+step("download", run("curl", ["-fsSL", "--retry", "3", "-o", dmg, PACKAGE.url], { timeout: 600_000 }).code);
 const got = step("sha256", await sha256(dmg));
 if (got !== PACKAGE.sha256) throw new Error(`the package's hash is ${got}, expected ${PACKAGE.sha256}`);
-
 const volume = join(work, "volume");
 step("mount", run("hdiutil", ["attach", dmg, "-nobrowse", "-readonly", "-mountpoint", volume]).code);
 
-// A hosted runner has System Integrity Protection off, and its kernel lets a program go on after a page that does
-// not match its signature. A Mac as it is sold ends such a program. This library asks the kernel for that rule for
-// the one program that loads it and prints the flags before and after; the package's own files stay as they are.
-const ruleSource = join(work, "rule.c");
-const rule = join(work, "rule.dylib");
-writeFileSync(ruleSource, `
-#include <stdint.h>
-#include <stdio.h>
-#include <unistd.h>
-int csops(pid_t pid, unsigned int ops, void *address, size_t size);
-__attribute__((constructor)) static void ask(void) {
-  uint32_t before = 0, after = 0;
-  csops(getpid(), 0, &before, sizeof before);
-  int result = csops(getpid(), 3, NULL, 0);
-  csops(getpid(), 0, &after, sizeof after);
-  fprintf(stderr, "signing flags of %d: 0x%08x, then 0x%08x (%d)\\n", getpid(), before, after, result);
+// --- keychain --------------------------------------------------------------------------------------
+
+async function keychainPart() {
+  const ENTRY = "Nexus Safe Storage";
+  const PASSWORD = "check-keychain";
+  const PASSCODE = "Check-2026-first";
+  const NEXT_PASSCODE = "Check-2026-second";
+  const LIST = "Written by the first copy";
+
+  // A keychain of this check's own, because its password must be known to answer the question with it.
+  const keychain = join(work, "check.keychain-db");
+  step("own keychain", [
+    run("security", ["create-keychain", "-p", PASSWORD, keychain]),
+    run("security", ["set-keychain-settings", keychain]),
+    run("security", ["list-keychains", "-d", "user", "-s", keychain]),
+    run("security", ["default-keychain", "-d", "user", "-s", keychain]),
+    run("security", ["unlock-keychain", "-p", PASSWORD, keychain]),
+  ].map((r) => r.code));
+
+  /** The entry's dates and names. The secret in it is never asked for. */
+  const entry = () => {
+    const found = run("security", ["find-generic-password", "-s", ENTRY, keychain]);
+    if (found.code !== 0) return null;
+    return found.output.split("\n").filter((line) => /"(cdat|mdat|acct)"/.test(line)).map((line) => line.trim());
+  };
+  const question = () => windows().filter((w) => !["Finder", "Dock", "Nexus"].includes(w.process));
+
+  /** Answers every question that comes, up to a limit, and says how many came. */
+  async function answer(how, limit = 6) {
+    const answers = [];
+    for (let i = 0; i < limit; i += 1) {
+      await sleep(3000);
+      const open = question();
+      if (open.length === 0) break;
+      if (i === 0) picture("question");
+      answers.push({ asked: open, answered: await how(open[0].process) });
+    }
+    return answers;
+  }
+  const deny = (process) => press(process, "Deny");
+  const allow = (button, password) => (process) => {
+    type(password);
+    return press(process, button);
+  };
+
+  const status = (client) => call(client, "return await window.nexus.getAuthStatus()");
+  const unlock = (client, passcode) =>
+    call(client, `const r = await window.nexus.unlockWithPasscode(${JSON.stringify(passcode)}); return r.ok ? "ok" : r`);
+  const lists = (client) =>
+    call(client, "const [p] = await window.nexus.listProfiles(); return (await window.nexus.listTaskLists(p.id)).map((l) => l.name)");
+
+  async function session(name, how, inside) {
+    const client = await openApp();
+    if (client === null) return step(name, { page: null, windows: windows(), picture: picture("no-page") });
+    const answers = how === null ? question() : await answer(how);
+    const result = {
+      answers,
+      status: await status(client),
+      text: await bodyText(client),
+      picture: picture(name.replace(/[^a-z]+/gi, "-").slice(0, 40)),
+      ...(inside ? await inside(client) : {}),
+      entry: entry(),
+      guard: guardStorage(),
+      files: await dataFiles(),
+    };
+    client.close();
+    await sleep(1000);
+    await stop();
+    return step(name, result);
+  }
+
+  rmSync(DATA, { recursive: true, force: true });
+  step("first copy", copyWithItsOwnSignature("first"));
+  let code = "";
+  await session("first copy, an account and one list", null, async (client) => {
+    const mode = await call(client, 'return await window.nexus.setNetworkMode("offline")');
+    const made = await call(client, `return await window.nexus.createAccount("Check", ${JSON.stringify(PASSCODE)})`);
+    code = made.recoveryCode ?? "";
+    const list = await call(client,
+      `const [p] = await window.nexus.listProfiles(); await window.nexus.createTaskList(p.id, ${JSON.stringify(LIST)}, null); return "ok"`);
+    return { mode, account: made.ok, recoveryCodeLength: code.length, list, lists: await lists(client) };
+  });
+  await session("first copy, started again", null, async (client) => ({
+    unlock: await unlock(client, PASSCODE), lists: await lists(client),
+  }));
+
+  step("second copy", copyWithItsOwnSignature("second"));
+  await session("second copy, denied", deny, async (client) => ({
+    unlock: await unlock(client, PASSCODE), after: await answer(deny),
+  }));
+  await session("second copy, a wrong password", async (process) => {
+    const first = allow("Allow", "not-the-password")(process);
+    await sleep(2000);
+    return { first, then: question(), escape: key(53).code };
+  }, async (client) => ({ unlock: await unlock(client, PASSCODE), after: await answer(deny) }));
+  await session("second copy, allowed once", allow("Allow", PASSWORD), async (client) => ({
+    unlock: await unlock(client, PASSCODE), lists: await lists(client),
+  }));
+  await session("second copy, always allowed", allow("Always Allow", PASSWORD), async (client) => ({
+    unlock: await unlock(client, PASSCODE), lists: await lists(client),
+  }));
+  await session("second copy, after always allowed", null, async (client) => ({
+    unlock: await unlock(client, PASSCODE), lists: await lists(client),
+  }));
+
+  step("third copy", copyWithItsOwnSignature("third"));
+  await session("third copy, denied and recovered with the code", deny, async (client) => ({
+    recovered: await call(client,
+      `const r = await window.nexus.unlockWithRecovery(${JSON.stringify(code)}, ${JSON.stringify(NEXT_PASSCODE)}); return r.ok ? "ok" : r`),
+    after: await answer(deny),
+    lists: await lists(client),
+  }));
+  await session("third copy, always allowed after the recovery", allow("Always Allow", PASSWORD), async (client) => ({
+    unlock: await unlock(client, NEXT_PASSCODE), lists: await lists(client),
+  }));
+
+  // A computer where the entry is gone: a reset keychain, or a profile copied without it.
+  step("entry deleted", run("security", ["delete-generic-password", "-s", ENTRY, keychain]).code);
+  await session("no entry", null, async (client) => ({ unlock: await unlock(client, NEXT_PASSCODE), lists: await lists(client) }));
+
+  // The program was opened once and never set up, then replaced by another version.
+  rmSync(DATA, { recursive: true, force: true });
+  step("fourth copy", copyWithItsOwnSignature("fourth"));
+  await session("fourth copy, no account yet, denied", deny, async (client) => {
+    await call(client, 'return await window.nexus.setNetworkMode("offline")');
+    await client.send("Page.reload");
+    await sleep(4000);
+    const form = { text: await bodyText(client), picture: picture("create-form-after-denial") };
+    const made = await call(client, `return await window.nexus.createAccount("Check", ${JSON.stringify(PASSCODE)})`);
+    return { form, account: made.ok ?? made };
+  });
 }
-`);
-step("rule", run("cc", ["-dynamiclib", "-o", rule, ruleSource]));
-const RULE = { DYLD_INSERT_LIBRARIES: rule };
 
-// --- As published ------------------------------------------------------------------------------
+// --- opening ---------------------------------------------------------------------------------------
 
-step("published: install", { ...forget(), ...install() });
-step("published: signature", signature());
-step("published: started directly", await startDirectly("published-direct"));
-step("published: started directly, invalid pages end the program", await startDirectly("published-direct-rule", RULE));
-step("published: quarantined", install({ quarantined: true }));
-step("published: opened with the quarantine attribute", await startLikeAUser("published-quarantine"));
-closeSystemDialogs();
-step("published: Privacy & Security", await privacySettings("published-privacy"));
+async function openingPart() {
+  const quarantined = () => {
+    const installed = install();
+    return { installed, attribute: quarantine().code, seen: run("xattr", ["-p", "com.apple.quarantine", APP]).output };
+  };
+  async function tryToOpen(name) {
+    const opened = run("open", [APP, "--args", `--remote-debugging-port=${PORT}`], { timeout: 15_000 });
+    const target = await page(12);
+    return step(name, {
+      open: opened,
+      window: target === null ? null : await describe(target),
+      windows: target === null ? windows() : [],
+      picture: picture(name.replace(/[^a-z]+/gi, "-").slice(0, 40)),
+    });
+  }
+  async function privacySettings(name) {
+    run("open", ["x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security"], { timeout: 20_000 });
+    await sleep(7000);
+    const seen = windows(["System Settings"]).flatMap((w) => w.parts ?? []);
+    return step(name, {
+      aboutTheApp: seen.filter((line) => /Nexus|Open Anyway|blocked/i.test(line)),
+      parts: seen.length,
+      picture: picture(name.replace(/[^a-z]+/gi, "-").slice(0, 40)),
+    });
+  }
 
-// --- The same files, signed again on this machine --------------------------------------------------
+  // As on a Mac that has never had Xcode or the command line tools.
+  step("developer tools", {
+    before: run("xcode-select", ["-p"]),
+    moved: run("bash", ["-c",
+      'sudo mkdir -p /opt/aside && for p in /Applications/Xcode*.app /Library/Developer/CommandLineTools; do [ -e "$p" ] && sudo mv "$p" /opt/aside/; done; sudo rm -f /var/db/xcode_select_link; ls /opt/aside']),
+    after: run("xcode-select", ["-p"]),
+    allocate: run("bash", ["-c", "/usr/bin/xcrun --find codesign_allocate"]),
+  });
 
-step("signed again: install", { ...forget(), ...install() });
-step("signed again: codesign", signAgain());
-step("signed again: signature", signature());
-step("signed again: started directly", await startDirectly("signed-direct"));
-step("signed again: keychain entry", keychainEntry());
-step("signed again: started directly, invalid pages end the program", await startDirectly("signed-direct-rule", RULE));
-step("signed again: opened", await startLikeAUser("signed-open"));
-step("signed again: quarantined", quarantine());
-step("signed again: opened with the quarantine attribute", await startLikeAUser("signed-quarantine"));
-closeSystemDialogs();
-step("signed again: Privacy & Security", await privacySettings("signed-privacy"));
+  step("as downloaded", quarantined());
+  await tryToOpen("as downloaded, opened");
+  step("as downloaded, dialog closed", [press("CoreServicesUIAgent", "Cancel"), press("CoreServicesUIAgent", "Done")]);
+  await privacySettings("as downloaded, Privacy & Security");
+  run("killall", ["System Settings"]);
+  await stop();
 
-// --- The commands for a copy that is already installed -----------------------------------------------
+  // In Terminal itself, so macOS judges the commands as it judges a person's.
+  const COMMANDS = [
+    "codesign --force --deep --sign - /Applications/Nexus.app",
+    "xattr -dr com.apple.quarantine /Applications/Nexus.app",
+    "open /Applications/Nexus.app",
+  ];
+  const log = join(work, "terminal.txt");
+  const script = join(work, "commands.command");
+  writeFileSync(script, COMMANDS.map((c) => `echo '> ${c}' >> ${log}; ${c} >> ${log} 2>&1; echo "exit $?" >> ${log}`).join("\n"));
+  chmodSync(script, 0o755);
+  step("Terminal, started", run("open", ["-a", "Terminal", script], { timeout: 60_000 }));
+  for (let i = 0; i < 60 && !(existsSync(log) && (readFileSync(log, "utf8").match(/^exit /gm) ?? []).length === COMMANDS.length); i += 1) await sleep(1000);
+  await sleep(6000);
+  step("Terminal, the commands", {
+    log: existsSync(log) ? readFileSync(log, "utf8") : null,
+    processes: running().map((line) => line.slice(0, 120)),
+    windows: windows(),
+    picture: picture("terminal-commands"),
+  });
+  step("Terminal, the signature after them", {
+    verify: run("codesign", ["--verify", "--deep", "--strict", APP]).code,
+    attribute: run("xattr", ["-p", "com.apple.quarantine", APP]),
+  });
+  await stop();
+  await tryToOpen("after the commands, opened again");
+  await stop();
+  run("killall", ["Terminal"]);
 
-step("commands: install", { ...forget(), ...install({ quarantined: true }) });
-step("commands: codesign", signAgain());
-step("commands: xattr", run("xattr", ["-dr", "com.apple.quarantine", APP]));
-step("commands: opened", await startLikeAUser("commands-open"));
+  // The same files with a valid signature and still quarantined: what the "Open Anyway" button is for.
+  rmSync(DATA, { recursive: true, force: true });
+  step("signed and quarantined", { installed: install(), signed: signAgain(), attribute: quarantine().code });
+  await tryToOpen("signed and quarantined, opened");
+  step("signed and quarantined, dialog closed", press("CoreServicesUIAgent", "Done"));
+  await privacySettings("signed and quarantined, Privacy & Security");
+  step("signed and quarantined, Open Anyway", press("System Settings", "Open Anyway"));
+  await sleep(4000);
+  step("signed and quarantined, the next question", { windows: windows(), picture: picture("open-anyway-question") });
+  const PASSWORD = "check-account";
+  step("known account password", run("sudo", ["sysadminctl", "-resetPasswordFor", "runner", "-newPassword", PASSWORD]).code);
+  step("signed and quarantined, Open Anyway again", press("CoreServicesUIAgent", "Open Anyway"));
+  await sleep(4000);
+  step("signed and quarantined, the password question", { windows: windows(), picture: picture("open-anyway-password") });
+  type(PASSWORD);
+  key(36);
+  await sleep(10_000);
+  step("signed and quarantined, in the end", {
+    processes: running().map((line) => line.slice(0, 200)),
+    windows: windows(),
+    picture: picture("open-anyway-end"),
+  });
+}
 
-// --- A profile and a keychain entry made by a copy with another signature ------------------------------
-
-step("other signature: first copy", { ...forget(), ...install() });
-step("other signature: first start", await startDirectly("other-signature-first"));
-step("other signature: keychain entry", keychainEntry());
-step("other signature: codesign", signAgain());
-step("other signature: started directly", await startDirectly("other-signature-second"));
-
-step(
-  "system log",
-  run("log", ["show", "--last", "10m", "--style", "compact", "--predicate",
-    '(process == "kernel" AND eventMessage CONTAINS "cs_invalid_page") OR (process == "syspolicyd" AND eventMessage CONTAINS "Nexus")'],
-    { timeout: 90_000 }).output
-    .split("\n").slice(-60).join("\n"),
-);
-step("unmount", run("hdiutil", ["detach", volume, "-force"]));
+const parts = { keychain: keychainPart, opening: openingPart };
+if (parts[part] === undefined) throw new Error(`unknown part: ${part}`);
+await parts[part]();
+await stop();
+step("unmount", run("hdiutil", ["detach", volume, "-force"]).code);
