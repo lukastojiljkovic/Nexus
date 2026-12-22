@@ -182,8 +182,13 @@ class Program {
   async kill() {
     this.client?.close();
     this.client = null;
-    run("pkill", ["-9", "-f", `${this.app}/Contents/`]);
-    if (!(await this.ended(10))) throw new Error("the program could not be ended");
+    // More than once: what waits for the program's end to start it again may have done so just before it was ended itself.
+    for (let i = 0; i < 10; i += 1) {
+      run("pkill", ["-9", "-f", `${this.app}/Contents/`]);
+      await sleep(1000);
+      if (this.pids().length === 0) return;
+    }
+    throw new Error("the program could not be ended");
   }
 }
 
