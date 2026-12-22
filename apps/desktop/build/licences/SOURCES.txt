@@ -45,3 +45,18 @@ cssparser-color 0.5.0: https://crates.io/crates/cssparser-color/0.5.0
 cssparser-macros 0.7.1: https://crates.io/crates/cssparser-macros/0.7.1
 dtoa-short 0.3.5: https://crates.io/crates/dtoa-short/0.3.5
 selectors 0.40.0: https://crates.io/crates/selectors/0.40.0
+
+--------------------------------------------------------------------------------
+
+The sources of the LGPL plug-ins in the Windows installer
+
+The Windows installer is an NSIS program, and two of its plug-ins are under the
+LGPL: nsis7z, which is built from 7-Zip's source, and StdUtils. These are the
+source of each and of 7-Zip.
+They are in third-party-sources.tar, as the files named below, which is
+attached to the release of this version of the app, beside its installers:
+https://github.com/lukastojiljkovic/Nexus/releases
+
+nsis7z 19.00: Nsis7z_19.00.7z (SHA-256 6f2f3730049926f40442ee0c8b7d3e3dee7ace544d82467ff8059ea3f4201c58), from https://nsis.sourceforge.io/mediawiki/images/6/69/Nsis7z_19.00.7z
+7-Zip 19.00: 7z1900-src.7z (SHA-256 9ba70a5e8485cf9061b30a2a84fe741de5aeb8dd271aab8889da0e9b3bf1868e), from https://www.7-zip.org/a/7z1900-src.7z
+StdUtils 1.14: StdUtils.2018-10-27.sources.tbz2 (SHA-256 c5e3b1a66219bc9564c2ccc1702691327eecf044ad33404ac268d725d22dca49), from https://github.com/lordmulder/stdutils/releases/download/1.14/StdUtils.2018-10-27.sources.tbz2

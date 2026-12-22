@@ -1,0 +1,42 @@
+{
+  "$comment": [
+    "The sources every release attaches for the two LGPL plug-ins inside the Windows installer: nsis7z, which unpacks the app, and StdUtils. The record windows-installer in licences/third-party.json is their notice and names every other program in the installer.",
+    "toolset: the two archives electron-builder makes the installer from when electron-builder.yml names no other (app-builder-lib, out/toolsets/windows.js). scripts/windows-installer.test.mjs fails when it takes others.",
+    "What the installer holds was read out of the finished 3.0.0 setup, whose programs are byte for byte those of the two archives. nsis7z.dll there (SHA-256 b393f05e8ff919ef071181050e1873c9a776e1a0ae8329aefff7007d0cadf592) is the one in Nsis7z_19.00.7z, which also holds the plug-in's source; the rest of its source is 7-Zip 19.00's. StdUtils.dll (SHA-256 b72e9013a6204e9f01076dc38dabbf30870d44dfc66962adbf73619d4331601e) is the Unicode one of the 1.14 release, whose source archive this is. Read on 2026-12-23.",
+    "Same shape as libvips-sources.json: release.yml fetches every file and checks its sha256."
+  ],
+  "title": "The sources of the LGPL plug-ins in the Windows installer",
+  "about": [
+    "The Windows installer is an NSIS program, and two of its plug-ins are under the",
+    "LGPL: nsis7z, which is built from 7-Zip's source, and StdUtils. These are the",
+    "source of each and of 7-Zip."
+  ],
+  "toolset": [
+    { "archive": "nsis-3.0.4.1.7z", "sha256": "9877df902530f96357d13a7a31ae2b9df67f48b11ffc9a1700a7c961574ec5fa" },
+    { "archive": "nsis-resources-3.4.1.7z", "sha256": "593a9a92ef958321293ac6a2ee61e64bf1bd543142a5bd6b3d310709cc924103" }
+  ],
+  "files": [
+    {
+      "component": "nsis7z",
+      "version": "19.00",
+      "file": "Nsis7z_19.00.7z",
+      "url": "https://nsis.sourceforge.io/mediawiki/images/6/69/Nsis7z_19.00.7z",
+      "sha256": "6f2f3730049926f40442ee0c8b7d3e3dee7ace544d82467ff8059ea3f4201c58"
+    },
+    {
+      "component": "7-Zip",
+      "version": "19.00",
+      "file": "7z1900-src.7z",
+      "url": "https://www.7-zip.org/a/7z1900-src.7z",
+      "sha256": "9ba70a5e8485cf9061b30a2a84fe741de5aeb8dd271aab8889da0e9b3bf1868e"
+    },
+    {
+      "component": "StdUtils",
+      "version": "1.14",
+      "file": "StdUtils.2018-10-27.sources.tbz2",
+      "url": "https://github.com/lordmulder/stdutils/releases/download/1.14/StdUtils.2018-10-27.sources.tbz2",
+      "sha256": "c5e3b1a66219bc9564c2ccc1702691327eecf044ad33404ac268d725d22dca49"
+    }
+  ],
+  "recipes": []
+}

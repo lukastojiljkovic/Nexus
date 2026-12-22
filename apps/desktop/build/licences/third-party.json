@@ -48,10 +48,6 @@
       "from": "https://github.com/spdx/license-list-data/blob/8ef412df51e71cd92dafdf837676973375627222/text/OFL-1.1.txt",
       "sha256": "8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd"
     },
-    "appimage-runtime/electron-builder.txt": {
-      "from": "https://github.com/electron-userland/electron-builder/blob/electron-builder@26.18.0/LICENSE",
-      "sha256": "bed8d0ab3e6031817f775a641ff37313b0f5591bc8ba0ed79b978dafbd4231ce"
-    },
     "appimage-runtime/libfuse.txt": {
       "from": "https://github.com/libfuse/libfuse/blob/fuse-3.15.0/LICENSE",
       "sha256": "b8832d9caaa075bbbd2aef24efa09f8b7ab66a832812d88c602da0c7b4397fad"
@@ -79,6 +75,10 @@
     "appimage-runtime/zstd.txt": {
       "from": "https://github.com/facebook/zstd/blob/v1.5.6/LICENSE",
       "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8"
+    },
+    "electron-builder.txt": {
+      "from": "https://github.com/electron-userland/electron-builder/blob/electron-builder@26.18.0/LICENSE",
+      "sha256": "bed8d0ab3e6031817f775a641ff37313b0f5591bc8ba0ed79b978dafbd4231ce"
     },
     "excalidraw.txt": {
       "from": "https://github.com/excalidraw/excalidraw/blob/v0.18.1/LICENSE",
@@ -323,6 +323,26 @@
     "tr46.txt": {
       "from": "https://github.com/jsdom/tr46/blob/bd303c13dc7ebc716c232f03cb80c79071e7a7f7/LICENSE.md",
       "sha256": "499d6d466d064e0460427967a344e2a32fcb86ea8c6cd1a285ec4f1fa03fba67"
+    },
+    "windows-installer/7-zip.txt": {
+      "from": "https://www.7-zip.org/a/7z1900-src.7z, its DOC/License.txt",
+      "sha256": "8b726d14f08a7fe230ee17d26862712c1bf9a34fbca8d97609ec951148e9e27d"
+    },
+    "windows-installer/elevate.txt": {
+      "from": "https://github.com/jpassing/elevate/blob/d5cfc93d1ce06844a39d1a334a7a8081d26b6204/LICENSE.md",
+      "sha256": "9f72cd8204854a7c5049209eb4ae1552613f3116d97dd2e737f94c21c80d3fdf"
+    },
+    "windows-installer/nsis.txt": {
+      "from": "https://github.com/kichik/nsis/blob/v304/COPYING",
+      "sha256": "3c8de989f6504d52f5f8dfafedb6668cd47201f5d01f1319570727c091425dd6"
+    },
+    "windows-installer/stdutils.txt": {
+      "from": "https://github.com/lordmulder/stdutils/releases/download/1.14/StdUtils.2018-10-27.zip, its LGPL_CLARIFICATION.txt",
+      "sha256": "ae0ab3f49b4473152181c1fe5670435faaca079eda0b261ee31a51a6180bc9e7"
+    },
+    "windows-installer/uac.txt": {
+      "from": "https://nsis.sourceforge.io/mediawiki/images/8/8f/UAC.zip, its License.txt",
+      "sha256": "997fd014643f27a2f240faf9b9b54a98371775c63eb38134829154794f7326fa"
     }
   },
   "packages": [
@@ -451,7 +471,7 @@
         "appimage-runtime/zstd.txt",
         "appimage-runtime/zlib.txt",
         "appimage-runtime/mimalloc.txt",
-        "appimage-runtime/electron-builder.txt",
+        "electron-builder.txt",
         "LGPL-2.1.txt"
       ],
       "covers": []
@@ -618,6 +638,24 @@
           "contains": "\"version\": \"7.0.0\""
         }
       ]
+    },
+    {
+      "id": "windows-installer",
+      "name": "The Windows installer's own program and its plug-ins",
+      "version": "3.0.4.1",
+      "licence": "Zlib AND LGPL-2.1-or-later AND others",
+      "statement": "The Windows installer and the uninstaller it leaves are programs made with NSIS 3.0.4.1 (zlib/libpng) from electron-builder's script (MIT). They carry these plug-ins: System, nsDialogs and nsExec of NSIS itself; UAC 0.2.4c (zlib/libpng) and WinShell (freeware), both by Anders Kjersem; StdUtils 1.14 (LGPL-2.1 or later), by LoRd_MuldeR; and nsis7z 19.00 (LGPL-2.1 or later, with the unRAR restriction for the code that reads RAR and the BSD-3-Clause License for LZFSE), by Nik Medved, Marek Mizanin and Stuart Welch, which unpacks the app and is built from 7-Zip's source. The installer also puts elevate.exe (MIT) beside the app, Copyright (C) 2007 Johannes Passing, electron-builder's helper for starting a program as administrator, which Nexus does not call.\n\nStdUtils and nsis7z and their use are covered by the GNU Lesser General Public License, version 2.1 or later, which is reproduced at the end of this notice. Each is a separate library file inside the installer. With the sources named below and Nexus's own you can build the installer again with your version of either.",
+      "sources": "nsis-sources.json",
+      "texts": [
+        "windows-installer/nsis.txt",
+        "electron-builder.txt",
+        "windows-installer/uac.txt",
+        "windows-installer/stdutils.txt",
+        "windows-installer/7-zip.txt",
+        "windows-installer/elevate.txt",
+        "LGPL-2.1.txt"
+      ],
+      "covers": []
     }
   ],
   "fonts": [

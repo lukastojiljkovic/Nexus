@@ -22,10 +22,11 @@ dependency updates since 3.0.0.
   saved in an earlier version opens with the same tiles left, its time and its
   shuffles, laid out on the new board.
 - **Every licence notice is in one place.** Settings → Licences also lists the
-  parts inside the native libraries, every font and the data tables, each with
-  its full text, and the texts are in the installed app under
+  parts inside the native libraries and the installers, every font and the data
+  tables, each with its full text, and the texts are in the installed app under
   `resources/licences`. The sources of libvips, of the LGPL and MPL libraries
-  built into it and of the AppImage's start program are attached to the release.
+  built into it, of the AppImage's start program and of two of the Windows
+  installer's plug-ins are attached to the release.
 - **The AppImage no longer brings six system libraries of its own** (the tray
   icon's and notifications' among them). Nexus uses the ones the desktop has, as
   the tar.gz does.

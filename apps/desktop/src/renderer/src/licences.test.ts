@@ -143,6 +143,7 @@ describe("the shipped third-party notices", () => {
       "part:onnxruntime",
       "part:sqlite3mc",
       "part:tesseract",
+      "part:windows-installer",
     ]);
   });
 

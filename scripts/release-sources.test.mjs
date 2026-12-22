@@ -17,7 +17,7 @@ const pins = pinned.map((file) => JSON.parse(readFileSync(join(BUILD, file), "ut
 
 describe("the sources a release attaches", () => {
   it("are those of every record that names some", () => {
-    expect(pinned).toEqual(["appimage-runtime-sources.json", "libvips-sources.json"]);
+    expect(pinned).toEqual(["appimage-runtime-sources.json", "libvips-sources.json", "nsis-sources.json"]);
     expect([...release.matchAll(/apps\/desktop\/build\/([a-z-]+-sources\.json)/g)].map(([, file]) => file).sort()).toEqual(pinned);
   });
 

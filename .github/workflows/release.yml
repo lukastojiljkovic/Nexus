@@ -210,19 +210,20 @@ jobs:
           node apps/desktop/scripts/render-notices.mjs release-docs/THIRD-PARTY-NOTICES.md
 
       # sharp's platform builds carry libvips and the LGPL and MPL libraries
-      # built into it, and the AppImage starts with a program linked with libfuse
-      # (LGPL), so their sources go beside the installers, in one archive: each
-      # library's release, the patches a build applies, and the build recipes,
-      # pinned to the versions in use (scripts/libvips-sources.test.mjs and
-      # scripts/appimage-runtime.test.mjs tie the pins to them). A file that is
-      # not the pinned one, or a recipe that is not the pinned commit, stops the
-      # release.
+      # built into it, the AppImage starts with a program linked with libfuse
+      # (LGPL), and two plug-ins of the Windows installer are under the LGPL, so
+      # their sources go beside the installers, in one archive: each library's
+      # release, the patches a build applies, and the build recipes, pinned to the
+      # versions in use (libvips-sources, appimage-runtime and windows-installer
+      # .test.mjs in scripts/ tie the pins to them). A file that is not the pinned
+      # one, or a recipe that is not the pinned commit, stops the release.
       - name: The sources of the copyleft libraries, checked against their pins
         run: |
           set -euo pipefail
           pins=(
             apps/desktop/build/libvips-sources.json
             apps/desktop/build/appimage-runtime-sources.json
+            apps/desktop/build/nsis-sources.json
           )
           sources=$(mktemp -d)
           out="$sources/third-party-sources"
@@ -302,7 +303,7 @@ jobs:
             echo "- [LICENSE](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/LICENSE) · [NOTICE](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/NOTICE)"
             echo "- [PRIVACY.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/PRIVACY.md) · [TERMS.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/TERMS.md)"
             echo "- [SECURITY.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/SECURITY.md) · [SUPPORT.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/SUPPORT.md)"
-            echo "- Third-party notices are attached as \`THIRD-PARTY-NOTICES.md\`, and are also shown in the application under Settings → Licences. The sources of libvips, of the LGPL and MPL libraries built into it and of the AppImage's start program are attached as \`third-party-sources.tar\`."
+            echo "- Third-party notices are attached as \`THIRD-PARTY-NOTICES.md\`, and are also shown in the application under Settings → Licences. The sources of libvips, of the LGPL and MPL libraries built into it, of the AppImage's start program and of the Windows installer's LGPL plug-ins are attached as \`third-party-sources.tar\`."
           } > release-docs/release-notes.md
 
       - id: docs
