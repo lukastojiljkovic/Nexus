@@ -807,48 +807,14 @@ async function measure() {
 }
 
 /**
- * The tests' fixtures, cut from the cached sources.
+ * The tests' fixture, cut from the cached source.
  *
- * `--fixtures` rewrites them: the USDA guide's page 6-15 as its positioned glyph
- * runs, and a section of the FSIS power-outage page as HTML. Both sources are
- * public domain, and each fixture is a few kilobytes of a much larger source,
- * which is the line ADR-091 draws between a pack and a fixture. Nothing but the
- * tests reads them.
+ * `--fixtures` rewrites it: a section of the FSIS power-outage page as HTML. The
+ * page is a US federal work in the public domain, and the fixture is a few
+ * kilobytes of it, which is the line ADR-091 draws between a pack and a fixture.
+ * Nothing but the tests reads it.
  */
 async function makeFixtures() {
-  const guide = await fetchCached(
-    "https://nchfp.uga.edu/papers/guide/GUIDE06_HomeCan_rev0715.pdf",
-    "GUIDE06_HomeCan_rev0715.pdf",
-    {},
-  );
-  const doc = await openDocument(guide.file);
-  const page = await doc.getPage(15);
-  const read = await readPage(page);
-  // Only the fields the converter reads, so the fixture stays readable in a
-  // diff: where each run was printed and what it said.
-  const items = read.items.map((item) => ({
-    id: item.id,
-    text: item.text,
-    x: Math.round(item.x * 100) / 100,
-    y: Math.round(item.y * 100) / 100,
-    width: Math.round(item.width * 100) / 100,
-    height: Math.round(item.height * 100) / 100,
-  }));
-  writeFileSync(
-    join(HERE, "fixtures", "usda-guide6-p15.items.json"),
-    `${JSON.stringify(
-      {
-        source: "https://nchfp.uga.edu/papers/guide/GUIDE06_HomeCan_rev0715.pdf",
-        page: 15,
-        pageHeight: read.pageHeight,
-        pageWidth: read.pageWidth,
-        items,
-      },
-      null,
-      1,
-    )}\n`,
-    "utf8",
-  );
   const fsis = await fetchCached(
     "https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/emergencies/keep-your-food-safe-during-emergencies",
     "fsis-keep-your-food-safe-during-emergencies.html",
@@ -868,7 +834,7 @@ async function makeFixtures() {
     html.slice(start, end),
     "utf8",
   );
-  console.log("fixtures written");
+  console.log("fixture written");
 }
 
 if (process.argv[1] !== undefined && resolve(fileURLToPath(import.meta.url)) === resolve(process.argv[1])) {
