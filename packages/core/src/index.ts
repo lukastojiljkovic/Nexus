@@ -611,6 +611,7 @@ export type {
   CsvFinanceTranslation,
 } from "./imex/csvFinance.js";
 
+export { cleanFileName, fileNameForType } from "./files/fileName.js";
 export {
   extensionForMime,
   isInlineImageMime,

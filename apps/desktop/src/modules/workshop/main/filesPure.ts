@@ -22,12 +22,11 @@ import {
 /**
  * The longest name a written file may have, in characters.
  *
- * `attachments.ts`'s own `MAX_SANITIZED_NAME_LENGTH`, copied for the same
- * reason that module copies `MAX_NOTE_ATTACHMENT_BYTES`: this is one app-wide
- * rule about names, and a second number would be a second answer. The
- * sanitizer itself is NOT copied — `files.ts` imports it from `attachments.ts`
- * — because a security rule with two implementations is a rule that will
- * disagree with itself one day.
+ * `@nexus/core`'s own `MAX_NAME_LENGTH` (`files/fileName.ts`), copied because
+ * this is one app-wide rule about names, and a second number would be a second
+ * answer. The rule for the name itself is NOT copied — `files.ts` calls
+ * `fileNameForType`, as the attachments do — because a security rule with two
+ * implementations is a rule that will disagree with itself one day.
  */
 export const WORKSHOP_NAME_MAX_LENGTH = 200;
 

@@ -1,10 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { BrowserWindow, OpenDialogOptions } from "electron";
 import { dialog, protocol, shell } from "electron";
 import { blobStorageName, decryptBlob, encryptBlob, type BlobKeys } from "@nexus/core/auth";
-import { extensionForMime, sniffMime } from "@nexus/core";
+import { cleanFileName, fileNameForType, sniffMime } from "@nexus/core";
 import { readFileBounded } from "./boundedRead.js";
 import type { SaveAttachmentResult } from "../shared/ipc.js";
 
@@ -166,51 +166,16 @@ export async function deleteBlobIfOrphaned(
   await unlinkIfPresent(legacyBlobPath(paths.legacyDir, sha256));
 }
 
-const MAX_SANITIZED_NAME_LENGTH = 200;
 const FALLBACK_FILE_NAME = "prilog";
 
-/** True for a path separator or an ASCII control character (codes below 0x20, or DEL at 0x7f) — never allowed verbatim in a filesystem name we construct. */
-function isUnsafeFileNameChar(ch: string): boolean {
-  if (ch === "/" || ch === "\\") return true;
-  const code = ch.charCodeAt(0);
-  return code < 0x20 || code === 0x7f;
-}
-
 /**
- * Strips path separators and control characters from a display file name
- * (collapsing consecutive unsafe characters into a single `_`), caps the
- * total length at 200 characters while preserving the final extension, and
- * never returns an empty string — a name that sanitizes away to nothing falls
- * back to `"prilog"`. Used for both `openExternally`'s temp copy and
- * `saveAttachmentAs`'s dialog default path; the renderer's `fileName` is
- * display-only and untrusted (SEC-EL-02), so nothing derived from it ever
- * reaches the filesystem unsanitized.
+ * A display name as the file name `saveAttachmentAs` offers: `cleanFileName`,
+ * with `"prilog"` for a name of which nothing is left. The renderer's `fileName`
+ * is display-only and untrusted (SEC-EL-02), so nothing derived from it ever
+ * reaches the filesystem as it came.
  */
 export function sanitizeFileName(name: string): string {
-  let collapsed = "";
-  let lastWasUnderscore = false;
-  for (const ch of name) {
-    if (isUnsafeFileNameChar(ch)) {
-      if (!lastWasUnderscore) collapsed += "_";
-      lastWasUnderscore = true;
-    } else {
-      collapsed += ch;
-      lastWasUnderscore = false;
-    }
-  }
-
-  const cleaned = collapsed.trim();
-  if (cleaned.length === 0 || cleaned === "_") return FALLBACK_FILE_NAME;
-  // "." / ".." survive the character filter but name a directory, not a file —
-  // join(tempDir, "..") would resolve to the parent and the copy would fail.
-  if (cleaned === "." || cleaned === "..") return FALLBACK_FILE_NAME;
-  if (cleaned.length <= MAX_SANITIZED_NAME_LENGTH) return cleaned;
-
-  const ext = extname(cleaned);
-  const maxBaseLength = Math.max(MAX_SANITIZED_NAME_LENGTH - ext.length, 0);
-  const base = cleaned.slice(0, cleaned.length - ext.length).slice(0, maxBaseLength);
-  const truncated = `${base}${ext}`;
-  return truncated.length === 0 ? FALLBACK_FILE_NAME : truncated;
+  return cleanFileName(name, FALLBACK_FILE_NAME);
 }
 
 /**
@@ -222,7 +187,7 @@ export function sanitizeFileName(name: string): string {
  * from the extension and from nothing else. The name it was given came from
  * `sanitizeFileName(attachment.fileName)`, and `fileName` is a renderer-supplied
  * display string validated only as „a non-empty string" (SEC-EL-02 treats it as
- * untrusted, and it is), while `sanitizeFileName` explicitly PRESERVES the final
+ * untrusted, and it is), while `sanitizeFileName` PRESERVES the final
  * extension. So a renderer with a scripting foothold attaches arbitrary bytes as
  * `Ugovor.pdf.exe`, the user clicks „otvori", and native code runs outside the
  * `sandbox: true` renderer — nullifying the control the whole Electron design
@@ -236,20 +201,12 @@ export function sanitizeFileName(name: string): string {
  * `sniffMime` knows seven types; everything else is `application/octet-stream`,
  * and an extensionless file makes Windows show its „open with" chooser. A human
  * then decides what opens bytes this product could not identify, which is the
- * correct authority for that decision.
- *
- * The base keeps its own dots — `arhiva.tar` sniffed as zip becomes
- * `arhiva.tar.zip` — because truncating at the first dot would rename files the
- * user recognises. What matters is only that the LAST extension is ours.
+ * correct authority for that decision. No dot of the name may stay then, or the
+ * extension before the discarded one takes its place: `fileNameForType` has the
+ * rule, and the workshop's results are named by it too.
  */
 export function safeOpenName(displayName: string, mime: string): string {
-  const sanitized = sanitizeFileName(displayName);
-  const claimed = extname(sanitized);
-  const base = claimed.length === 0 ? sanitized : sanitized.slice(0, -claimed.length);
-  const trimmed = base.trim();
-  // A name that was nothing but an extension (`.exe`) leaves an empty base.
-  const stem = trimmed.length === 0 ? FALLBACK_FILE_NAME : trimmed;
-  return `${stem.slice(0, MAX_SANITIZED_NAME_LENGTH)}${extensionForMime(mime)}`;
+  return fileNameForType(displayName, mime, FALLBACK_FILE_NAME);
 }
 
 /**

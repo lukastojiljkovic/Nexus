@@ -7,12 +7,13 @@
  * names) as well as collide-free extraction on any case-insensitive
  * filesystem (NTFS, APFS).
  *
- * Deliberately NOT the same helper as `apps/desktop`'s `sanitizeFileName`
- * (`main/attachments.ts`), which names a temp copy handed to the OS shell: that
- * one preserves the extension a file's own name already carries and falls back
- * to "prilog", this one builds a path segment inside an archive we own. Two
- * contracts that happen to share a technique, not one contract in two places.
+ * Deliberately NOT the same helper as `cleanFileName` (`files/fileName.ts`),
+ * which keeps the extension a file's own name already carries: this one builds a
+ * path segment inside an archive we own. Two contracts, and what Windows makes of
+ * a name is the one thing they share, so that part is written once, there.
  */
+
+import { escapeDeviceName, FORBIDDEN_NAME_CHARS, trimTrailingDotsAndSpaces } from "../files/fileName.js";
 
 /** The name a note with no title gets in the Markdown mirror — the same "Bez naslova" the UI shows (`strings.notes.untitled`). */
 export const UNTITLED_NOTE_NAME = "Bez naslova";
@@ -54,56 +55,10 @@ export const ARCHIVE_SEGMENT_NAMES: Readonly<Record<ArchiveLanguage, ArchiveSegm
   en: { untitledNote: UNTITLED_NOTE_NAME_EN, untitledFolder: UNTITLED_FOLDER_NAME_EN },
 };
 
-/** Every C0/C1 control character (code points 0-31 and 127), built from character codes so the source file never has to carry a raw control byte. */
-function controlCharRange(): string {
-  let chars = "";
-  for (let code = 0; code <= 0x1f; code += 1) chars += String.fromCharCode(code);
-  return chars + String.fromCharCode(0x7f);
-}
+/** `/ \ : * ? " < > |` plus every C0 control character and DEL. */
+const FORBIDDEN_CHARS = new RegExp(`[${FORBIDDEN_NAME_CHARS}]`, "g");
 
-/** `/ \ : * ? " < > |` plus every C0/C1 control character. */
-const FORBIDDEN_CHARS = new RegExp(`[/\\\\:*?"<>|${controlCharRange()}]`, "g");
-
-/**
- * A trailing run of dots and/or spaces removed, in one pass. Windows silently
- * drops these, which would otherwise collapse two distinct names into one.
- *
- * A scan rather than `/[. ]+$/`, which re-walked the run from every position in
- * it: a note title of a hundred thousand dots spent seconds here, and a title is
- * as hostile as the archive it came from.
- */
-function trimTrailingDotsAndSpaces(text: string): string {
-  let end = text.length;
-  while (end > 0 && (text[end - 1] === "." || text[end - 1] === " ")) end -= 1;
-  return text.slice(0, end);
-}
 const MAX_SEGMENT_LENGTH = 80;
-
-/** Windows' reserved device names. Reserved case-insensitively AND with any extension appended — `CON.txt` is still the console device — so the check below reads the stem, not the whole segment. */
-const RESERVED_DEVICE_NAMES = new Set<string>([
-  "CON",
-  "PRN",
-  "AUX",
-  "NUL",
-  "COM1",
-  "COM2",
-  "COM3",
-  "COM4",
-  "COM5",
-  "COM6",
-  "COM7",
-  "COM8",
-  "COM9",
-  "LPT1",
-  "LPT2",
-  "LPT3",
-  "LPT4",
-  "LPT5",
-  "LPT6",
-  "LPT7",
-  "LPT8",
-  "LPT9",
-]);
 
 /**
  * Turns `raw` (a note title, a folder name) into one filesystem-safe path
@@ -127,14 +82,7 @@ export function sanitizePathSegment(raw: string, fallback: string): string {
   if (result === "" || result === "." || result === "..") {
     return fallback;
   }
-  // The `_` goes on the STEM, not the end: `CON.txt_` still has the stem
-  // `CON` and stays reserved, while `CON_.txt` is an ordinary name.
-  const dotIndex = result.indexOf(".");
-  const stem = dotIndex === -1 ? result : result.slice(0, dotIndex);
-  if (RESERVED_DEVICE_NAMES.has(stem.toUpperCase())) {
-    return `${stem}_${result.slice(stem.length)}`;
-  }
-  return result;
+  return escapeDeviceName(result);
 }
 
 /**
