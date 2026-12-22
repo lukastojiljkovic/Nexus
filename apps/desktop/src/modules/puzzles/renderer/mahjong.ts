@@ -1,6 +1,7 @@
 import {
+  FORTRESS_SLOTS,
   MAHJONG_FACES,
-  TURTLE_SLOTS,
+  MAHJONG_LAYOUT,
   isMahjongFree,
   mahjongFacesMatch,
   mahjongFreeSlots,
@@ -27,10 +28,10 @@ import type { MahjongStateView } from "../shared/ipc.js";
  * **The geometry is the layout's own numbers.** A tile at `(x, y)` occupies
  * quarters `x..x+2` and `y..y+2` of the board, so a quarter is the unit and a
  * tile is two of them (`mahjong.ts`'s header states the quarter convention, and
- * the layer counts 87/36/16/4/1 that the turtle's own test pins come out of it).
- * The higher layers are NOT lifted by a whole tile: the layout data already
- * insets them by half a tile, which is exactly what „a tile one layer up rests
- * across four of them" means. The only thing added here is a 2px visual lift per
+ * the layer counts 96/32/12/4 that the fortress's own test pins come out of it).
+ * The higher layers are NOT moved by the drawing: a tower's roof already stands
+ * half a tile in, which is exactly what „a tile one layer up rests across four of
+ * them" means. The only thing added here is a 2px visual lift per
  * layer, so a stack reads as a stack to a person — pure presentation, and no
  * part of what a click targets.
  */
@@ -44,7 +45,7 @@ const bounds = (() => {
   let minY = Number.POSITIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
   let maxZ = 0;
-  for (const slot of TURTLE_SLOTS) {
+  for (const slot of FORTRESS_SLOTS) {
     minX = Math.min(minX, slot.x);
     maxX = Math.max(maxX, slot.x);
     minY = Math.min(minY, slot.y);
@@ -60,7 +61,7 @@ export const TILE_FACES: readonly string[] = MAHJONG_FACES;
 /** The board as the page holds it, rebuilt for the engine. */
 export function gameOf(state: MahjongStateView, seed: number): MahjongGame {
   return mahjongGameFrom({
-    slots: TURTLE_SLOTS,
+    slots: FORTRESS_SLOTS,
     faces: [...state.faces],
     remaining: [...state.remaining],
     seed,
@@ -69,7 +70,12 @@ export function gameOf(state: MahjongStateView, seed: number): MahjongGame {
 
 /** The board as the page stores it. `shuffles` is the row's own counter, which the engine does not carry on a game built from a value. */
 export function stateOf(game: MahjongGame, shuffles: number): MahjongStateView {
-  return { faces: [...game.faces], remaining: [...game.remaining], shuffles };
+  return {
+    layout: MAHJONG_LAYOUT,
+    faces: [...game.faces],
+    remaining: [...game.remaining],
+    shuffles,
+  };
 }
 
 /** How many tiles are still on the board. */
@@ -180,8 +186,8 @@ export function tileBox(
  * engine a question about it.
  */
 export function slotAt(index: number): MahjongSlot {
-  const slot = TURTLE_SLOTS[index];
-  if (slot === undefined) throw new RangeError(`puzzles: the turtle has no tile ${index}`);
+  const slot = FORTRESS_SLOTS[index];
+  if (slot === undefined) throw new RangeError(`puzzles: the fortress has no tile ${index}`);
   return slot;
 }
 
@@ -201,9 +207,9 @@ export function boardBox(cell: number): { width: number; height: number } {
  * number (`check:layers`' whole point).
  */
 export function stackOrder(): readonly number[] {
-  return TURTLE_SLOTS.map((_, index) => index).sort((left, right) => {
-    const a = TURTLE_SLOTS[left] as MahjongSlot;
-    const b = TURTLE_SLOTS[right] as MahjongSlot;
+  return FORTRESS_SLOTS.map((_, index) => index).sort((left, right) => {
+    const a = FORTRESS_SLOTS[left] as MahjongSlot;
+    const b = FORTRESS_SLOTS[right] as MahjongSlot;
     if (a.z !== b.z) return a.z - b.z;
     if (a.y !== b.y) return a.y - b.y;
     return a.x - b.x;

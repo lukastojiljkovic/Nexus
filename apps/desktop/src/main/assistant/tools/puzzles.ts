@@ -22,10 +22,10 @@
  */
 
 import {
+  FORTRESS_SLOTS,
   mahjongGameFrom,
   mahjongHint,
   sudokuHint,
-  TURTLE_SLOTS,
   type AssistantLocale,
   type AssistantText,
   type SudokuTechnique,
@@ -80,7 +80,7 @@ const GRADE_NAME: Readonly<Record<string, AssistantText>> = {
   "10x10": { sr: "10 × 10", en: "10 × 10" },
   "15x15": { sr: "15 × 15", en: "15 × 15" },
   "20x20": { sr: "20 × 20", en: "20 × 20" },
-  turtle: { sr: "Kornjača", en: "Turtle" },
+  turtle: { sr: "Tvrđava", en: "Fortress" },
   six: { sr: "šest brojeva", en: "six numbers" },
 };
 
@@ -250,7 +250,7 @@ function sudokuStep(state: SudokuState, locale: AssistantLocale): string {
 }
 
 function mahjongPair(state: MahjongState, seed: number, locale: AssistantLocale): string {
-  const game = mahjongGameFrom({ slots: TURTLE_SLOTS, faces: state.faces, remaining: state.remaining, seed });
+  const game = mahjongGameFrom({ slots: FORTRESS_SLOTS, faces: state.faces, remaining: state.remaining, seed });
   const pair = mahjongHint(game);
   if (pair === null) return text(locale, MAHJONG_NONE);
   return phrase(locale, MAHJONG_PAIR, game.faces[pair[0]] ?? "", game.faces[pair[1]] ?? "");

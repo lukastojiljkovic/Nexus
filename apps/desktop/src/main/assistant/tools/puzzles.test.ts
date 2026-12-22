@@ -3,7 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { NexusDatabase, PuzzlesStore, openDatabase, uuidv7 } from "@nexus/db";
-import { createMahjongGame, generateSudoku, type Tool, type ToolContext } from "@nexus/core";
+import {
+  createMahjongGame,
+  generateSudoku,
+  MAHJONG_LAYOUT,
+  type Tool,
+  type ToolContext,
+} from "@nexus/core";
 import { puzzlesTools } from "./puzzles.js";
 
 /**
@@ -121,7 +127,12 @@ describe("puzzles.hint", () => {
         puzzle: "mahjong",
         variant: "turtle",
         seed: 5,
-        state: { faces: [...game.faces], remaining: [...game.remaining], shuffles: 0 },
+        state: {
+          layout: MAHJONG_LAYOUT,
+          faces: [...game.faces],
+          remaining: [...game.remaining],
+          shuffles: 0,
+        },
         elapsedSeconds: 0,
       },
       NOW_ISO,
@@ -218,7 +229,7 @@ describe("puzzles.clear", () => {
 
   it("says so when there is no saved game to delete", async () => {
     const result = await tool("puzzles.clear").run({ puzzle: "mahjong", variant: "turtle" }, context("sr"));
-    expect(result).toEqual({ ok: false, content: "Neuspešno: nema igre u toku: Mahjong, Kornjača." });
+    expect(result).toEqual({ ok: false, content: "Neuspešno: nema igre u toku: Mahjong, Tvrđava." });
   });
 });
 

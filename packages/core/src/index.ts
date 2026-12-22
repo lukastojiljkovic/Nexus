@@ -2742,11 +2742,12 @@ export type {
 } from "./games/nonogram/nonogram.js";
 
 export {
+  FORTRESS,
+  FORTRESS_LAYER_COUNTS,
+  FORTRESS_SLOTS,
   MAHJONG_FACES,
+  MAHJONG_LAYOUT,
   MAHJONG_SOLVER_NODE_BUDGET,
-  TURTLE,
-  TURTLE_LAYER_COUNTS,
-  TURTLE_SLOTS,
   createMahjongDeal,
   createMahjongGame,
   isMahjongFree,
@@ -2761,6 +2762,7 @@ export {
   mahjongShuffle,
   mahjongUndo,
   mahjongWon,
+  relayMahjong,
   solveMahjong,
 } from "./games/mahjong/mahjong.js";
 export type {
