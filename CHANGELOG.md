@@ -14,6 +14,22 @@ dependency updates since 3.0.0.
 ### Changed
 
 - **Electron 44.12.1**, from 44.9.3.
+- **The assistant's language model runs on Vulkan on every graphics card.** On a
+  computer with NVIDIA's CUDA installed it used CUDA until now. The CUDA libraries
+  are no longer in the package, which makes the installed app about 520 MB smaller
+  on Windows.
+- **Mahjong has a new board, Fortress**, with 144 tiles in four layers. A game
+  saved in an earlier version opens with the same tiles left, its time and its
+  shuffles, laid out on the new board.
+- **Every licence notice is in one place.** Settings → Licences also lists the
+  parts inside the native libraries, every font and the data tables, each with
+  its full text, and the texts are in the installed app under
+  `resources/licences`. The sources of libvips and of the LGPL and MPL libraries
+  built into it are attached to the release.
+- **The texts about the network are exact.** The privacy page, the README, the
+  manual and Settings say what each network mode contacts, what a web search
+  sends and how a download is checked. ONNX Runtime, the library behind voice and
+  translation, now starts with its own telemetry switched off.
 - **Updated libraries:** the Tiptap editor 3.35.1, MapLibre GL 6.21.0,
   dxf-viewer 1.0.51, mathjs 15.3.0, KaTeX 0.19.1, Transformers.js 4.3.2,
   sharp 0.35.6, hash-wasm 4.13.0 (the Argon2id behind the passcode and the
