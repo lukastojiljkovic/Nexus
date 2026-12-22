@@ -40,7 +40,24 @@ export interface VoiceHost {
  * cheaper than an exemption in that gate.
  */
 export interface UtilityProcessPort {
-  start(modulePath: string, args: readonly string[], options: { readonly serviceName: string }): UtilityProcess;
+  start(
+    modulePath: string,
+    args: readonly string[],
+    options: { readonly serviceName: string; readonly env: NodeJS.ProcessEnv },
+  ): UtilityProcess;
+}
+
+/**
+ * The environment of a worker that loads ONNX Runtime: this process's own, with
+ * the library's telemetry off.
+ *
+ * Its Linux and macOS builds carry Microsoft's telemetry uploader, on by default,
+ * and read the variable as the library starts. The Windows build has no uploader
+ * and does not read it; PRIVACY.md says what that build does. Transformers.js
+ * sets the variable too, and this does not rest on it.
+ */
+export function onnxWorkerEnvironment(): NodeJS.ProcessEnv {
+  return { ...process.env, ORT_DISABLE_TELEMETRY: "1" };
 }
 
 /** How long a disposed worker is given to answer before it is killed. */
@@ -64,7 +81,7 @@ export function createVoiceHost(
 
   function ensureWorker(): UtilityProcess {
     if (worker !== null) return worker;
-    const started = start(entryPath, [], { serviceName: "nexus-voice" });
+    const started = start(entryPath, [], { serviceName: "nexus-voice", env: onnxWorkerEnvironment() });
     started.on("message", (message: unknown) => {
       if (replyProblem(message) !== null) return;
       const reply = message as VoiceReply;
