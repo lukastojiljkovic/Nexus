@@ -1,10 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
 <pkgmetadata>
-	<maintainer type="person">
-		<email>luka.d.stojiljkovic@gmail.com</email>
-		<name>Luka Stojiljković</name>
-	</maintainer>
+	<!-- maintainer-needed -->
 	<longdescription lang="en">
 		Nexus is an offline-first desktop workspace: tasks, calendar, notes,
 		documents, study, habits, fitness and finance in one encrypted
@@ -18,8 +15,8 @@
 	</longdescription>
 	<upstream>
 		<maintainer status="active">
-			<email>luka.d.stojiljkovic@gmail.com</email>
 			<name>Luka Stojiljković</name>
 		</maintainer>
+		<bugs-to>https://github.com/lukastojiljkovic/Nexus/issues</bugs-to>
 	</upstream>
 </pkgmetadata>

@@ -69,7 +69,8 @@ describe("the Wikipedia provider", () => {
     // „Scripts should use an informative User-Agent string with contact
     // information, or they may be blocked without notice."
     // (https://foundation.wikimedia.org/wiki/Policy:User-Agent_policy)
-    const policy = /^[^/]+\/[^\s]+ \(https:\/\/[^;]+; [^)]+\)$/;
+    // The page behind the address is the contact: the policy takes a page or an e-mail.
+    const policy = /^[^/]+\/[^\s]+ \(https:\/\/[^;)\s]+\)$/;
     expect(nexusUserAgent(VERSION)).toMatch(policy);
     expect(wikipediaSearchRequest("x", "sr", VERSION).headers["user-agent"]).toBe(nexusUserAgent(VERSION));
     expect(searxngSearchRequest("x", "https://searx.example.org", VERSION).headers["user-agent"]).toBe(
@@ -81,9 +82,7 @@ describe("the Wikipedia provider", () => {
   it("names the version it is handed, so the header follows the running build", () => {
     // The version is `app.getVersion()`'s, handed in at the Electron seam - never
     // written into this module, where it would go stale the day the app ships.
-    expect(nexusUserAgent("2.0.3")).toBe(
-      "Nexus/2.0.3 (https://github.com/lukastojiljkovic/Nexus; luka.d.stojiljkovic@gmail.com)",
-    );
+    expect(nexusUserAgent("2.0.3")).toBe("Nexus/2.0.3 (https://github.com/lukastojiljkovic/Nexus)");
     expect(wikipediaSearchRequest("x", "sr", "9.9.9").headers["user-agent"]).toContain("Nexus/9.9.9 ");
   });
 

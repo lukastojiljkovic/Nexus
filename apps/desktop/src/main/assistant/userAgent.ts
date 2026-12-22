@@ -20,5 +20,5 @@
  * it, must stay testable without Electron.
  */
 export function nexusUserAgent(version: string): string {
-  return `Nexus/${version} (https://github.com/lukastojiljkovic/Nexus; luka.d.stojiljkovic@gmail.com)`;
+  return `Nexus/${version} (https://github.com/lukastojiljkovic/Nexus)`;
 }

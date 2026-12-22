@@ -233,7 +233,7 @@ describe("web.search", () => {
     });
     await world.tool("web.search").run({ query: "vodonik" }, world.context());
     await world.tool("web.read").run({ url: "https://example.org/page" }, world.context());
-    const expected = `Nexus/${VERSION} (https://github.com/lukastojiljkovic/Nexus; luka.d.stojiljkovic@gmail.com)`;
+    const expected = `Nexus/${VERSION} (https://github.com/lukastojiljkovic/Nexus)`;
     expect(world.requests).toHaveLength(2);
     expect(world.agents).toEqual([expected, expected]);
   });
