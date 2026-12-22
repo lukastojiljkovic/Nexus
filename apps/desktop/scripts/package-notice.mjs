@@ -119,16 +119,21 @@ export function packageEntry(packageDir, declaredLicence) {
     .map((file) => normalise(readFileSync(join(packageDir, file), "utf8")))
     .filter((text) => text.length > 0)
     .join("\n\n");
+  // pnpm reads the manifest alone. A package whose manifest names no licence and
+  // whose licence file opens with the licence's own title has still named it.
+  const licence =
+    declaredLicence !== "Unknown" ? declaredLicence : /^The MIT License\b/.test(notice) ? "MIT" : "UNKNOWN";
   return {
     id: `npm:${manifest.name}@${manifest.version}`,
     name: manifest.name,
     version: manifest.version,
-    licence: declaredLicence === "Unknown" ? "UNKNOWN" : declaredLicence,
+    licence,
     notice,
     // `declared-only` is an ADMITTED GAP, never a guess: the package states an
     // id in its own manifest but ships no copy of the licence, so the id is
-    // reproduced and the text is not invented.
-    status: notice.length > 0 ? "file" : declaredLicence === "Unknown" ? "unknown" : "declared-only",
+    // reproduced and the text is not invented. The generator fills it from the
+    // supplement (`third-party.mjs`), whose status is `upstream`.
+    status: notice.length > 0 ? "file" : licence === "UNKNOWN" ? "unknown" : "declared-only",
     source:
       notice.length > 0
         ? files.join(", ")

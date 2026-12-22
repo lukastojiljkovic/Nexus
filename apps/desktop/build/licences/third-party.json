@@ -1,0 +1,809 @@
+{
+  "$comment": [
+    "The notices no installed package carries for us. apps/desktop/scripts/third-party.mjs reads this file and says what each field means; generate-licences.mjs merges it into licences.json, and scripts/check-notices.mjs fails when something that ships has no record.",
+    "texts: every licence text in this folder, byte for byte as its upstream publishes it, with the address it was read from and its SHA-256.",
+    "packages: npm packages that declare a licence and ship no copy of it. A name ending in /* stands for the whole scope.",
+    "parts: what native binaries and WebAssembly modules contain. fonts and data: files in our own source tree, and fonts whose package states another licence for its code.",
+    "covered: binaries whose licence is that of an entry the generator already writes, named by its id without the version.",
+    "own: data tables that owe nobody a notice, each with the reason."
+  ],
+  "texts": {
+    "CC-BY-4.0.txt": {
+      "from": "https://github.com/spdx/license-list-data/blob/8ef412df51e71cd92dafdf837676973375627222/text/CC-BY-4.0.txt",
+      "sha256": "d557539df68e771cc1eedcc91d13f70fca930e508d11eedcafa4b15db49e3744"
+    },
+    "CC-BY-SA-4.0.txt": {
+      "from": "https://github.com/spdx/license-list-data/blob/8ef412df51e71cd92dafdf837676973375627222/text/CC-BY-SA-4.0.txt",
+      "sha256": "cde7883b9050a1104f4ac19a1572aafd6e5d7323b68351aaf51fbf4beba54966"
+    },
+    "GPL-3.0.txt": {
+      "from": "https://github.com/gcc-mirror/gcc/blob/releases/gcc-14.2.0/COPYING3",
+      "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+    },
+    "ISC.txt": {
+      "from": "https://github.com/spdx/license-list-data/blob/8ef412df51e71cd92dafdf837676973375627222/text/ISC.txt",
+      "sha256": "521c6f0ed8e64736684f89843d16a4df6b4b7449acbcfc6ca6630a3037ca8c53"
+    },
+    "LGPL-3.0.txt": {
+      "from": "https://www.gnu.org/licenses/lgpl-3.0.txt",
+      "sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118"
+    },
+    "MIT.txt": {
+      "from": "https://github.com/spdx/license-list-data/blob/8ef412df51e71cd92dafdf837676973375627222/text/MIT.txt",
+      "sha256": "b05785f9f18e6716bab63424b11454513b9943a222595b70411009202fc592b5"
+    },
+    "MPL-1.1.txt": {
+      "from": "https://gitlab.freedesktop.org/cairo/cairo/-/blob/1.18.6/COPYING-MPL-1.1",
+      "sha256": "53692a2ed6c6a2c6ec9b32dd0b820dfae91e0a1fcdf625ca9ed0bdf8705fcc4f"
+    },
+    "MPL-2.0.txt": {
+      "from": "https://github.com/spdx/license-list-data/blob/8ef412df51e71cd92dafdf837676973375627222/text/MPL-2.0.txt",
+      "sha256": "66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172"
+    },
+    "OFL-1.1.txt": {
+      "from": "https://github.com/spdx/license-list-data/blob/8ef412df51e71cd92dafdf837676973375627222/text/OFL-1.1.txt",
+      "sha256": "8eea8287e5876b539670cadb82e99f9a7afddec6f6730811be1daf25d2e9bcfd"
+    },
+    "excalidraw.txt": {
+      "from": "https://github.com/excalidraw/excalidraw/blob/v0.18.1/LICENSE",
+      "sha256": "1352d204fdb90d5e482c13139d848bc2c9300a9a7de358a0a558a23e72d0d8be"
+    },
+    "franc.txt": {
+      "from": "https://github.com/wooorm/franc/blob/612ed4fe777a5b16383efad367c57a359feb78ed/license",
+      "sha256": "f5e0c5c44706ddda7ac2f9096f848222f1e0e90f88643955041c2735be84592b"
+    },
+    "libvips/THIRD-PARTY-NOTICES.txt": {
+      "from": "https://github.com/lovell/sharp-libvips/blob/v1.3.5/THIRD-PARTY-NOTICES.md",
+      "sha256": "6f0d5086e3bcbee12bcdacf5878b31d1104002aeecaeb241d3fff466108082fe"
+    },
+    "libvips/aom-PATENTS.txt": {
+      "from": "https://aomedia.googlesource.com/aom/+/refs/tags/v3.15.3/PATENTS",
+      "sha256": "661fb8e504744e95587b556b94a58343448300606a41bea8c7a9b97125696e61"
+    },
+    "libvips/aom.txt": {
+      "from": "https://aomedia.googlesource.com/aom/+/refs/tags/v3.15.3/LICENSE",
+      "sha256": "4764a286d8b2faeaf42f4418e7d7a28d58fc8fd4d00a3d0a7f44b0a4099de7f2"
+    },
+    "libvips/cgif.txt": {
+      "from": "https://github.com/dloebl/cgif/blob/v0.5.4/LICENSE",
+      "sha256": "7264dede477abab4ac3fe8236beb8153845c04ccd33b18f281085087e219fc6d"
+    },
+    "libvips/expat.txt": {
+      "from": "https://github.com/libexpat/libexpat/blob/R_2_11_0/COPYING",
+      "sha256": "73cc92f80889ab23c7287b1a11dd50fdec190c3f26ebe5938c579043817d651e"
+    },
+    "libvips/ffi.txt": {
+      "from": "https://github.com/libffi/libffi/blob/v3.8.2/LICENSE",
+      "sha256": "17b64dc60f3b6897a60f971e288b973f655c2edcdf08b25f3c3dd5549857881c"
+    },
+    "libvips/fontconfig.txt": {
+      "from": "https://gitlab.freedesktop.org/fontconfig/fontconfig/-/blob/2.18.4/COPYING",
+      "sha256": "51a51aa9823704fd90bccc616cdd17ebabb5b2b3e9cbde886ca02c7002288067"
+    },
+    "libvips/freetype.txt": {
+      "from": "https://github.com/freetype/freetype/blob/VER-2-15-0/docs/FTL.TXT",
+      "sha256": "5a5ee54c5001bbad1cdc1a57cc3dd4c42199b2da09d39c7ee41fab002d02967f"
+    },
+    "libvips/harfbuzz.txt": {
+      "from": "https://github.com/harfbuzz/harfbuzz/blob/15.2.0/COPYING",
+      "sha256": "ba8f810f2455c2f08e2d56bb49b72f37fcf68f1f4fade38977cfd7372050ad64"
+    },
+    "libvips/highway.txt": {
+      "from": "https://github.com/google/highway/blob/1.4.0/LICENSE",
+      "sha256": "e340270d4f64384569a91d546acb5b094d69ce47f0c015db77abb74dc6f815af"
+    },
+    "libvips/imagequant.txt": {
+      "from": "https://github.com/lovell/libimagequant/blob/v2.4.1/COPYRIGHT",
+      "sha256": "7391bfbcde4404cefb9849553362c3ab436f929f5cc1abb57071ec045590ee99"
+    },
+    "libvips/lcms.txt": {
+      "from": "https://github.com/mm2/Little-CMS/blob/lcms2.20/LICENSE",
+      "sha256": "6dbd60437f8ef91d8de1f08ad75882547fd4931bfcc3566a0735f28db1484d31"
+    },
+    "libvips/libarchive.txt": {
+      "from": "https://github.com/libarchive/libarchive/blob/v3.8.11/COPYING",
+      "sha256": "30e556b3959e3985d66efefec5eaac51d4995053caa1d3cffe6eb916f146f229"
+    },
+    "libvips/libnsgif.txt": {
+      "from": "https://github.com/libvips/libvips/blob/v8.18.8/libvips/foreign/libnsgif/COPYING",
+      "sha256": "1469b759cf18e43c6e1b4ff892307d3962cbbb337ac497620d6690a219fad10c"
+    },
+    "libvips/libpng.txt": {
+      "from": "https://github.com/pnggroup/libpng/blob/v1.6.59/LICENSE",
+      "sha256": "bdb0a645ea18c60507d0368379b1ac5474b92255fcc2d115e07486a7672ba526"
+    },
+    "libvips/libtiff.txt": {
+      "from": "https://gitlab.com/libtiff/libtiff/-/blob/v4.7.2/LICENSE.md",
+      "sha256": "0e27c2382d7b8147972bbb746e04059a1152c8d0fda9d03ef1399d1a433c4ade"
+    },
+    "libvips/libultrahdr.txt": {
+      "from": "https://github.com/google/libultrahdr/blob/v2.0.2/LICENSE",
+      "sha256": "c9247b5cb07866938643cc238292434e6f2af8642e1fce10771c0e4cc7909316"
+    },
+    "libvips/libwebp.txt": {
+      "from": "https://github.com/webmproject/libwebp/blob/v1.6.0/COPYING",
+      "sha256": "5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf"
+    },
+    "libvips/libxml2.txt": {
+      "from": "https://github.com/GNOME/libxml2/blob/v2.15.4/Copyright",
+      "sha256": "5d4873884a890122a4b9b20ad56ac6f7da1d796a5bfcf04a427970ac96217626"
+    },
+    "libvips/mozjpeg-ijg.txt": {
+      "from": "https://github.com/mozilla/mozjpeg/blob/08265790774cd0714832c9e675522acbe5581437/README.ijg",
+      "sha256": "f4a85f8677ca4e41b185c0a9f7c31a30ddb9ce43c561483ee92ef12db37c2a10"
+    },
+    "libvips/mozjpeg.txt": {
+      "from": "https://github.com/mozilla/mozjpeg/blob/08265790774cd0714832c9e675522acbe5581437/LICENSE.md",
+      "sha256": "96f5b328adbb78eeaaec6980d73fd558cb1e4d62560ed615646bc3cf5e532430"
+    },
+    "libvips/pixman.txt": {
+      "from": "https://gitlab.freedesktop.org/pixman/pixman/-/blob/pixman-0.46.4/COPYING",
+      "sha256": "fac9270f0987b96ff4533fca3548c633e02083cbba4a0172a3b149b2e4019793"
+    },
+    "libvips/zlib-ng.txt": {
+      "from": "https://github.com/zlib-ng/zlib-ng/blob/2.3.3/LICENSE.md",
+      "sha256": "6c9f0d975b41afaa34d22f55bb8986ce69e5cb7ad327cb2b28820cd425edf5ee"
+    },
+    "llama.cpp/cpp-httplib.txt": {
+      "from": "https://github.com/ggml-org/llama.cpp/blob/v0.5.0/vendor/cpp-httplib/LICENSE",
+      "sha256": "4b45cbe16d7b71b89ae6127e26e0d90a029198ca5e958ad8e3d0b8bbed364d8b"
+    },
+    "llama.cpp/jsonhpp.txt": {
+      "from": "https://github.com/ggml-org/llama.cpp/blob/v0.5.0/licenses/LICENSE-jsonhpp",
+      "sha256": "c0d068392ea65358b798b8c165103560f06e9e3b38c4ab4e2d8810a7b931af86"
+    },
+    "llama.cpp/llama.cpp.txt": {
+      "from": "https://github.com/ggml-org/llama.cpp/blob/v0.5.0/LICENSE",
+      "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
+    },
+    "llama.cpp/prebuilt.txt": {
+      "from": "https://www.npmjs.com/package/@node-llama-cpp/win-x64/v/3.22.1 (LICENSE)",
+      "sha256": "c34e5ffca98ede216da5157cff6df2ee6762a48d3391797edb6593df24849501"
+    },
+    "llama.cpp/rotate-bits.txt": {
+      "from": "https://github.com/ggml-org/llama.cpp/blob/v0.5.0/vendor/hash/rotate-bits/LICENSE.md",
+      "sha256": "ca0b44aec101afb6b46f4c39b23369fa06a64fb9c0add37c2689d702156fee55"
+    },
+    "llama.cpp/xxhash.txt": {
+      "from": "https://github.com/ggml-org/llama.cpp/blob/v0.5.0/vendor/hash/xxhash/LICENSE",
+      "sha256": "6ffedbc0f7878612d2b23589f1ff2ab15633e1df7963a5d9fc750ec5500c7e7a"
+    },
+    "murmurhash-js.txt": {
+      "from": "the README of murmurhash-js 1.0.0 (section License)",
+      "sha256": "00309875dc165cf120f89b6d04ff97b9958bbc7b9db1a26457a602dcf4e35937"
+    },
+    "noto-sans.txt": {
+      "from": "https://github.com/notofonts/noto-fonts/blob/main/LICENSE",
+      "sha256": "0dab92d0544f7b233403f14b84a663bdbfa746982eda629e7f4f9ffe1b036feb"
+    },
+    "onnxruntime-ThirdPartyNotices.txt": {
+      "from": "https://github.com/microsoft/onnxruntime/blob/v1.30.0/ThirdPartyNotices.txt",
+      "sha256": "143764b952fdb1a7c69ce653bfba74a7744d6a8a573bfb73e235fba356c83de3"
+    },
+    "onnxruntime.txt": {
+      "from": "https://github.com/microsoft/onnxruntime/blob/v1.30.0/LICENSE",
+      "sha256": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c"
+    },
+    "pmtiles.txt": {
+      "from": "https://github.com/protomaps/PMTiles/blob/fb83b768c4f5e42c1c4f083cbee7157a8ad4918a/LICENSE",
+      "sha256": "0371c38f338835f7fc13ed71176f3d92144e22c8b736a31cced57adbbeb647b3"
+    },
+    "protomaps-basemaps.txt": {
+      "from": "https://github.com/protomaps/basemaps/blob/42ffaaa4a85a41bfcb23e43cc0f5b492a5eca123/LICENSE.md",
+      "sha256": "74f975cfedd168098c43b5cfd6e587e40604684c4ffcec3e90d24b3b09c061b0"
+    },
+    "radix-ui.txt": {
+      "from": "https://github.com/radix-ui/primitives/blob/72b4895e768dd6d54ba7e737413b0e48baad43a3/LICENSE",
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    },
+    "react-remove-scroll-bar.txt": {
+      "from": "https://github.com/theKashey/react-remove-scroll-bar/blob/40feef13e0eb9df430e0e425c5664de93dc2750b/LICENSE",
+      "sha256": "a79aae0c0f21990d9d963bb3c5a79cdcea9a46f8523ba55c58d7fe776b6ebc84"
+    },
+    "seedrandom.txt": {
+      "from": "the README of seedrandom 3.0.5 (section LICENSE)",
+      "sha256": "a2f8b2797b74adcb84ea4b68022e4cdc473b76b0a22c6d52dd5997ba2813e212"
+    },
+    "sqlite3mc/Apache-2.0.txt": {
+      "from": "https://github.com/utelle/SQLite3MultipleCiphers/blob/fe66b67744acb6403770a747f85211ff6bac1cb0/licenses/Apache-2.0.txt",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    "sqlite3mc/BSD-2-Clause-botan.txt": {
+      "from": "https://github.com/utelle/SQLite3MultipleCiphers/blob/fe66b67744acb6403770a747f85211ff6bac1cb0/licenses/BSD-2-Clause-botan.txt",
+      "sha256": "24d395c57eb685470d2d6f10c97acdf83abc19eec61bc4e0c87fc86f929d01e4"
+    },
+    "sqlite3mc/BSD-3-Clause-sha2.txt": {
+      "from": "https://github.com/utelle/SQLite3MultipleCiphers/blob/fe66b67744acb6403770a747f85211ff6bac1cb0/licenses/BSD-3-Clause-sha2.txt",
+      "sha256": "dcfa92bcc7598096cee461048a309c5fcf2bec3380b8462d40d5e1f54ee18087"
+    },
+    "sqlite3mc/CC0-1.0.txt": {
+      "from": "https://github.com/utelle/SQLite3MultipleCiphers/blob/fe66b67744acb6403770a747f85211ff6bac1cb0/licenses/CC0-1.0.txt",
+      "sha256": "5537d4d10b76b81b6e8dfd8b644480a4b1efa332fbb0cdb61126c5be781ef7b4"
+    },
+    "sqlite3mc/ISC-libsodium.txt": {
+      "from": "https://github.com/utelle/SQLite3MultipleCiphers/blob/fe66b67744acb6403770a747f85211ff6bac1cb0/licenses/ISC-libsodium.txt",
+      "sha256": "dcfb8cb285578db753bbf2b6089f5748498bdf716daf07e91cbfaca80d0a72ce"
+    },
+    "sqlite3mc/MIT-bearssl.txt": {
+      "from": "https://github.com/utelle/SQLite3MultipleCiphers/blob/fe66b67744acb6403770a747f85211ff6bac1cb0/licenses/MIT-bearssl.txt",
+      "sha256": "6e191a41695072bf0a9f230aa67c233055b9f1d35321be8297804223b33fb7bf"
+    },
+    "sqlite3mc/MIT-libaegis.txt": {
+      "from": "https://github.com/utelle/SQLite3MultipleCiphers/blob/fe66b67744acb6403770a747f85211ff6bac1cb0/licenses/MIT-libaegis.txt",
+      "sha256": "2239900b73e88ac9f37bd9fdf5d668fa67862645b983fc2ee5a4c20095aa5fe7"
+    },
+    "sqlite3mc/MIT-miniz.txt": {
+      "from": "https://github.com/utelle/SQLite3MultipleCiphers/blob/fe66b67744acb6403770a747f85211ff6bac1cb0/licenses/MIT-miniz.txt",
+      "sha256": "53231c04993ac0c8ac965aa48e632e46552d9d41f92686d5ec45d80d0b6c9e26"
+    },
+    "sqlite3mc/PD-md5-solar-designer.txt": {
+      "from": "https://github.com/utelle/SQLite3MultipleCiphers/blob/fe66b67744acb6403770a747f85211ff6bac1cb0/licenses/PD-md5-solar-designer.txt",
+      "sha256": "1718b776acc0841e7d5275b70b534a86c3e58c6b750757a8034573952309b20f"
+    },
+    "sqlite3mc/SQLite3MultipleCiphers.txt": {
+      "from": "https://github.com/utelle/SQLite3MultipleCiphers/blob/fe66b67744acb6403770a747f85211ff6bac1cb0/LICENSE",
+      "sha256": "39205ec18e0f25f56c62d3bda9768e7509b63a74ba58beb7442903dfc81c247a"
+    },
+    "sqlite3mc/THIRD_PARTY_NOTICES.txt": {
+      "from": "https://github.com/utelle/SQLite3MultipleCiphers/blob/fe66b67744acb6403770a747f85211ff6bac1cb0/THIRD_PARTY_NOTICES.md",
+      "sha256": "75aaaec6dfab7799cf7e0d682f7ce760bb8635355706dc3e924c50e561c38aa7"
+    },
+    "tesseract/giflib.txt": {
+      "from": "https://github.com/mirrorer/giflib/blob/fa37672085ce4b3d62c51627ab3c8cf2dda8009a/COPYING",
+      "sha256": "0c9b7990ecdca88b676db232c226548ac408b279f550d424d996f0d83591dd8e"
+    },
+    "tesseract/leptonica.txt": {
+      "from": "https://github.com/DanBloomberg/leptonica/blob/4af068b56a9674da915debea4ed7e1b9885b17e8/leptonica-license.txt",
+      "sha256": "87829abb5bbb00b55a107365da89e9a33f86c4250169e5a1e5588505be7d5806"
+    },
+    "tesseract/libjpeg.txt": {
+      "from": "https://github.com/LuaDist/libjpeg/blob/6c0fcb8ddee365e7abc4d332662b06900612e923/README",
+      "sha256": "c791da525733040e622ed257c7b096b8f5191b332604ead0c6bc2b54cbd8e0d1"
+    },
+    "tesseract/libpng.txt": {
+      "from": "https://github.com/glennrp/libpng/blob/a37d4836519517bdce6cb9d956092321eca3e73b/LICENSE",
+      "sha256": "33ba4e187d8b0c8d7ab2bc2e522bb095219e03089e9aa0122b4fb9eb2b7de82b"
+    },
+    "tesseract/libtiff.txt": {
+      "from": "https://gitlab.com/libtiff/libtiff/-/blob/b51bb157123264e26d34c09cc673d213aea61fc7/COPYRIGHT",
+      "sha256": "fbd6fed7938541d2c809c0826225fc85e551fdbfa8732b10f0c87e0847acafd7"
+    },
+    "tesseract/libwebp.txt": {
+      "from": "https://github.com/webmproject/libwebp/blob/20ef03ee351d4ff03fc5ff3ec4804a879d1b9d5c/COPYING",
+      "sha256": "5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf"
+    },
+    "tesseract/openlibm.txt": {
+      "from": "https://github.com/JuliaMath/openlibm/blob/ae2d91698508701c83cab83714d42a1146dccf85/LICENSE.md",
+      "sha256": "b1843fbf5b03f519a5f0a44fce751bdd1022ae7148614923f9d6293e17a18b17"
+    },
+    "tesseract/tesseract.txt": {
+      "from": "https://github.com/Balearica/tesseract/blob/2a9c1c49c360462733c386d2a44fcd22c4e21411/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    "tesseract/zlib.txt": {
+      "from": "https://github.com/madler/zlib/blob/21767c654d31d2dccdde4330529775c6c5fd5389/README",
+      "sha256": "fc2c3368901700f0acdeb1d8afeaca5923296768ec6824ecdf627aac396001fd"
+    },
+    "tr46.txt": {
+      "from": "https://github.com/jsdom/tr46/blob/bd303c13dc7ebc716c232f03cb80c79071e7a7f7/LICENSE.md",
+      "sha256": "499d6d466d064e0460427967a344e2a32fcb86ea8c6cd1a285ec4f1fa03fba67"
+    }
+  },
+  "packages": [
+    {
+      "name": "@excalidraw/excalidraw",
+      "licence": "MIT",
+      "texts": [
+        "excalidraw.txt"
+      ]
+    },
+    {
+      "name": "@protomaps/basemaps",
+      "licence": "BSD-3-Clause",
+      "texts": [
+        "protomaps-basemaps.txt"
+      ]
+    },
+    {
+      "name": "@radix-ui/*",
+      "licence": "MIT",
+      "texts": [
+        "radix-ui.txt"
+      ]
+    },
+    {
+      "name": "@reflink/*",
+      "licence": "MIT",
+      "statement": "@reflink/reflink declares the MIT licence in its package.json and publishes no licence text and no copyright line, in the package or in its repository (https://github.com/pnpm/reflink). The standard text of that licence:",
+      "texts": [
+        "MIT.txt"
+      ]
+    },
+    {
+      "name": "franc",
+      "licence": "MIT",
+      "texts": [
+        "franc.txt"
+      ]
+    },
+    {
+      "name": "guid-typescript",
+      "licence": "ISC",
+      "statement": "guid-typescript declares the ISC licence in its package.json, names its author as \"nicolas\", and publishes no licence text, in the package or in its repository (https://github.com/NicolasDeveloper/guid-typescript). The standard text of that licence:",
+      "texts": [
+        "ISC.txt"
+      ]
+    },
+    {
+      "name": "javascript-natural-sort",
+      "licence": "MIT",
+      "statement": "The header of naturalSort.js states: \"Natural Sort algorithm for Javascript - Version 0.7 - Released under MIT license. Author: Jim Palmer (based on chunking idea from Dave Koelle)\". No licence text is published, in the package or in its repository (https://github.com/Bill4Time/javascript-natural-sort). The standard text of that licence:",
+      "texts": [
+        "MIT.txt"
+      ]
+    },
+    {
+      "name": "murmurhash-js",
+      "licence": "MIT",
+      "texts": [
+        "murmurhash-js.txt"
+      ]
+    },
+    {
+      "name": "onnxruntime-common",
+      "licence": "MIT",
+      "texts": [
+        "onnxruntime.txt"
+      ]
+    },
+    {
+      "name": "onnxruntime-node",
+      "licence": "MIT",
+      "texts": [
+        "onnxruntime.txt"
+      ]
+    },
+    {
+      "name": "onnxruntime-web",
+      "licence": "MIT",
+      "texts": [
+        "onnxruntime.txt"
+      ]
+    },
+    {
+      "name": "pmtiles",
+      "licence": "BSD-3-Clause",
+      "texts": [
+        "pmtiles.txt"
+      ]
+    },
+    {
+      "name": "react-remove-scroll-bar",
+      "licence": "MIT",
+      "texts": [
+        "react-remove-scroll-bar.txt"
+      ]
+    },
+    {
+      "name": "seedrandom",
+      "licence": "MIT",
+      "texts": [
+        "seedrandom.txt"
+      ]
+    },
+    {
+      "name": "tr46",
+      "licence": "MIT",
+      "texts": [
+        "tr46.txt"
+      ]
+    }
+  ],
+  "parts": [
+    {
+      "id": "libvips",
+      "name": "libvips and the libraries built into it",
+      "version": "8.18.8",
+      "licence": "LGPL-3.0-or-later",
+      "statement": "Nexus uses libvips, through sharp, to read and resize images. libvips and its use are covered by the GNU Lesser General Public License, version 3 or later. sharp's build for each system carries libvips as separate library files, which you may replace with your own build of the same interface, and libvips itself contains the libraries in the table below, each under the terms the table names.\n\nThe Mozilla Public License 1.1, which cairo is under, the GNU Lesser General Public License and the GNU General Public License are reproduced at the end of this notice.\n\nThis software is based in part on the work of the Independent JPEG Group. Portions of this software are copyright (c) 2026 The FreeType Project (www.freetype.org). All rights reserved.",
+      "sources": true,
+      "texts": [
+        "libvips/THIRD-PARTY-NOTICES.txt",
+        "libvips/aom-PATENTS.txt",
+        "libvips/aom.txt",
+        "libvips/cgif.txt",
+        "libvips/expat.txt",
+        "libvips/ffi.txt",
+        "libvips/fontconfig.txt",
+        "libvips/freetype.txt",
+        "libvips/harfbuzz.txt",
+        "libvips/highway.txt",
+        "libvips/imagequant.txt",
+        "libvips/lcms.txt",
+        "libvips/libarchive.txt",
+        "libvips/libnsgif.txt",
+        "libvips/libpng.txt",
+        "libvips/libtiff.txt",
+        "libvips/libultrahdr.txt",
+        "libvips/libwebp.txt",
+        "libvips/libxml2.txt",
+        "libvips/mozjpeg-ijg.txt",
+        "libvips/mozjpeg.txt",
+        "libvips/pixman.txt",
+        "libvips/zlib-ng.txt",
+        "MPL-1.1.txt",
+        "LGPL-3.0.txt",
+        "GPL-3.0.txt"
+      ],
+      "covers": [
+        "node_modules/@img/sharp-win32-x64/lib/libvips-*.dll",
+        "node_modules/@img/sharp-libvips-linux-x64/lib/libvips-cpp.so.*",
+        "node_modules/@img/sharp-libvips-darwin-arm64/lib/libvips-cpp.*.dylib"
+      ],
+      "evidence": [
+        {
+          "package": "sharp",
+          "file": "package.json",
+          "contains": "\"@img/sharp-libvips-linux-x64\": \"1.3.5\""
+        }
+      ]
+    },
+    {
+      "id": "llama.cpp",
+      "name": "llama.cpp and ggml",
+      "version": "0.5.0",
+      "licence": "MIT AND BSD-2-Clause",
+      "statement": "The assistant's engine: node-llama-cpp's prebuilt binaries are builds of llama.cpp and ggml, with the libraries they are built with (JSON for Modern C++, cpp-httplib, rotate-bits and xxHash).",
+      "texts": [
+        "llama.cpp/prebuilt.txt",
+        "llama.cpp/llama.cpp.txt",
+        "llama.cpp/jsonhpp.txt",
+        "llama.cpp/cpp-httplib.txt",
+        "llama.cpp/rotate-bits.txt",
+        "llama.cpp/xxhash.txt"
+      ],
+      "covers": [
+        "node_modules/@node-llama-cpp/{win-x64,win-x64-vulkan,linux-x64,linux-x64-vulkan,mac-arm64-metal}/bins/**"
+      ],
+      "evidence": [
+        {
+          "package": "node-llama-cpp",
+          "file": "llama/binariesGithubRelease.json",
+          "contains": "\"release\": \"v0.5.0\""
+        }
+      ]
+    },
+    {
+      "id": "onnxruntime",
+      "name": "ONNX Runtime's third-party parts",
+      "version": "1.30.0",
+      "licence": "MIT AND others",
+      "statement": "The voice and the translator run on ONNX Runtime, which contains the parts listed below under their own licences. One of them is Eigen, under the Mozilla Public License 2.0: its source code is at https://github.com/eigen-mirror/eigen/archive/1d8b82b0740839c0de7f1242a3585e3390ff5f33.zip, the revision ONNX Runtime is built with.",
+      "texts": [
+        "onnxruntime-ThirdPartyNotices.txt",
+        "MPL-2.0.txt"
+      ],
+      "covers": [
+        "node_modules/onnxruntime-node/bin/napi-v6/*/*/{onnxruntime.dll,onnxruntime_binding.node,libonnxruntime.*}",
+        "node_modules/onnxruntime-web/dist/*.wasm"
+      ],
+      "evidence": [
+        {
+          "package": "onnxruntime-node",
+          "file": "package.json",
+          "contains": "\"version\": \"1.30.0\""
+        },
+        {
+          "package": "onnxruntime-web",
+          "file": "package.json",
+          "contains": "\"version\": \"1.31.0-dev.20260914-8d85527a0\""
+        }
+      ]
+    },
+    {
+      "id": "sqlite3mc",
+      "name": "SQLite3 Multiple Ciphers",
+      "version": "2.4.0",
+      "licence": "MIT AND others",
+      "statement": "The encrypted database: better-sqlite3-multiple-ciphers is built from SQLite3 Multiple Ciphers 2.4.0, which contains SQLite 3.53.4 (public domain) and the cipher implementations listed below.",
+      "texts": [
+        "sqlite3mc/SQLite3MultipleCiphers.txt",
+        "sqlite3mc/THIRD_PARTY_NOTICES.txt",
+        "sqlite3mc/Apache-2.0.txt",
+        "sqlite3mc/BSD-2-Clause-botan.txt",
+        "sqlite3mc/BSD-3-Clause-sha2.txt",
+        "sqlite3mc/CC0-1.0.txt",
+        "sqlite3mc/ISC-libsodium.txt",
+        "sqlite3mc/MIT-bearssl.txt",
+        "sqlite3mc/MIT-libaegis.txt",
+        "sqlite3mc/MIT-miniz.txt",
+        "sqlite3mc/PD-md5-solar-designer.txt"
+      ],
+      "covers": [
+        "node_modules/better-sqlite3-multiple-ciphers/prebuilds/*.node"
+      ],
+      "evidence": [
+        {
+          "package": "better-sqlite3-multiple-ciphers",
+          "file": "deps/sqlite3/sqlite3.h",
+          "contains": "SQLite3 Multiple Ciphers 2.4.0"
+        },
+        {
+          "package": "better-sqlite3-multiple-ciphers",
+          "file": "deps/sqlite3/sqlite3.h",
+          "contains": "\"3.53.4\""
+        }
+      ]
+    },
+    {
+      "id": "tesseract",
+      "name": "Tesseract and the image libraries of the text recognition",
+      "version": "7.0.0",
+      "licence": "Apache-2.0 AND others",
+      "statement": "tesseract.js-core is Tesseract compiled to WebAssembly together with Leptonica, giflib, libjpeg, libpng, libtiff, libwebp, OpenLibm and zlib. This software is based in part on the work of the Independent JPEG Group.",
+      "texts": [
+        "tesseract/tesseract.txt",
+        "tesseract/leptonica.txt",
+        "tesseract/giflib.txt",
+        "tesseract/libjpeg.txt",
+        "tesseract/libpng.txt",
+        "tesseract/libtiff.txt",
+        "tesseract/libwebp.txt",
+        "tesseract/openlibm.txt",
+        "tesseract/zlib.txt"
+      ],
+      "covers": [
+        "node_modules/tesseract.js-core/*.wasm"
+      ],
+      "evidence": [
+        {
+          "package": "tesseract.js-core",
+          "file": "package.json",
+          "contains": "\"version\": \"7.0.0\""
+        }
+      ]
+    }
+  ],
+  "fonts": [
+    {
+      "id": "KaTeX",
+      "name": "KaTeX fonts",
+      "version": "Version 1.1",
+      "licence": "OFL-1.1",
+      "statement": "Copyright (c) 2009-2010, Design Science, Inc. (<www.mathjax.org>)\nCopyright (c) 2014-2018 Khan Academy (<www.khanacademy.org>),\nwith Reserved Font Names KaTeX_AMS, KaTeX_Caligraphic, KaTeX_Fraktur, KaTeX_Main, KaTeX_Math, KaTeX_SansSerif, KaTeX_Script, KaTeX_Size1, KaTeX_Size2, KaTeX_Size3, KaTeX_Size4 and KaTeX_Typewriter.\n\nThis Font Software is licensed under the SIL Open Font License, Version 1.1.",
+      "texts": [
+        "OFL-1.1.txt"
+      ],
+      "covers": [
+        "**/katex/dist/fonts/KaTeX_*.{ttf,woff,woff2}",
+        "out/renderer/assets/KaTeX_*.{ttf,woff,woff2}"
+      ],
+      "evidence": [
+        {
+          "package": "katex",
+          "file": "dist/fonts/KaTeX_Main-Regular.ttf",
+          "contains": "with Reserved Font Name KaTeX_Main"
+        }
+      ]
+    },
+    {
+      "id": "NotoSans",
+      "name": "Noto Sans",
+      "version": "Version 2.008",
+      "licence": "OFL-1.1",
+      "statement": "Noto Sans Regular, embedded unmodified for the text in DXF drawings. The font states: \"Copyright 2015-2021 Google LLC. All Rights Reserved.\" and \"Noto is a trademark of Google LLC.\"",
+      "texts": [
+        "noto-sans.txt"
+      ],
+      "covers": [
+        "apps/desktop/src/modules/drawings/renderer/fonts/NotoSans-Regular.ttf"
+      ]
+    }
+  ],
+  "data": [
+    {
+      "id": "bright-star-catalogue",
+      "name": "Yale Bright Star Catalogue",
+      "version": "V/50",
+      "licence": "Credit asked",
+      "statement": "Positions, magnitudes and colour indices of the 5,080 stars down to magnitude 6.0, from: Hoffleit D., Warren W.H. Jr., The Bright Star Catalogue, 5th Revised Ed., Astronomical Data Center, NSSDC/ADC, 1991. Catalogue V/50 of the VizieR service, CDS, Strasbourg Astronomical Observatory, France (DOI 10.26093/cds/vizier). A subset, otherwise unchanged.",
+      "source": "https://cdsarc.cds.unistra.fr/viz-bin/cat/V/50",
+      "texts": [],
+      "covers": [
+        "packages/core/src/sky/starCatalogue.ts"
+      ]
+    },
+    {
+      "id": "constellation-names-sr",
+      "name": "Serbian constellation names",
+      "version": "2026-10-10",
+      "licence": "CC-BY-SA-4.0",
+      "statement": "The Serbian names of the 88 constellations are taken from the article \"Spisak sazvežđa\" of the Serbian Wikipedia, by its contributors (https://sr.wikipedia.org/sr-el/Spisak_sazvezdja), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). One name (Antlia) was transliterated from Cyrillic; the others are unchanged. This list of names stays under CC BY-SA 4.0 in Nexus too.",
+      "texts": [
+        "CC-BY-SA-4.0.txt"
+      ],
+      "covers": [
+        "packages/core/src/sky/starCatalogue.ts"
+      ]
+    },
+    {
+      "id": "fooddata-central",
+      "name": "USDA FoodData Central",
+      "version": "2026",
+      "licence": "CC0-1.0",
+      "statement": "Nutrient values of foods. Source: U.S. Department of Agriculture, Agricultural Research Service, FoodData Central, https://fdc.nal.usda.gov. In the public domain, published under CC0 1.0 Universal. Each food names its record; the names, the servings and the values derived from several records are ours.",
+      "source": "https://fdc.nal.usda.gov/api-guide (Licensing)",
+      "texts": [],
+      "covers": [
+        "packages/core/src/fitness/data/catalogue.json"
+      ]
+    },
+    {
+      "id": "geonames",
+      "name": "GeoNames",
+      "version": "2026-10-10",
+      "licence": "CC-BY-4.0",
+      "statement": "Contains data from GeoNames (https://www.geonames.org/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes made: only the cities with 100,000 people or more are kept, with their name, country and coordinates, and the coordinates are rounded to two decimal places.",
+      "texts": [
+        "CC-BY-4.0.txt"
+      ],
+      "covers": [
+        "packages/core/src/sky/cityTable.ts"
+      ]
+    },
+    {
+      "id": "iau",
+      "name": "International Astronomical Union (IAU)",
+      "version": "2026-10-10",
+      "licence": "CC-BY-4.0",
+      "statement": "Credit: IAU. The Latin and English names and the abbreviations of the constellations, and where each constellation's name stands in the sky, come from the IAU's constellation pages (https://www.iau.org/IAU/IAU/Astronomy-FAQs/Constellations.aspx). The proper names of stars come from the IAU Catalog of Star Names of the IAU Working Group on Star Names, as of 2022-04-04. Licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes made: only names of stars down to magnitude 6.0 are kept, and each constellation's position is the mean of its boundary points.",
+      "texts": [
+        "CC-BY-4.0.txt"
+      ],
+      "covers": [
+        "packages/core/src/sky/starCatalogue.ts"
+      ]
+    },
+    {
+      "id": "natural-earth",
+      "name": "Natural Earth",
+      "version": "2026-10-10",
+      "licence": "Public domain",
+      "statement": "Coastlines, countries and disputed areas. Made with Natural Earth. Free vector and raster map data at https://www.naturalearthdata.com. Simplified and rounded.",
+      "source": "https://www.naturalearthdata.com/about/terms-of-use/",
+      "texts": [],
+      "covers": [
+        "apps/desktop/src/modules/astronomy/renderer/earth/coastline.ts",
+        "apps/desktop/src/modules/maps/shared/world/outline.json",
+        "apps/desktop/src/modules/maps/shared/world/disputed.json"
+      ]
+    },
+    {
+      "id": "nllb-languages",
+      "name": "FLORES-200 language list",
+      "version": "2026-10-23",
+      "licence": "CC-BY-SA-4.0",
+      "statement": "The codes and the English names of the translator's 202 languages are taken from the language list of FLORES-200, by Meta AI (https://github.com/facebookresearch/flores), licensed under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Changes made: each code is split into its language and its script. This list stays under CC BY-SA 4.0 in Nexus too.",
+      "texts": [
+        "CC-BY-SA-4.0.txt"
+      ],
+      "covers": [
+        "apps/desktop/src/modules/translator/shared/languages.ts"
+      ]
+    },
+    {
+      "id": "pubchem",
+      "name": "PubChem periodic table",
+      "version": "2026-10-15",
+      "licence": "Public domain",
+      "statement": "Names, symbols, masses and groups of the elements. Source: National Library of Medicine, PubChem (https://pubchem.ncbi.nlm.nih.gov/periodic-table/). The period and the group number are worked out from the atomic number.",
+      "source": "https://pubchem.ncbi.nlm.nih.gov/rest/pug/periodictable/JSON",
+      "texts": [],
+      "covers": [
+        "packages/core/src/reference/periodicTable.ts"
+      ]
+    },
+    {
+      "id": "tz",
+      "name": "Time Zone Database (tz)",
+      "version": "2026-10-10",
+      "licence": "Public domain",
+      "statement": "The coordinates of each time zone's principal city, from zone1970.tab of the tz database, whose header states: \"This file is in the public domain.\" Rounded to three decimal places.",
+      "source": "https://github.com/eggert/tz/blob/main/zone1970.tab",
+      "texts": [],
+      "covers": [
+        "packages/core/src/sky/tzTable.ts"
+      ]
+    }
+  ],
+  "covered": [
+    {
+      "by": "npm:sharp",
+      "covers": [
+        "node_modules/@img/sharp-{win32-x64,linux-x64,darwin-arm64}/lib/sharp-*.node"
+      ]
+    },
+    {
+      "by": "npm:@reflink/reflink",
+      "covers": [
+        "node_modules/@reflink/reflink-{win32-x64-msvc,linux-x64-gnu,linux-x64-musl,darwin-arm64}/*.node"
+      ]
+    },
+    {
+      "by": "npm:pica",
+      "covers": [
+        "node_modules/pica/lib/{mm_resize,mm_unsharp_mask}/*.wasm"
+      ]
+    },
+    {
+      "by": "npm:multimath",
+      "covers": [
+        "node_modules/multimath/lib/unsharp_mask/*.wasm"
+      ]
+    },
+    {
+      "by": "npm:@dimforge/rapier3d-compat",
+      "covers": [
+        "node_modules/@dimforge/rapier3d-compat/*.wasm"
+      ]
+    },
+    {
+      "by": "npm:katex",
+      "covers": [
+        "**/katex/src/fonts/lib/Extra.otf"
+      ]
+    },
+    {
+      "by": "font:Assistant",
+      "covers": [
+        "out/renderer/excalidraw-assets/fonts/Assistant/*.woff2",
+        "out/renderer/assets/Assistant-*.woff2"
+      ]
+    },
+    {
+      "by": "font:Cascadia",
+      "covers": [
+        "out/renderer/excalidraw-assets/fonts/Cascadia/*.woff2"
+      ]
+    },
+    {
+      "by": "font:ComicShanns",
+      "covers": [
+        "out/renderer/excalidraw-assets/fonts/ComicShanns/*.woff2"
+      ]
+    },
+    {
+      "by": "font:Excalifont",
+      "covers": [
+        "out/renderer/excalidraw-assets/fonts/Excalifont/*.woff2"
+      ]
+    },
+    {
+      "by": "font:Lilita",
+      "covers": [
+        "out/renderer/excalidraw-assets/fonts/Lilita/*.woff2"
+      ]
+    },
+    {
+      "by": "font:Nunito",
+      "covers": [
+        "out/renderer/excalidraw-assets/fonts/Nunito/*.woff2"
+      ]
+    },
+    {
+      "by": "font:Virgil",
+      "covers": [
+        "out/renderer/excalidraw-assets/fonts/Virgil/*.woff2"
+      ]
+    }
+  ],
+  "own": {
+    "apps/desktop/src/main/assistant/knowledge/zimWiki.ts": "function words of two languages, listed for this search",
+    "apps/desktop/src/main/assistant/runtime/catalogue.json": "the models the assistant offers, each entry with its own licence and address",
+    "apps/desktop/src/renderer/src/data/licences.json": "the generated notices themselves",
+    "packages/core/src/devtools/cryptoTools.ts": "256 Serbian words for passphrases, chosen for Nexus",
+    "packages/core/src/devtools/encoding.ts": "the character names of the HTML standard",
+    "packages/core/src/fitness/data/exercises.json": "written for Nexus",
+    "packages/core/src/profile/lexicon.ts": "written for Nexus"
+  }
+}

@@ -50,6 +50,7 @@ export const DATA_FILE_LABEL = "apps/desktop/src/renderer/src/data/licences.json
  */
 const STATUS_MEANING = {
   file: "Read from the licence file the package ships.",
+  upstream: "Read from the upstream project's own licence text, because the shipped part carries no copy of it.",
   "declared-only":
     "The package's own manifest declares this licence and ships no copy of the text; the identifier is reproduced and the text is not invented.",
   unknown:
@@ -78,6 +79,7 @@ const byNameThenVersion = (a, b) =>
 export function renderNotices(data) {
   const packages = [...data.packages].sort(byNameThenVersion);
   const fonts = [...data.fonts].sort(byNameThenVersion);
+  const sets = [...(data.data ?? [])].sort(byNameThenVersion);
 
   const lines = [
     "# Third-party notices",
@@ -85,18 +87,21 @@ export function renderNotices(data) {
     "Nexus is distributed under the Apache License 2.0 (see `LICENSE`), and it",
     "ships other people's software inside its installers: React, TipTap, Excalidraw,",
     "Mermaid, KaTeX, `better-sqlite3-multiple-ciphers`, the Electron runtime and",
-    "more, plus the font files the canvas editor copies into the build.",
+    "more, plus fonts and tables built from public data.",
     "",
     "**This document is generated, never written by hand.** It is rendered from",
     `\`${DATA_FILE_LABEL}\`, which in turn is produced by`,
     "`apps/desktop/scripts/generate-licences.mjs` reading every notice off disk —",
-    "from each package's own licence file, and for fonts from the OpenType name",
-    "table inside the shipped `.woff2` binaries. A notice that was typed by hand can",
-    "be subtly wrong, and a wrong notice is worse than a missing one because it",
-    "looks paid.",
+    "from each package's own licence file, for fonts from the OpenType name table",
+    "inside the shipped `.woff2` binaries, and for a part that carries no text of its",
+    "own from a copy of its upstream's, kept with its address and SHA-256 in",
+    "`apps/desktop/build/licences/`. A notice that was typed by hand can be subtly",
+    "wrong, and a wrong notice is worse than a missing one because it looks paid.",
     "",
     "It covers the production dependency tree of the packaged desktop application:",
-    `**${packages.length} packages** and **${fonts.length} font families**.`,
+    `**${packages.length} packages**, **${fonts.length} font families** and **${sets.length} data sets**.`,
+    "An entry such as `libvips and the libraries built into it` is what a native",
+    "binary contains, listed with the packages.",
     "Build and test tooling is excluded, because it never reaches a user. Electron",
     "is a development dependency but ships inside the installer, so it is included;",
     "`@types/*` are erased by the compiler and the workspace's own packages are ours,",
@@ -118,6 +123,12 @@ export function renderNotices(data) {
     lines.push("");
   }
 
+  if (sets.length > 0) {
+    lines.push("## Data", "", "| Source | Version | Licence |", "| --- | --- | --- |");
+    for (const set of sets) lines.push(`| ${set.name} | ${set.version} | ${set.licence} |`);
+    lines.push("");
+  }
+
   lines.push(
     "## Packages",
     "",
@@ -131,7 +142,7 @@ export function renderNotices(data) {
   }
   lines.push("", "## Notices", "");
 
-  for (const entry of [...fonts, ...packages]) {
+  for (const entry of [...sets, ...fonts, ...packages]) {
     const fence = fenceFor(entry.notice ?? "");
     lines.push(
       `### ${entry.name}${entry.version ? ` ${entry.version}` : ""}`,
@@ -155,7 +166,7 @@ function main(argv) {
   const data = JSON.parse(readFileSync(DEFAULT_DATA_FILE, "utf8"));
   const rendered = renderNotices(data);
   writeFileSync(outFile, rendered);
-  const counts = `${data.packages.length} packages, ${data.fonts.length} font families`;
+  const counts = `${data.packages.length} packages, ${data.fonts.length} font families, ${data.data.length} data sets`;
   console.log(`render-notices: wrote ${outFile} (${counts}, ${rendered.length} bytes)`);
 }
 

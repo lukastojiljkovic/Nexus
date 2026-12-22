@@ -31,6 +31,13 @@
 //   5. PLUS the font families `electron.vite.config.ts` copies into the built
 //      renderer. They are files in an installer, not npm packages, and nothing
 //      in the dependency graph knows they exist.
+//   6. PLUS what no file in the tree above carries a notice for: the licence text
+//      a package declares and does not ship, the libraries inside the native
+//      binaries of every system, the fonts and the data tables in our own source.
+//      Those come from one committed supplement, `build/licences/`, which holds
+//      each upstream's own text with its address and hash (`third-party.mjs`).
+//      `scripts/check-notices.mjs` starts from the other end, from what is packed,
+//      and fails on a part this file does not credit.
 // Build and test tooling (vite, vitest, eslint, typescript, electron-builder,
 // turbo) is excluded: it never reaches a user, so no notice is owed.
 //
@@ -65,12 +72,14 @@ import {
   productionEntries,
   within,
 } from "./package-notice.mjs";
+import { LICENCES_DIR, SOURCES_FILE, completeEntry, readSupplement, supplementEntries } from "./third-party.mjs";
 
 const require = createRequire(import.meta.url);
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
 const APP_ROOT = join(SCRIPTS_DIR, "..");
 const REPO_ROOT = join(APP_ROOT, "..", "..");
 const OUTPUT = join(APP_ROOT, "src", "renderer", "src", "data", "licences.json");
+const SOURCES = join(LICENCES_DIR, SOURCES_FILE);
 
 // --- 1. the npm packages ------------------------------------------------------
 
@@ -81,10 +90,11 @@ const OUTPUT = join(APP_ROOT, "src", "renderer", "src", "data", "licences.json")
  * deliberately NOT here: each of them declares `os` or `cpu` and is installed
  * only on the machine that can run it, so listing one would make the Linux CI
  * tree and a Windows checkout disagree and `check:licences` red on one of them.
- * What the installer of a given target ships of them is credited by the
- * packaging step instead — `platform-notices.mjs`, called from `dist.mjs` — and
- * both halves read their notices through `package-notice.mjs`, so there is one
- * answer to „what is this package's notice" and not two.
+ * What they CONTAIN is here, for every system at once: the supplement's `part:`
+ * entries carry the licences of the binaries themselves. The packages by name are
+ * listed by the packaging step — `platform-notices.mjs`, called from `dist.mjs` —
+ * and both halves read their notices through `package-notice.mjs`, so there is
+ * one answer to „what is this package's notice" and not two.
  */
 function npmEntries() {
   return productionEntries(pnpmLicences(), { platformBuilds: "skip" });
@@ -323,10 +333,16 @@ function fontEntries() {
 
 // --- 3. emit ------------------------------------------------------------------
 
+const supplement = readSupplement();
 const payload = {
-  packages: [...npmEntries(), electronEntry()].sort(byId),
-  fonts: fontEntries().sort(byId),
+  packages: [
+    ...[...npmEntries(), electronEntry()].map((entry) => completeEntry(entry, supplement)),
+    ...supplementEntries(supplement, "parts"),
+  ].sort(byId),
+  fonts: [...fontEntries(), ...supplementEntries(supplement, "fonts")].sort(byId),
+  data: supplementEntries(supplement, "data").sort(byId),
 };
+const entries = [...payload.packages, ...payload.fonts, ...payload.data];
 
 mkdirSync(dirname(OUTPUT), { recursive: true });
 const rendered = `${JSON.stringify(payload, null, 2)}\n`;
@@ -362,20 +378,22 @@ const withoutLineEndings = (text) => text.replaceAll("\r\n", "\n");
 
 if (process.argv.includes("--check")) {
   const committed = readFileSync(OUTPUT, "utf8");
+  if (readFileSync(SOURCES, "utf8") !== supplement.sources) {
+    console.error(
+      `check-licences: ${within(REPO_ROOT, SOURCES)} is not what the pinned sources produce. ` +
+        "Run `pnpm --filter @nexus/desktop licences` and commit the result.",
+    );
+    process.exit(1);
+  }
   if (withoutLineEndings(committed) === withoutLineEndings(rendered)) {
     console.log(
       `check-licences: ${within(REPO_ROOT, OUTPUT)} is what this tree produces ` +
-        `(${payload.packages.length} packages, ${payload.fonts.length} font families).`,
+        `(${payload.packages.length} packages, ${payload.fonts.length} font families, ${payload.data.length} data sets).`,
     );
     process.exit(0);
   }
-  const versionOf = (text) => {
-    const found = new Map();
-    for (const entry of [...JSON.parse(text).packages, ...JSON.parse(text).fonts]) {
-      found.set(entry.name, entry.version);
-    }
-    return found;
-  };
+  const versionOf = (text) =>
+    new Map(Object.values(JSON.parse(text)).flat().map((entry) => [entry.name, entry.version]));
   const was = versionOf(committed);
   const now = versionOf(rendered);
   console.error(
@@ -391,12 +409,11 @@ if (process.argv.includes("--check")) {
 }
 
 writeFileSync(OUTPUT, rendered, "utf8");
+writeFileSync(SOURCES, supplement.sources, "utf8");
 
-const unresolved = [...payload.packages, ...payload.fonts].filter(
-  (entry) => entry.status !== "file",
-);
+const unresolved = entries.filter(({ status }) => status !== "file" && status !== "upstream");
 console.log(
   `${within(REPO_ROOT, OUTPUT)}: ${payload.packages.length} packages, ${payload.fonts.length} font families` +
-    `, ${unresolved.length} without a licence text on disk.`,
+    `, ${payload.data.length} data sets, ${unresolved.length} without a licence text.`,
 );
 for (const entry of unresolved) console.log(`  ${entry.status}: ${entry.id} (${entry.licence})`);

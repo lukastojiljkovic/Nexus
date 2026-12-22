@@ -49,6 +49,17 @@ const FIXTURE = {
       source: "Beta-Regular.woff2 name table",
     },
   ],
+  data: [
+    {
+      id: "data:cities",
+      name: "Cities",
+      version: "2026",
+      licence: "CC-BY-4.0",
+      notice: "Contains data from Cities",
+      status: "upstream",
+      source: "https://example.org/licence",
+    },
+  ],
 };
 
 const scratch = mkdtempSync(join(tmpdir(), "nexus-render-notices-"));
@@ -68,12 +79,20 @@ describe("renderNotices", () => {
     const rendered = renderNotices(FIXTURE);
     expect(rendered).toContain("**2 packages**");
     expect(rendered).toContain("**1 font families**");
-    for (const name of ["alpha", "zeta", "Beta"]) {
-      expect(rendered).toContain(name);
+    expect(rendered).toContain("**1 data sets**");
+    for (const name of ["alpha", "zeta", "Beta", "Cities"]) {
+      expect(rendered).toContain(`### ${name}`);
     }
     // The notices themselves travel verbatim.
     expect(rendered).toContain("MIT text for zeta");
     expect(rendered).toContain("OFL text");
+    expect(rendered).toContain("Contains data from Cities");
+  });
+
+  it("says of a text its package does not ship that it was read from the upstream", () => {
+    const rendered = renderNotices(FIXTURE);
+    const cities = rendered.slice(rendered.indexOf("### Cities"));
+    expect(cities).toMatch(/^### Cities 2026\n\nLicence: \*\*CC-BY-4\.0\*\* · .*upstream.*`https:\/\/example\.org\/licence`/);
   });
 
   it("explains a declared-only notice rather than implying the text was read", () => {

@@ -25,7 +25,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 
-import { assertSinglePrebuild } from "./packaged-binary.mjs";
+import { assertSinglePrebuild, resourcesDir } from "./packaged-binary.mjs";
+import { assertPackagedNotices } from "./packaged-notices.mjs";
 import { platformNoticeEntriesHere } from "./platform-notices.mjs";
 import { DEFAULT_DATA_FILE, renderNotices } from "./render-notices.mjs";
 
@@ -86,22 +87,23 @@ run(process.execPath, [
   "never",
 ]);
 
-assertPackagedBinary();
+assertPackaged();
 writeTargetNotices();
 
 /**
- * Reads back what was actually packaged — `packaged-binary.mjs` owns the rule
- * and the reasons for it, because `dist-portable.mjs` builds a second artifact
- * with the exact same failure mode.
+ * Reads back what was actually packaged — `packaged-binary.mjs` and
+ * `packaged-notices.mjs` own the rules and the reasons for them, because
+ * `dist-portable.mjs` builds a second artifact with the exact same failure modes.
  */
-function assertPackagedBinary() {
+function assertPackaged() {
+  const unpackedDir = join("release", target.unpacked);
   try {
-    const only = assertSinglePrebuild({
-      unpackedDir: join("release", target.unpacked),
-      platform: process.platform,
-      arch: target.arch,
-    });
-    console.log(`\nPackaging check: ${only} is the only prebuild in the package.`);
+    const only = assertSinglePrebuild({ unpackedDir, platform: process.platform, arch: target.arch });
+    const { parts, texts } = assertPackagedNotices({ resources: resourcesDir(unpackedDir, process.platform) });
+    console.log(
+      `\nPackaging check: ${only} is the only prebuild in the package, each of its ${parts} binaries and fonts ` +
+        `has a notice, and ${texts} licence texts lie beside it.`,
+    );
   } catch (error) {
     console.error(`\n${error.message}`);
     process.exit(1);
@@ -113,17 +115,15 @@ function assertPackagedBinary() {
  * it as `release/THIRD-PARTY-NOTICES.md` (`directories.output` in
  * `electron-builder.yml`).
  *
- * WHY THE COMMITTED NOTICES ARE NOT ENOUGH. `licences.json` — what the app's own
+ * WHAT IT ADDS TO THE COMMITTED NOTICES. `licences.json` — what the app's own
  * Licence screen shows — is generated once and committed, so it must read the
  * same on the Linux CI runner and in a Windows checkout, and the generator
- * therefore leaves out every PLATFORM package (`isPlatformBuild`: `os` or `cpu`
- * is declared, so the package installs only on the machine that can run it).
- * Those are exactly the natives this installer carries most of:
- * `@img/sharp-win32-x64`, 19 812 379 B measured on 2026-10-10 and most of it the
- * two libvips DLLs, plus the `@node-llama-cpp/win-x64*` binaries. An installer
- * that ships them without their notices has not discharged their licences, and
- * the CI-rendered `release-docs/THIRD-PARTY-NOTICES.md` is built on a Linux
- * runner that has never seen them.
+ * therefore names no PLATFORM package (`isPlatformBuild`: `os` or `cpu` is
+ * declared, so the package installs only on the machine that can run it). It does
+ * carry the licences of what those packages contain, for every system, as its
+ * `part:` entries, so the release's own document owes nothing. This one names the
+ * packages of this target as well: `@img/sharp-win32-x64`, the
+ * `@node-llama-cpp/win-x64*` builds and their like.
  *
  * WHY HERE, AND NOT IN THE GENERATOR. This script runs on the machine it
  * packages for — the header says why an installer is built by a platform that
@@ -138,8 +138,8 @@ function assertPackagedBinary() {
  */
 function writeTargetNotices() {
   const data = JSON.parse(readFileSync(DEFAULT_DATA_FILE, "utf8"));
-  const platform = platformNoticeEntriesHere();
-  const document = renderNotices({ packages: [...data.packages, ...platform], fonts: data.fonts });
+  const platform = platformNoticeEntriesHere(process.platform);
+  const document = renderNotices({ ...data, packages: [...data.packages, ...platform] });
   const outFile = join("release", "THIRD-PARTY-NOTICES.md");
   writeFileSync(outFile, document);
   const names = platform.map((entry) => `${entry.name}@${entry.version}`).join(", ");

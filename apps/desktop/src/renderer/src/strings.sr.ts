@@ -7838,9 +7838,12 @@ export const sr = {
      */
     licences: {
       caption:
-        "Nexus je napravljen i na tuđem radu — na bibliotekama otvorenog koda i na fontovima. Njihove licence traže jedno: da obaveštenje o autorstvu putuje zajedno sa programom. Ovde je, doslovno i u celini.",
+        "Nexus je napravljen i na tuđem radu — na bibliotekama otvorenog koda, na fontovima i na javnim podacima. Njihove licence traže jedno: da obaveštenje o autorstvu putuje zajedno sa programom. Ovde je, doslovno i u celini.",
       packagesTitle: "Biblioteke",
       fontsTitle: "Fontovi",
+      dataTitle: "Podaci",
+      dataCaption:
+        "Zvezde, gradovi, namirnice, mape i jezici u Nexusu potiču iz ovih izvora. Uz svaki piše šta je preuzeto i šta je izmenjeno.",
       /**
        * The one thing about the fonts a user could not check for themselves:
        * they are files in the installer, not a web request that happens to be
@@ -7848,7 +7851,7 @@ export const sr = {
        * lists the fonts is where it gets stated about them.
        */
       fontsCaption:
-        "Fontovi za crtanje isporučuju se u samoj aplikaciji i učitavaju se sa diska — nijedan se ne preuzima sa mreže.",
+        "Fontovi se isporučuju u samoj aplikaciji i učitavaju se sa diska — nijedan se ne preuzima sa mreže.",
       /** Per-row hint on the button that opens one entry's notice; `aria-expanded` carries the state itself. */
       expand: "Prikaži tekst licence",
       collapse: "Sakrij tekst licence",
@@ -7865,7 +7868,7 @@ export const sr = {
       notEstablished:
         "Licenca nije utvrđena ni iz jednog fajla koji se isporučuje. Ispod je sve što sam fajl o sebi navodi.",
       /**
-       * The notices are ~650 KB of text and arrive as their own chunk when this
+       * The notices are ~1.8 MB of text and arrive as their own chunk when this
        * card first mounts (see `LicencesSection`), so there is a moment — short,
        * but real — with nothing to show. Said rather than left blank, because a
        * card that renders its title and then nothing reads as broken.

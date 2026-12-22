@@ -7805,9 +7805,12 @@ export const en = {
      */
     licences: {
       caption:
-        "Nexus is built on other people's work too — on open-source libraries and on fonts. Their licences ask for one thing: that the attribution notice travels together with the program. Here it is, verbatim and in full.",
+        "Nexus is built on other people's work too — on open-source libraries, on fonts and on public data. Their licences ask for one thing: that the attribution notice travels together with the program. Here it is, verbatim and in full.",
       packagesTitle: "Libraries",
       fontsTitle: "Fonts",
+      dataTitle: "Data",
+      dataCaption:
+        "The stars, cities, foods, maps and languages inside Nexus come from these sources. Each entry says what was taken and what was changed.",
       /**
        * The one thing about the fonts a user could not check for themselves:
        * they are files in the installer, not a web request that happens to be
@@ -7815,7 +7818,7 @@ export const en = {
        * lists the fonts is where it gets stated about them.
        */
       fontsCaption:
-        "The drawing fonts ship inside the app itself and are loaded from disk — none is fetched from the network.",
+        "The fonts ship inside the app itself and are loaded from disk — none is fetched from the network.",
       /** Per-row hint on the button that opens one entry's notice; `aria-expanded` carries the state itself. */
       expand: "Show the licence text",
       collapse: "Hide the licence text",
@@ -7832,7 +7835,7 @@ export const en = {
       notEstablished:
         "The licence was not established from any shipped file. Below is everything the file itself says about itself.",
       /**
-       * The notices are ~650 KB of text and arrive as their own chunk when this
+       * The notices are ~1.8 MB of text and arrive as their own chunk when this
        * card first mounts (see `LicencesSection`), so there is a moment — short,
        * but real — with nothing to show. Said rather than left blank, because a
        * card that renders its title and then nothing reads as broken.

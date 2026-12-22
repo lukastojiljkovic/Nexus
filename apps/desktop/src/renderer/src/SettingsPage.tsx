@@ -150,7 +150,7 @@ import {
 } from "./llmImportPrefs.js";
 import { FinCsvImportSection } from "./FinCsvImport.js";
 import { collator } from "./intl.js";
-// Type-only, and that is load-bearing: a value import would pull ~650 KB of
+// Type-only, and that is load-bearing: a value import would pull ~1.8 MB of
 // notice text into the eager renderer chunk. `LicencesSection` reaches for the
 // data with `import()` instead. A type import is erased, so this line costs
 // nothing at runtime.
@@ -5200,13 +5200,13 @@ interface LicenceGroupProps {
 }
 
 /**
- * One group of notices — the libraries, or the fonts — behind the card's own
- * disclosure idiom.
+ * One group of notices — the libraries, the fonts or the data — behind the
+ * card's own disclosure idiom.
  *
- * **Why the list is collapsible at all.** The library group is three hundred
+ * **Why the list is collapsible at all.** The library group is five hundred
  * rows. Every card on this page stays MOUNTED while filtered out (SET-014), so
  * an always-open list of that size would sit in the tree for the whole session
- * to serve a screen almost nobody opens twice. The fonts are eight rows and open
+ * to serve a screen almost nobody opens twice. The fonts are nine rows and open
  * by default: they are the group the user was most likely looking for, and the
  * sentence about them being bundled is the thing worth reading without a click.
  *
@@ -5291,19 +5291,20 @@ function LicenceGroup({ title, caption, entries, defaultOpen }: LicenceGroupProp
   );
 }
 
-/** Both groups of notices, once they have arrived. */
+/** The groups of notices, once they have arrived. */
 interface LoadedLicences {
   packages: readonly LicenceEntry[];
   fonts: readonly LicenceEntry[];
+  data: readonly LicenceEntry[];
 }
 
 /**
- * „Licence" (the card): the notices Nexus owes for the code and the fonts it
- * ships. No IPC and nothing to save — the only state is which row is open and
- * whether the data has arrived.
+ * „Licence" (the card): the notices Nexus owes for the code, the fonts and the
+ * data it ships. No IPC and nothing to save — the only state is which row is
+ * open and whether the notices have arrived.
  *
  * **The notices are fetched, not imported, and that is the whole point.**
- * `data/licences.json` is ~650 KB of licence text — three hundred packages'
+ * `data/licences.json` is ~1.8 MB of licence text — five hundred packages'
  * worth. A static import puts every character of it in the eager renderer
  * chunk, paid at startup by every session that ever runs, to serve a card most
  * people open once. `import()` makes it a chunk of its own that is read when
@@ -5311,7 +5312,7 @@ interface LoadedLicences {
  * open Nexus. The module it reaches for is the same one `licences.test.ts`
  * imports directly, so the gate on the data is unaffected.
  *
- * It is deliberately NOT deferred until a group is expanded: the two disclosure
+ * It is deliberately NOT deferred until a group is expanded: the disclosure
  * buttons show how many entries each holds, and a count is the one thing this
  * card says that is worth reading without a click.
  */
@@ -5324,7 +5325,9 @@ function LicencesSection() {
     let active = true;
     void import("./licences.js")
       .then((module) => {
-        if (active) setLoaded({ packages: module.LICENCE_PACKAGES, fonts: module.LICENCE_FONTS });
+        if (active) {
+          setLoaded({ packages: module.LICENCE_PACKAGES, fonts: module.LICENCE_FONTS, data: module.LICENCE_DATA });
+        }
       })
       .catch((error: unknown) => {
         if (active) setFailed(true);
@@ -5356,6 +5359,9 @@ function LicencesSection() {
             entries={loaded.fonts}
             defaultOpen
           />
+          {/* Open from the start: some of these licences ask for a credit every
+              reader of the page sees, not one behind a button. */}
+          <LicenceGroup title={s.dataTitle} caption={s.dataCaption} entries={loaded.data} defaultOpen />
         </>
       )}
     </>

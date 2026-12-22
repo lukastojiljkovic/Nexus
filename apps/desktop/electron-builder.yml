@@ -173,6 +173,15 @@ files:
   # hold the two families that copy leaves out (`electron.vite.config.ts` says why).
   - "!node_modules/@excalidraw/excalidraw/dist/**/fonts/**"
 
+# The licence texts of the parts whose packages carry none, and where the sources of
+# the copyleft libraries are, as files beside the app: `resources/licences/`. The
+# same texts are under Settings -> Licences.
+extraResources:
+  - from: build/licences
+    to: licences
+    filter:
+      - "**/*.txt"
+
 asarUnpack:
   - node_modules/better-sqlite3-multiple-ciphers/**/*
   # The llama.cpp binaries, and the WHOLE package rather than its `bins/` alone.

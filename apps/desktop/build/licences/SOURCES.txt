@@ -1,0 +1,32 @@
+The sources of libvips and of the LGPL and MPL libraries built into it
+
+sharp's build for each system carries libvips and the libraries its licensing
+notice lists. The source of each copyleft one, the patches its build applies and
+the recipes it is built with are in libvips-sources.tar, as the files named
+below. It is attached to the release of this version of the app, beside its
+installers:
+https://github.com/lukastojiljkovic/Nexus/releases
+
+libvips 8.18.8: vips-8.18.8.tar.xz (SHA-256 7871fc98498d90879d866b7de46cb52209dc859de7662dd6f596e7b0ff95014b), from https://github.com/libvips/libvips/releases/download/v8.18.8/vips-8.18.8.tar.xz
+glib 2.91.0: glib-2.91.0.tar.xz (SHA-256 f1bd54b70a58aabd408adf9bb48c5e9e2dfa7894c4c5be26ba508f088a704dcf), from https://download.gnome.org/sources/glib/2.91/glib-2.91.0.tar.xz
+pango 1.58.2: pango-1.58.2.tar.xz (SHA-256 342385b6ca3b7c73455d7c80a13b7dbe4489e00bc3bd4c5bd6ed4dce421e374a), from https://download.gnome.org/sources/pango/1.58/pango-1.58.2.tar.xz
+librsvg 2.63.4: librsvg-2.63.4.tar.xz (SHA-256 31f07d9350dad3f8964fd613c31309ac160fdef13dfac59df6fd082de78d6e8f), from https://download.gnome.org/sources/librsvg/2.63/librsvg-2.63.4.tar.xz
+fribidi 1.0.18: fribidi-1.0.18.tar.xz (SHA-256 1de5e8073d035388b71d0b2d452b1da1f8caeea8a7702997b401fe1b6250727f), from https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz
+libexif 0.6.26: libexif-0.6.26.tar.xz (SHA-256 4a055ed6575e61ca46c3172be3c753cc16c9becd0f99ec71d58dd0e471476c0c), from https://github.com/libexif/libexif/releases/download/v0.6.26/libexif-0.6.26.tar.xz
+libheif 1.23.7: libheif-1.23.7.tar.gz (SHA-256 f7483e818503ea6224c8863e4a56ac02c7089021a98472c811c12aa19faf2475), from https://github.com/strukturag/libheif/releases/download/v1.23.7/libheif-1.23.7.tar.gz
+proxy-libintl 0.5: proxy-libintl-0.5.tar.gz (SHA-256 f7a1cbd7579baaf575c66f9d99fb6295e9b0684a28b095967cfda17857595303), from https://github.com/frida/proxy-libintl/archive/0.5.tar.gz
+cairo 1.18.6: cairo-1.18.6.tar.xz (SHA-256 1c767308174337a74694da0f3ec069c271452163a1ef4540964c50c301f157d4), from https://cairographics.org/releases/cairo-1.18.6.tar.xz
+glib, patch of the Linux and macOS build: glib-without-gregex.patch (SHA-256 b1f2930a11292e529de137c7eb723850e0cc0969b1a2b0358196389312acd272), from https://gist.github.com/kleisauke/284d685efa00908da99ea6afbaaf39ae/raw/bdad5489a61c217850631571caf57f5db6ea8b2c/glib-without-gregex.patch
+libvips, patch of the Linux and macOS build: libvips-cpp-soversion.patch (SHA-256 256b7d6f8c973bb53b20cff5171c7117d6b35d3aa4e72d22cb906f4fe1e2c890), from https://gist.githubusercontent.com/lovell/313a6901e9db1bf285f2a1f1180499e4/raw/3988223c7dfa4d22745d9392034b0117abef1446/libvips-cpp-soversion.patch
+
+sharp-libvips, the recipe of the Linux and macOS build, at v1.3.5 (commit 2f980c03e4bdb18da89c4761bfd9828d6b4dd158): sharp-libvips-1.3.5.tar.gz, from https://github.com/lovell/sharp-libvips.git
+build-win64-mxe, the recipe of the Windows build, at v8.18.8 (commit 0b873b8e526fafc41840a4007c123213febf04ea): build-win64-mxe-8.18.8.tar.gz, from https://github.com/libvips/build-win64-mxe.git
+mxe, the recipe of the Windows build, at llvm-mingw-20261105 (commit ed10e008aa5926ab4aa9fb1226aee9e889f1aa1f): mxe-llvm-mingw-20261105.tar.gz, from https://github.com/kleisauke/mxe.git
+
+librsvg is also built from these Rust crates under the Mozilla Public License 2.0,
+whose source is on crates.io:
+cssparser 0.37.0: https://crates.io/crates/cssparser/0.37.0
+cssparser-color 0.5.0: https://crates.io/crates/cssparser-color/0.5.0
+cssparser-macros 0.7.1: https://crates.io/crates/cssparser-macros/0.7.1
+dtoa-short 0.3.5: https://crates.io/crates/dtoa-short/0.3.5
+selectors 0.40.0: https://crates.io/crates/selectors/0.40.0
