@@ -280,12 +280,15 @@ function id3Frame(id: string, payload: Uint8Array): Uint8Array {
   return concat(ascii(id), u32be(payload.byteLength), new Uint8Array(2), payload);
 }
 
-/** An ID3v2.3 tag around `frames`: a ten-byte header whose length is stored seven bits to a byte. */
-function id3Tag(frames: Uint8Array): Uint8Array {
+/**
+ * An ID3v2 tag around `frames`, version 2.3 without flags unless told otherwise:
+ * a ten-byte header whose length is stored seven bits to a byte.
+ */
+function id3Tag(frames: Uint8Array, version = 3, flags = 0): Uint8Array {
   const size = frames.byteLength;
   return concat(
     ascii("ID3"),
-    new Uint8Array([3, 0, 0]),
+    new Uint8Array([version, 0, flags]),
     new Uint8Array([(size >> 21) & 0x7f, (size >> 14) & 0x7f, (size >> 7) & 0x7f, size & 0x7f]),
     frames,
   );
@@ -414,6 +417,41 @@ describe("sniffAudioMime", () => {
     expect(sniffAudioMime(tag)).toBeNull();
     expect(sniffAudioMime(tag.subarray(0, tag.byteLength - 1))).toBeNull();
     expect(sniffAudioMime(concat(ascii("ID3"), new Uint8Array([3, 0, 0, 0, 0, 0, 0x80]), MPEG_FRAME))).toBeNull();
+  });
+
+  // Only ID3v2.4 has a footer: ten bytes behind the tag when flag 0x10 is set.
+  // In an older tag the same bit means nothing, and the audio follows at once.
+  describe.each([2, 3, 4])("behind an ID3v2.%i tag", (version) => {
+    it.each([0x00, 0x10, 0x80, 0x90, 0xf0])("with flags %i, looks where the library looks", (flags) => {
+      const tag = id3Tag(new Uint8Array(), version, flags);
+      const hasFooter = version === 4 && (flags & 0x10) !== 0;
+      const behindTag = hasFooter ? concat(tag, new Uint8Array(10).fill(0x33)) : tag;
+      expect(sniffAudioMime(concat(behindTag, MPEG_FRAME))).toBe("audio/mpeg");
+      expect(sniffAudioMime(concat(behindTag, flacWithComments()))).toBe("audio/flac");
+
+      for (const magic of [new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]), ascii("wvpk")]) {
+        // Ten bytes of another format, then an MPEG frame where a footer would end.
+        const disguised = concat(magic, new Uint8Array(6), MPEG_FRAME);
+        expect(sniffAudioMime(concat(behindTag, disguised))).toBeNull();
+      }
+    });
+  });
+
+  // The library looks for these before it looks for `ftyp`, so the four bytes in
+  // front of `ftyp` have to be what they are in an MP4 file: the box's length.
+  it.each([
+    ["Matroska", new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]), "M4A "],
+    ["WavPack", ascii("wvpk"), "M4A "],
+    ["Musepack 8", ascii("MPCK"), "M4A "],
+    ["Musepack 7", ascii("MP+\u0007"), "M4A "],
+    ["Monkey's Audio", ascii("MAC "), "M4A "],
+    ["DSF", ascii("DSD "), "M4A "],
+    ["DSDIFF", ascii("FRM8"), "M4A DSD "],
+    ["CAF", ascii("caff"), "M4A "],
+    ["AIFF", ascii("FORM"), "AIFF"],
+    ["RF64", ascii("RF64"), "WAVE"],
+  ])("refuses a file that begins as %s with `ftyp` behind it", (_name, magic, brand) => {
+    expect(sniffAudioMime(concat(magic, ascii(`ftyp${brand}`), new Uint8Array(64)))).toBeNull();
   });
 });
 
@@ -580,10 +618,14 @@ describe("readAudioTags on files from outside", () => {
     expect(refused).toBeGreaterThan(0);
   });
 
-  it("refuses a Matroska file behind an ID3 tag, so that its parser never runs", async () => {
-    const tag = id3Tag(id3Frame("TIT2", concat(new Uint8Array([0]), ascii("Naslov"))));
+  it.each([
+    ["behind an ID3 tag", id3Tag(id3Frame("TIT2", concat(new Uint8Array([0]), ascii("Naslov"))))],
+    ["behind an ID3v2.2 tag with the footer flag", id3Tag(new Uint8Array(), 2, 0x10)],
+    ["behind an ID3v2.3 tag with the footer flag", id3Tag(new Uint8Array(), 3, 0x10)],
+  ])("refuses a Matroska file %s, so that its parser never runs", async (_where, tag) => {
+    const matroska = concat(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]), new Uint8Array(6));
     const failure = await readAudioTags(
-      concat(tag, new Uint8Array([0x1a, 0x45, 0xdf, 0xa3]), new Uint8Array(200)),
+      concat(tag, matroska, MPEG_FRAME),
       "lazna.mp3",
       BOUNDS,
     ).catch((error: unknown) => error);
