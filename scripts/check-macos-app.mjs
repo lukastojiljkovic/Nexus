@@ -126,10 +126,12 @@ class Program {
 
   /** Waits until a page expression is true. Answers whether it became true. */
   async until(expression, seconds = 20) {
-    for (let i = 0; i < seconds * 2; i += 1) {
+    // By the clock: a page that hangs costs every question its whole limit.
+    const end = Date.now() + seconds * 1000;
+    do {
       if ((await this.page(`return Boolean(${expression})`).catch(() => false)) === true) return true;
       await sleep(500);
-    }
+    } while (Date.now() < end);
     return false;
   }
 

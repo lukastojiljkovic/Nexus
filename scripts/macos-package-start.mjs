@@ -980,11 +980,16 @@ async function packagePart() {
   }
   function check(name, file) {
     rmSync(DATA, { recursive: true, force: true });
+    // Each copy has a signature of its own, so the keychain entry of the one before would stop it at a question.
+    run("security", ["delete-generic-password", "-s", "Nexus Safe Storage"]);
     const r = run("node", ["scripts/check-macos-app.mjs", "--dmg", file, "--report", join(reportDir, name)], { timeout: 900_000 });
     step(`${name}: the check`, { code: r.code, output: r.output.slice(-3000) });
   }
 
+  // An image is attached only once, and this script has it attached since its start.
+  run("hdiutil", ["detach", volume, "-force"]);
   check("published", dmg);
+  step("mount again", run("hdiutil", ["attach", dmg, "-nobrowse", "-readonly", "-mountpoint", volume]).code);
   check("signed by codesign", await image("signed by codesign", (app) => run("codesign", ["--force", "--deep", "--sign", "-", app]).code));
 
   // What `identity: "-"` does: the packer's own signing library over the same files, with the packer's options.
