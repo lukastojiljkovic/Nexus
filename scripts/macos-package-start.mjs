@@ -6,8 +6,8 @@
 //   keychain  a copy with another signature meets the Keychain entry of an earlier copy
 //   opening   the steps a person takes to open the package, without Apple's developer tools
 //   package   the finished-package check (`check-macos-app.mjs`) on the published dmg and on the same files signed again
-//   sample    a small app of this check's own: what the packer's signing options do, and how quitting behaves
-//   use       one walk through the program: first start, files, export and restore, packs, text recognition, the system's questions
+//   sample    a small app of this check's own: what becomes of its notifications under each signature
+//   use       one walk through the program: first start, copying, a pack, text recognition, a notification, a Keychain entry of another program
 //
 // Everything worth reading afterwards goes to `<work folder>/report`: `report.json`, one PNG of the whole
 // screen per step. No dependencies: Node's own `fetch` and `WebSocket` are enough to talk to
@@ -607,6 +607,17 @@ async function usePart() {
     const el = [...document.querySelectorAll(${JSON.stringify(tag)})].find((b) => b.textContent.trim() === ${JSON.stringify(text)} && !b.disabled);
     if (el === undefined) return "not found: " + [...document.querySelectorAll("button")].map((b) => b.textContent.trim()).slice(0, 25).join(" | ");
     el.click(); return "clicked"`);
+  /** Presses the mouse on the middle of a button, as a person does. */
+  const mouse = async (text) => {
+    const at = await js(`
+      const el = [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === ${JSON.stringify(text)} && !b.disabled);
+      if (el === undefined) return null;
+      el.scrollIntoView({ block: "center" }); await new Promise((r) => setTimeout(r, 600));
+      const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]`);
+    if (!Array.isArray(at)) return "no such button";
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await client.send("Input.dispatchMouseEvent", { type, x: at[0], y: at[1], button: type === "mouseMoved" ? "none" : "left", clickCount: 1 });
+    return "pressed";
+  };
   const openModule = async (id) => {
     const r = await js(`const row = document.querySelector('[data-module-id="${id}"]'); if (row === null) return "no row"; row.click(); return "opened"`);
     await sleep(2500);
@@ -639,10 +650,11 @@ async function usePart() {
     await sleep(6000);
     run("bash", ["-c", "printf nothing | pbcopy"]);
     front(); await client.send("Page.bringToFront"); await sleep(800);
-    const copied = await click("Copy");
-    await sleep(500);
+    const focus = await js("return document.hasFocus()");
+    const copied = await mouse("Copy");
+    await sleep(1500);
     const shown = await js(`return document.querySelector(".auth__code")?.textContent ?? null`);
-    return { fields, clicked, copied, clipboardHoldsTheCode: shown !== null && clipboard() === shown };
+    return { fields, clicked, focus, copied, clipboardHoldsTheCode: shown !== null && clipboard() === shown, buttons: await js('return [...document.querySelectorAll(".auth__recovery-kit button")].map((b) => b.textContent)'), errors: errors.slice() };
   });
   await check("recovery kit confirmed", async () => {
     await js(`document.querySelector(".auth__recovery-kit input[type=checkbox]").click(); return 1`);
@@ -665,112 +677,21 @@ async function usePart() {
     return { attached, unlocked: await unlockByHand(), mode: await js("return await window.nexus.networkMode()") };
   });
 
-  // --- a note
-  await check("a note typed on the keyboard", async () => {
-    const opened = await openModule("notes");
-    const created = await click("New note");
-    await sleep(3000);
-    const focused = await js(`const e = document.querySelector(".ProseMirror"); if (e === null) return "no editor"; e.focus(); return "focused"`);
-    front();
-    await sleep(500);
-    type("Written on a Mac");
+  await check("a text copied by a real press", async () => {
+    run("bash", ["-c", "printf nothing | pbcopy"]);
+    front(); await client.send("Page.bringToFront"); await sleep(800);
+    await js(`window.__copied = null; addEventListener("click", () => {
+      navigator.clipboard.writeText("copied by a press").then(() => { window.__copied = "written"; }, (e) => { window.__copied = e.name + ": " + e.message; });
+    }, { once: true, capture: true }); return 1`);
+    for (const type of ["mousePressed", "mouseReleased"]) await client.send("Input.dispatchMouseEvent", { type, x: 500, y: 45, button: "left", clickCount: 1 });
     await sleep(1500);
-    return { opened, created, focused, text: await js(`return document.querySelector(".ProseMirror")?.innerText ?? null`) };
+    return { focus: await js("return document.hasFocus()"), answer: await js("return window.__copied"), clipboard: clipboard() };
   });
-
-
-  // --- files and natives
-  await check("an attachment with a decomposed name", async () => js(`${PROFILE}
-    const note = await window.nexus.createNote(p.id);
-    const id = note.id ?? note.noteId;
-    const name = "Račun čćžšđ".normalize("NFD") + ".txt";
-    const a = await window.nexus.attachNoteFile(p.id, id, name, new TextEncoder().encode("Tekst priloga čćžšđ"));
-    window.__note = id; window.__attachment = a.id;
-    const list = await window.nexus.listNoteAttachments(p.id, id);
-    const read = await window.nexus.readAttachmentText(p.id, "note", id, a.id);
-    return { stored: list.map((x) => [x.fileName, x.fileName === name, x.fileName === name.normalize("NFC")]), read }`));
-  await check("the attachment in another program", async () => {
-    const opened = await js(`${PROFILE} return await window.nexus.openNoteAttachment(p.id, window.__note, window.__attachment)`);
-    await sleep(6000);
-    const seen = windows(["TextEdit"]);
-    run("killall", ["TextEdit"]);
-    return { opened, seen };
-  });
-  await check("a PDF in its own window", async () => {
-    await js(`${PROFILE}
-      const objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-        "<< /Length 44 >>\\nstream\\nBT /F1 24 Tf 40 100 Td (Page one) Tj ET     \\nendstream", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
-      let pdf = "%PDF-1.4\\n"; const at = [];
-      objects.forEach((o, i) => { at.push(pdf.length); pdf += (i + 1) + " 0 obj\\n" + o + "\\nendobj\\n"; });
-      const x = pdf.length;
-      pdf += "xref\\n0 6\\n0000000000 65535 f \\n" + at.map((n) => String(n).padStart(10, "0") + " 00000 n \\n").join("") + "trailer << /Size 6 /Root 1 0 R >>\\nstartxref\\n" + x + "\\n%%EOF";
-      const a = await window.nexus.attachNoteFile(p.id, window.__note, "Primer.pdf", new TextEncoder().encode(pdf));
-      void window.nexus.previewAttachment(p.id, "note", window.__note, a.id); return 1`);
-    await sleep(6000);
-    const targets = await (await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(2000) })).json();
-    return { targets: targets.map((t) => `${t.type}: ${t.url.slice(0, 60)}`), windows: screenWindows() };
-  });
-  await check("a picture", async () => js(`${PROFILE}
-    const bytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQImWPYouH2H4QZYAwASrgIhe0ap8UAAAAASUVORK5CYII="), (c) => c.charCodeAt(0));
-    const view = await window.nexus.modules.gallery.importImage({ profileId: p.id, fileName: "slika.png", title: "Slika", notes: "", tags: [], bytes });
-    return view.personal.map((i) => [i.title, i.width, i.height])`));
   await check("the catalogue of packs", async () => {
     await js(`window.__catalogue = null; window.nexus.packsCatalogue(true).then((r) => { window.__catalogue = r; }, (e) => { window.__catalogue = { failed: String(e) }; }); return 1`);
     let r = null;
-    for (let i = 0; i < 20 && r === null; i += 1) { await sleep(3000); r = await js("return window.__catalogue === null ? null : JSON.stringify(window.__catalogue).slice(0, 3000)"); }
+    for (let i = 0; i < 20 && r === null; i += 1) { await sleep(3000); r = await js("return window.__catalogue === null ? null : window.__catalogue.outcome"); }
     return r;
-  });
-  await check("the update check", async () => {
-    await js(`window.__update = null; window.nexus.checkForUpdates().then((r) => { window.__update = r; }, (e) => { window.__update = { failed: String(e) }; }); return 1`);
-    let r = null;
-    for (let i = 0; i < 20 && r === null; i += 1) { await sleep(3000); r = await js("return window.__update"); }
-    return r;
-  });
-  // --- the system's file dialogs
-  /** Answers the open dialog with a path, the way Cmd+Shift+G does. */
-  async function dialogPath(path) {
-    await sleep(3000);
-    const before = picture("file-dialog");
-    front(); keys("g", "command down, shift down"); await sleep(1500);
-    run("pbcopy", [], { input: path, env: { ...process.env, LC_CTYPE: "UTF-8" } });
-    keys("v"); await sleep(800); key(36); await sleep(1500); key(36); await sleep(3000);
-    return before;
-  }
-  let exported = "";
-  await check("an export through the save dialog", async () => {
-    await js(`${PROFILE} window.__export = null; window.nexus.exportData(p.id, null).then((r) => { window.__export = r; }, (e) => { window.__export = { failed: String(e) }; }); return 1`);
-    await sleep(3000);
-    const dialog = picture("save-dialog");
-    // The dialog's own suggestion and folder are kept: the default place is part of what is checked.
-    key(36);
-    await sleep(6000);
-    const answer = await js("return window.__export");
-    exported = answer?.path ?? run("find", [homedir(), "-maxdepth", "3", "-name", "nexus-export-*"]).output.split("\n")[0];
-    return { dialog, answer, exported };
-  });
-  await check("a backup into a folder with a space and čćžšđ", async () => {
-    const folder = join(homedir(), "Rezerva čćžšđ sa razmakom");
-    mkdirSync(folder, { recursive: true });
-    await js(`${PROFILE} window.__folder = null; window.nexus.pickBackupFolder(p.id).then((r) => { window.__folder = r; }, (e) => { window.__folder = { failed: String(e) }; }); return 1`);
-    const dialog = await dialogPath(folder);
-    const picked = await js("return window.__folder");
-    const run1 = await js(`${PROFILE} try { await window.nexus.setBackupPassphrase(p.id, "Check-2026-backup"); return await window.nexus.runBackupNow(p.id); } catch (e) { return { failed: String(e) }; }`);
-    return { dialog, picked, run: run1, written: readdirSync(folder) };
-  });
-
-  await check("a restore from the exported file", async () => {
-    const out = {};
-    await js(`${PROFILE} await window.nexus.createNote(p.id); window.__pick = null; window.nexus.pickRestoreArchive().then((r) => { window.__pick = r; }, (e) => { window.__pick = { failed: String(e) }; }); return 1`);
-    out.dialog = await dialogPath(exported);
-    out.picked = await js("return window.__pick");
-    out.before = await js(`${PROFILE} return (await window.nexus.listNotes(p.id, {})).length`);
-    out.preview = await js(`${PROFILE} const r = await window.nexus.previewRestore(p.id, null); window.__token = r.preview?.token ?? r.token; return { status: r.status, code: r.code, token: typeof window.__token }`);
-    out.applied = await js(`${PROFILE} try { return JSON.stringify(await window.nexus.applyRestore(p.id, window.__token)).slice(0, 300); } catch (e) { return String(e); }`);
-    await sleep(8000);
-    out.after = await js(`${PROFILE} return (await window.nexus.listNotes(p.id, {})).map((n) => n.title)`);
-    out.canUndo = await js(`${PROFILE} return await window.nexus.restoreStatus(p.id)`);
-    return out;
   });
 
   // --- text recognition, with the language models of a pack
@@ -798,55 +719,42 @@ async function usePart() {
       if (input !== null) { input.files = data.files; input.dispatchEvent(new Event("change", { bubbles: true })); return "chosen"; }
       (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true })); return "pasted"`);
     await sleep(3000);
-    const clicked = await click("Read the text");
-    let lines = null;
-    for (let i = 0; i < 40 && lines === null; i += 1) { await sleep(3000); lines = await js('const l = [...document.querySelectorAll(".scanner__line")].map((e) => e.textContent); return l.length > 0 ? l : null'); }
-    return { opened, given, clicked, lines, page: lines === null ? (await js('return document.querySelector(".app__main").innerText.slice(0, 700)')) : undefined };
+    const before = errors.length;
+    const clicked = await mouse("Read the text");
+    const states = [];
+    let result = null;
+    for (let i = 0; i < 60 && result === null; i += 1) {
+      await sleep(3000);
+      const state = await js('return document.querySelector(".scanner__progress")?.innerText ?? "no progress shown"');
+      if (state !== states.at(-1)) states.push(state);
+      if (state === "no progress shown") result = await js('return [...document.querySelectorAll(".scanner__card")].slice(2).map((c) => c.innerText)');
+    }
+    return { opened, given, clicked, states, result, errors: errors.slice(before) };
   });
 
-  // --- the system's questions
+  // --- a notification
   const systemWindows = () => windows().filter((w) => !["Finder", "Dock", "Nexus"].includes(w.process));
   await check("a timer that ends", async () => {
     await js(`${PROFILE} await window.nexus.modules.timers.createCountdown({ profileId: p.id, name: "Kratko", durationSeconds: 3 }); return 1`);
-    await sleep(6000);
+    await sleep(7000);
     const first = systemWindows();
     const shown = picture("notification-question");
-    const allowed = press("UserNotificationCenter", "Allow");
-    await js(`${PROFILE} await window.nexus.modules.timers.createCountdown({ profileId: p.id, name: "Drugi", durationSeconds: 3 }); return 1`);
-    await sleep(6000);
-    return { first, shown, allowed, second: systemWindows() };
-  });
-  await check("the microphone, asked for by the program", async () => {
-    await js(`${PROFILE} await window.nexus.modules.recorder.beginCapture({ profileId: p.id }); window.__mic = null;
-      navigator.mediaDevices.getUserMedia({ audio: true }).then((s) => { window.__mic = "granted, " + s.getAudioTracks().length; s.getTracks().forEach((t) => t.stop()); }, (e) => { window.__mic = e.name + ": " + e.message; }); return 1`);
-    await sleep(5000);
-    const asked = systemWindows();
-    const shown = picture("microphone-question");
-    const allowed = press("UserNotificationCenter", "Allow");
     await sleep(3000);
-    return { asked, shown, allowed, result: await js("return window.__mic") };
-  });
-  await check("a recording", async () => {
-    const opened = await openModule("recorder");
-    const started = await click("Record");
-    await sleep(8000);
-    const during = picture("recording");
-    const stopped = await click("Stop");
-    await sleep(4000);
-    return { opened, started, during, stopped, page: await js('return document.querySelector(".app__main").innerText.slice(0, 700)'), list: await js(`${PROFILE} return JSON.stringify(await window.nexus.modules.recorder.list({ profileId: p.id })).slice(0, 500)`) };
+    return { first, shown, log: run("log", ["show", "--last", "1m", "--style", "compact", "--predicate", '(process == "Nexus" OR process == "usernoted" OR process == "NotificationCenter") AND eventMessage CONTAINS[c] "nexus"']).output.split("\n").filter((l) => /notif|author|denied|allow/i.test(l)).slice(-25).map((l) => l.slice(0, 260)) };
   });
   await stop();
 
-  // --- run from where the browser saved it, without moving it
-  await check("from the downloads folder, marked as downloaded and allowed", async () => {
-    const at = join(homedir(), "Downloads/Nexus.app");
-    const copied = run("ditto", [APP, at]).code;
-    const marked = run("xattr", ["-r", "-w", "com.apple.quarantine", `0041;${Math.floor(Date.now() / 1000).toString(16)};Safari;7A3F0C52-0000-4000-8000-000000000001`, at]);
-    const attached = await start(at);
-    return { copied, marked, attached, mains: mains(), dialogs: windows(["CoreServicesUIAgent"]), ...(attached === "attached" ? { unlocked: await unlockByHand(), notes: await js(`${PROFILE} return (await window.nexus.listNotes(p.id, {})).length`) } : {}) };
+  // --- the Keychain entry belongs to another program
+  await check("a Keychain entry made by another program", async () => {
+    const gone = run("security", ["delete-generic-password", "-s", "Nexus Safe Storage"]).code;
+    const made = run("security", ["add-generic-password", "-s", "Nexus Safe Storage", "-a", "Nexus Key", "-w", createHash("sha256").update(String(Date.now())).digest("base64")]).code;
+    run("open", ["-n", APP, "--args", `--remote-debugging-port=${PORT}`], { timeout: 20_000 });
+    const answers = [];
+    for (let i = 0; i < 20 && !answers.includes("pressed") && !answers.includes("clicked"); i += 1) { await sleep(2000); if (i === 3) picture("keychain-question"); answers.push(press("SecurityAgent", "Deny")); }
+    const attached = await attach();
+    return { gone, made, answers, attached, text: await bodyText(client), status: await js("const s = await window.nexus.getAuthStatus(); return { state: s.state, keystoreAvailable: s.keystoreAvailable }") };
   });
   await stop();
-  step("program's own files at the end", await dataFiles());
 }
 
 // --- package ---------------------------------------------------------------------------------------
@@ -884,38 +792,7 @@ async function packagePart() {
     step(`${name}: the check`, { code: r.code, output: r.output.slice(-3000) });
   }
 
-  // An image is attached only once, and this script has it attached since its start.
-  run("hdiutil", ["detach", volume, "-force"]);
-  check("published", dmg);
-  step("mount again", run("hdiutil", ["attach", dmg, "-nobrowse", "-readonly", "-mountpoint", volume]).code);
   check("signed by codesign", await image("signed by codesign", (app) => run("codesign", ["--force", "--deep", "--sign", "-", app]).code));
-
-  // What `identity: "-"` does: the packer's own signing library over the same files, with the packer's options.
-  const { at, installed } = packer();
-  step("the packer", installed);
-  check("signed by the packer", await image("signed by the packer", (app) => {
-    const script = join(at, "sign.mjs");
-    writeFileSync(script, `
-      import { createRequire } from "node:module";
-      const { signAsync } = createRequire(import.meta.url)("@electron/osx-sign");
-      const entitlements = "node_modules/app-builder-lib/templates/entitlements.mac.plist";
-      await signAsync({ app: process.argv[2], identity: "-", identityValidation: false, platform: "darwin", type: "distribution", version: "${ELECTRON}",
-        optionsForFile: () => ({ hardenedRuntime: false, entitlements }) });`);
-    const r = run("node", [script, app], { cwd: at, timeout: 600_000 });
-    return r.code === 0 ? 0 : r.output.slice(-1500);
-  }));
-
-  // The earlier macOS packages were built with the same settings.
-  for (const version of ["2.0.0", "2.0.3", "2.1.1", "2.5.0"]) {
-    const file = join(work, `${version}.dmg`);
-    const got = run("curl", ["-fsSL", "--retry", "3", "-o", file, `https://github.com/lukastojiljkovic/Nexus/releases/download/v${version}/Nexus-${version}-arm64.dmg`], { timeout: 600_000 }).code;
-    const at = join(work, `volume-${version}`);
-    const mounted = run("hdiutil", ["attach", file, "-nobrowse", "-readonly", "-mountpoint", at]).code;
-    const verified = run("codesign", ["--verify", "--deep", "--strict", join(at, "Nexus.app")]);
-    step(`${version}: the signature`, { got, mounted, code: verified.code, output: verified.output.slice(0, 300) });
-    run("hdiutil", ["detach", at, "-force"]);
-    rmSync(file, { force: true });
-  }
 }
 
 // --- sample ------------------------------------------------------------------------------------------
@@ -933,7 +810,7 @@ async function samplePart() {
   // A frameless window whose close is put off once for unfinished work, beside a second plain window. The way it
   // leaves, and its menu, come from the command line.
   writeFileSync(join(source, "main.js"), `
-    const { app, BrowserWindow, Menu, utilityProcess } = require("electron");
+    const { app, BrowserWindow, Menu, Notification, utilityProcess } = require("electron");
     const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
     const option = (name) => (process.argv.find((a) => a.startsWith("--" + name + "=")) ?? "").split("=")[1];
     const log = (what) => fs.appendFileSync(option("log"), JSON.stringify({ at: Date.now(), pid: process.pid, what }) + "\\n");
@@ -961,6 +838,11 @@ async function samplePart() {
         { role: "windowMenu" },
       ]));
       open();
+      if (option("notify") === "yes") setTimeout(() => {
+        const n = new Notification({ title: "Sample title", body: "Sample body" });
+        for (const name of ["show", "failed", "click", "close"]) n.on(name, (event, error) => log({ notification: name, error }));
+        log({ notification: "supported", answer: Notification.isSupported() }); n.show();
+      }, 2000);
       if (option("second") === "yes") new BrowserWindow({ width: 300, height: 200, title: "second" }).loadURL("data:text/html,<title>second</title>second");
       const child = utilityProcess.fork(path.join(__dirname, "child.js"));
       child.on("message", (m) => { log({ memory: { main: { free: os.freemem(), total: os.totalmem(), system: process.getSystemMemoryInfo() }, child: m } }); child.kill(); });
@@ -994,9 +876,7 @@ async function samplePart() {
     });
     return app;
   }
-  pack("no identity", null);
-  pack("a signature reset with the fuses", null, { resetAdHocDarwinSignature: true });
-  const app = pack("the ad-hoc identity", "-");
+  let app;
 
   const mine = () => run("pgrep", ["-f", `${app}/Contents/MacOS/Window Sample`]).output.split("\n").filter(Boolean);
   const menu = () => jxa(`function run() {
@@ -1020,31 +900,14 @@ async function samplePart() {
     const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(2000) })).json();
     return connect(list.find((t) => t.type === "page" && t.title === title));
   };
-  const cmdQ = async () => { front(); keys("q"); };
-  const closeMain = async () => { const c = await target("main"); void c.evaluate("window.close()"); };
-  const restart = async () => { const c = await target("main"); void c.evaluate("document.title = 'relaunch'"); };
-
-  await scene("stays without windows, Cmd+Q", ["--leave=stay", "--menu=none"], cmdQ);
-  await scene("stays without windows, relaunch", ["--leave=stay", "--menu=none"], restart);
-  for (const second of ["no", "yes"]) {
-    await scene(`leaves with the main window, second window ${second}, Cmd+Q`, ["--leave=with-the-main-window", "--menu=own", `--second=${second}`], cmdQ);
-    await scene(`leaves with the main window, second window ${second}, closed`, ["--leave=with-the-main-window", "--menu=own", `--second=${second}`], closeMain);
-    await scene(`leaves with the main window, second window ${second}, relaunch`, ["--leave=with-the-main-window", "--menu=own", `--second=${second}`], restart);
+  for (const [name, identity] of [["the ad-hoc identity", "-"], ["no identity", null]]) {
+    app = pack(name, identity);
+    await scene(`a notification, ${name}`, ["--leave=with-the-main-window", "--menu=own", "--notify=yes"], async () => {
+      await sleep(3000);
+      const seen = windows().filter((w) => !["Finder", "Dock"].includes(w.process));
+      return { seen, picture: picture("sample-notification") };
+    });
   }
-  await scene("no menu set", ["--leave=with-the-main-window", "--menu=none"], async () => menu());
-  await scene("a menu of its own", ["--leave=with-the-main-window", "--menu=own"], async () => {
-    const c = await target("main");
-    const seen = { menu: menu() };
-    run("bash", ["-c", "printf nothing | pbcopy"]);
-    front(); await c.evaluate("window.before = true; document.querySelector('#t').focus()");
-    keys("a"); await sleep(400); keys("c"); await sleep(600);
-    seen.copied = run("pbpaste", []).output;
-    keys("r"); await sleep(1500); seen.reloaded = (await c.evaluate("window.before")) !== true;
-    keys("i", "command down, option down"); await sleep(2000);
-    const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(2000) })).json();
-    seen.developerTools = list.filter((t) => t.url.startsWith("devtools:")).length;
-    return seen;
-  });
   step("memory as the system tells it", { vmStat: run("vm_stat", []).output, pressure: run("memory_pressure", ["-Q"]).output });
 }
 

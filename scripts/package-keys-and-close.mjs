@@ -1,4 +1,4 @@
-// Records what keyboard shortcuts and closing do in the published Windows and Linux packages.
+// Records what keyboard shortcuts, copying and closing do in the published Windows and Linux packages.
 //
 //   node scripts/package-keys-and-close.mjs <work folder>
 //
@@ -202,6 +202,18 @@ for (const keys of [["a"], ["F5"], ["ctrl", "r"], ["ctrl", "shift", "r"], ["F12"
     picture: picture(`key ${name}`),
   });
 }
+
+// --- Copying ----------------------------------------------------------------------------------------
+
+/** What the system's clipboard holds as text. */
+const clipboard = () => (WINDOWS ? powershell("Get-Clipboard") : run("xclip", ["-o", "-selection", "clipboard"], { timeout: 10_000 })).output;
+await client.send("Page.bringToFront");
+await client.js(`window.__copied = null; addEventListener("click", () => {
+  navigator.clipboard.writeText("copied by a press").then(() => { window.__copied = "written"; }, (e) => { window.__copied = e.name + ": " + e.message; });
+}, { once: true, capture: true }); return 1`);
+for (const type of ["mousePressed", "mouseReleased"]) await client.send("Input.dispatchMouseEvent", { type, x: 500, y: 60, button: "left", clickCount: 1 });
+await sleep(1500);
+step("a text copied by a real press", { focus: await client.js("return document.hasFocus()"), answer: await client.js("return window.__copied"), clipboard: clipboard() });
 
 // --- Closing ----------------------------------------------------------------------------------------
 

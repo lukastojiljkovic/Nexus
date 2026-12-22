@@ -2,11 +2,14 @@
 //
 //   node scripts/check-macos-app.mjs --dmg <dmg, or the folder with the one dmg> --report <folder>
 //
-// It takes the app out of the dmg the way a person does and asks two things of it:
+// It takes the app out of the dmg the way a person does and asks this of it:
 //   signature  `codesign --verify --deep --strict` accepts the app
 //   start      the app opens and draws its first screen
+//   quit       it ends when its window is closed, and on Cmd+Q
+//   restart    its own restart leaves one new copy, with the account closed
+//   menu       its menu bar offers no reload and no developer tools, and their shortcuts do nothing
 //
-// Both are needed. A hosted runner lets a page run whose bytes do not match the signature, so an app that a Mac calls
+// The first two are both needed. A hosted runner lets a page run whose bytes do not match the signature, so an app that a Mac calls
 // damaged starts there; only the signature says that it is broken. And a valid signature says nothing about whether the
 // program works.
 //
@@ -25,6 +28,7 @@ const PORT = 9333;
 /** The longest wait for one answer of the program, so that a program that hangs is a finding and not a stuck job. */
 const LIMIT = 15_000;
 const DATA = join(homedir(), "Library/Application Support/Nexus");
+const PASSCODE = "Check-2026-first";
 
 // --- What the check decides, without a Mac -------------------------------------------------------
 
@@ -54,6 +58,16 @@ export function mainProcesses(list, app) {
   });
 }
 
+/** Whether a restart is over: one copy runs, and it is not one that ran before. */
+export function restarted(before, now) {
+  return now.length === 1 && !before.includes(now[0]);
+}
+
+/** The menu items a person must not have in front of an open account. */
+export function unwantedItems(names) {
+  return names.filter((name) => /reload|developer tools/i.test(name));
+}
+
 // --- The Mac ---------------------------------------------------------------------------------------
 
 /** Runs a command to its end. A non-zero code is a result here, never an exception. */
@@ -66,6 +80,35 @@ function must(command, args, options) {
   const r = run(command, args, options);
   if (r.code !== 0) throw new Error(`${command} ${args.join(" ")}: ${r.code}\n${r.output}`);
   return r.output;
+}
+
+/** Presses keys as the keyboard does, with the program in front. */
+function press(program, key, modifiers) {
+  const [pid] = program.pids();
+  must("osascript", ["-e", `tell application "System Events" to set frontmost of (first process whose unix id is ${pid}) to true`]);
+  must("osascript", ["-e", `tell application "System Events" to keystroke "${key}" using {${modifiers}}`]);
+}
+
+/** The names of all items in the program's menu bar. */
+function menuItems(program) {
+  const script = `function run([pid]) {
+    const [p] = Application("System Events").processes.whose({ unixId: Number(pid) })();
+    return JSON.stringify(p.menuBars[0].menuBarItems().flatMap((m) => m.menus().flatMap((menu) => menu.menuItems().map((i) => i.name()))));
+  }`;
+  return JSON.parse(must("osascript", ["-l", "JavaScript", "-e", script, String(program.pids()[0])])).filter((name) => name !== null);
+}
+
+/** Opens the program and its account, which the first use creates. */
+async function openAccount(program) {
+  await program.open();
+  const refused = await program.page(`
+    const { accounts } = await window.nexus.getAuthStatus();
+    if (accounts.length === 0) await window.nexus.setNetworkMode("offline");
+    const answer = accounts.length === 0
+      ? await window.nexus.createAccount("Check", ${JSON.stringify(PASSCODE)})
+      : await window.nexus.unlockWithPasscode(${JSON.stringify(PASSCODE)});
+    return answer.ok ? null : answer.reason`);
+  if (refused !== null) throw new Error(`the account did not open: ${refused}`);
 }
 
 /** The dmg's app, copied into a folder of its own as dragging it out of the window does. */
@@ -201,6 +244,50 @@ const PARTS = {
     await program.open();
     const drawn = await program.until(`document.querySelector('.auth__form input[type="radio"][value="offline"]') !== null`, 40);
     return drawn ? [] : [`the first screen did not appear, the window says: ${await program.page("return document.body.innerText.slice(0, 200)")}`];
+  },
+
+  async quit({ program }) {
+    const problems = [];
+    // The page may go before it answers.
+    const close = () => program.page("void window.nexus.windowClose()").catch(() => {});
+    for (const [how, leave] of [["its window was closed", close], ["Cmd+Q", () => press(program, "q", "command down")]]) {
+      await openAccount(program);
+      await leave();
+      if (!(await program.ended(20))) problems.push(`the program still runs 20 seconds after ${how}`);
+      await program.kill();
+    }
+    return problems;
+  },
+
+  async restart({ program }) {
+    await openAccount(program);
+    const before = program.pids();
+    await program.page("void window.nexus.relaunchApp()").catch(() => {});
+    const end = Date.now() + 40_000;
+    while (!restarted(before, program.pids()) && Date.now() < end) await sleep(500);
+    await sleep(3000);
+    const now = program.pids();
+    if (!restarted(before, now)) return [`40 seconds after a restart ${now.length} copies run (${now.join(", ")}), before it ${before.join(", ")}`];
+    await program.attach();
+    const state = await program.page("return (await window.nexus.getAuthStatus()).state");
+    return state === "locked" ? [] : [`after a restart the account is ${state}`];
+  },
+
+  async menu({ program }) {
+    await openAccount(program);
+    const names = menuItems(program);
+    if (names.length === 0) return ["the menu bar could not be read"];
+    const problems = unwantedItems(names).map((name) => `the menu bar has "${name}"`);
+    await program.page(`window.keysSeen = []; window.addEventListener("keydown", (e) => window.keysSeen.push(e.key.toLowerCase()), true)`);
+    press(program, "r", "command down");
+    await sleep(3000);
+    const seen = await program.page("return window.keysSeen ?? null");
+    if (seen === null) problems.push("Cmd+R loads the page again");
+    else if (!seen.includes("r")) problems.push("Cmd+R did not reach the page, so this part says nothing");
+    press(program, "i", "command down, option down");
+    await sleep(3000);
+    if ((await targets()).some((t) => t.url.startsWith("devtools:"))) problems.push("Cmd+Option+I opens the developer tools");
+    return problems;
   },
 };
 
