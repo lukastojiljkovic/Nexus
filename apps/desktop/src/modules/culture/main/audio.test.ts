@@ -420,8 +420,8 @@ describe("sniffAudioMime", () => {
   });
 
   // Only ID3v2.4 has a footer: ten bytes behind the tag when flag 0x10 is set.
-  // In an older tag the same bit means nothing, and the audio follows at once.
-  describe.each([2, 3, 4])("behind an ID3v2.%i tag", (version) => {
+  // In any other tag the same bit means nothing, and the audio follows at once.
+  describe.each([2, 3, 4, 5])("behind an ID3v2.%i tag", (version) => {
     it.each([0x00, 0x10, 0x80, 0x90, 0xf0])("with flags %i, looks where the library looks", (flags) => {
       const tag = id3Tag(new Uint8Array(), version, flags);
       const hasFooter = version === 4 && (flags & 0x10) !== 0;
