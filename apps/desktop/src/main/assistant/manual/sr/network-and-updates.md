@@ -9,8 +9,8 @@ keywords: [mreža, režim, offline, ažuriranje, github, preuzimanje]
 Tri režima:
 
 1. „Samo bez mreže“ — Nexus ne otvara nijednu vezu ka internetu. Ništa ne napušta ovaj računar.
-2. „Bez mreže + provere ažuriranja“ — Nexus se javlja samo GitHub-u, i to isključivo da proveri i preuzme novu verziju sebe. Tvoje beleške i podaci ne napuštaju računar.
-3. „Bez mreže + provere ažuriranja + preuzimanja“ — sve iz prethodnog režima, i preuzimanja koja sam pokreneš, samo sa adresa ugrađenih u aplikaciju.
+2. „Bez mreže + provere ažuriranja“ — Nexus se javlja GitHub-u da proveri i preuzme novu verziju sebe. Tvoje beleške i podaci se nigde ne šalju. Ako u asistentu uključiš pretragu weba, svaki upit koji potvrdiš ide provajderu koji izabereš.
+3. „Bez mreže + provere ažuriranja + preuzimanja“ — sve iz prethodnog režima, i preuzimanja koja pokreneš, samo sa adresa ugrađenih u aplikaciju. Paketi, biblioteke i modeli proveravaju se potpisom ili kontrolnim zbirom, a isečen region mape po veličini.
 
 Kako se menja i šta dalje:
 

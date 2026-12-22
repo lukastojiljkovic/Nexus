@@ -1,6 +1,6 @@
 # Privacy
 
-**Last updated:** 2026-10-14
+**Last updated:** 2026-12-22
 
 Nexus is a desktop application with no server. It is built so that the answer to
 "what does this app send?" is short, and so that the short answer can be checked
@@ -10,9 +10,11 @@ in the source rather than believed.
 
 - Everything you write lives in **one encrypted database per local account**, on
   your own device, with the files you attach stored encrypted beside it.
-- **There is no telemetry, no analytics and no crash reporting.** None is built,
-  and none can be added quietly: `scripts/check-egress.mjs` fails CI on a new
-  network construct in the desktop app.
+- **There is no telemetry, no analytics and no crash reporting.** Nexus contains
+  no code for any of them, and starts the one dependency that brings its own
+  telemetry with its sending switched off (see below). None can be added
+  quietly: `scripts/check-egress.mjs` fails CI on a new network construct in the
+  desktop app.
 - **Nexus contacts nothing by default.** On the first start after 1.5.0 it asks
   once what it may use the network for, and the default — and the fail-closed
   answer — is **Offline only**, in which no connection is opened at all, not
@@ -67,10 +69,9 @@ dead loopback port, DNS is mapped to `NOTFOUND` at the Chromium command line,
 and the spellchecker (the one client Chromium runs without being asked) is off.
 See `apps/desktop/src/main/net/offline.ts`.
 
-**Offline + update checks.** Nexus contacts GitHub, and only GitHub, for one
-purpose: checking for and downloading a new version of Nexus itself. The
-connection is limited to three hosts, matched exactly, over `https` and nothing
-else:
+**Offline + update checks.** Nexus contacts GitHub for one purpose: checking for
+and downloading a new version of Nexus itself. That connection is limited to
+three hosts, matched exactly, over `https` and nothing else:
 
 - `api.github.com` — the release API the check reads;
 - `github.com` — the release download URL the API names;
@@ -102,7 +103,9 @@ matched exactly, over `https`:
 
 Nothing is fetched until you ask for it. A search for a model sends the words you
 typed to Hugging Face; the catalogues and downloads send nothing about you beyond
-what any HTTP request carries — your IP address and the user agent.
+what any HTTP request carries — your IP address and the user agent. Packs,
+libraries and models are checked against a signature or a checksum; a map region
+that is cut from a build has no published checksum and is checked by size.
 
 **Web search in the assistant** is not a mode. It needs Offline + update checks
 or Downloads, and your own consent in the assistant's settings, and it is off
@@ -111,9 +114,18 @@ first, with the host it goes to, and nothing is sent unless you confirm it. A
 search sends the query to the provider you chose: Wikipedia (the default, in the
 app's language), a SearXNG instance you name, or Brave Search with your own key.
 
-**In every mode there is no telemetry, no analytics, no crash reporting and no
-update channel.** No dependency provides one, no code implements one, and the
-egress gate above would fail CI on the first network construct added to the app.
+**In every mode there is no telemetry, no analytics and no crash reporting.** No
+code in Nexus implements one, and the egress gate above would fail CI on the
+first network construct added to the app.
+
+One dependency contains telemetry of its own: ONNX Runtime, Microsoft's library
+that runs the voice and translation models. On Linux and macOS it can send usage
+events to Microsoft; Nexus starts it with that switched off
+(`ORT_DISABLE_TELEMETRY`). On Windows the library has no such switch and sends
+nothing itself: it writes trace events to Windows' own event tracing (ETW),
+which are recorded only while a tracing session collects them. Nexus starts no
+such session. What Windows itself collects is set in Windows, under Diagnostics
+& feedback.
 
 ## Choosing a network mode
 
@@ -166,11 +178,11 @@ boundary, not an inconvenience to be removed later.
 
 ## Your rights, and the law
 
-Everything you put into Nexus stays on your device. **Nothing you write in Nexus
-reaches anybody**, and there is no Nexus service that receives anything. In
-Offline only nothing is transmitted at all. In the connected modes, the hosts
-named above see your IP address, and a search you confirm sends its words to the
-provider you chose; those services handle that under their own privacy policies.
+Everything you put into Nexus stays on your device, and there is no Nexus
+service that receives anything. In Offline only nothing is transmitted at all.
+In the connected modes, the hosts named above see your IP address, and a search
+you confirm sends its words to the provider you chose; those services handle
+that under their own privacy policies.
 If you are in the EU or in Serbia, the remedies you have over the data on your
 device are the ones your local law gives you over your own equipment.
 

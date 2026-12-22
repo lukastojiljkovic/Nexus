@@ -256,10 +256,10 @@ export const sr = {
       "Nexus ne otvara nijednu vezu ka internetu. Ništa ne napušta ovaj računar — ni tvoji podaci, ni provera nove verzije.",
     updatesTitle: "Bez mreže + provere ažuriranja",
     updatesBody:
-      "Nexus se javlja samo GitHub-u, i to isključivo da proveri i preuzme novu verziju sebe. Tvoje beleške i podaci ne napuštaju računar; GitHub vidi tvoju IP adresu, kao i svaki sajt.",
+      "Nexus se javlja GitHub-u da proveri i preuzme novu verziju sebe; GitHub vidi tvoju IP adresu, kao i svaki sajt. Tvoje beleške i podaci se nigde ne šalju. Ako u asistentu uključiš pretragu weba, svaki upit koji potvrdiš ide provajderu koji izabereš.",
     downloadsTitle: "Bez mreže + provere ažuriranja + preuzimanja",
     downloadsBody:
-      "Sve što dozvoljava režim „Bez mreže + provere ažuriranja“, i preuzimanja koja pokreneš. Ništa se ne preuzima samo — preuzimanje počinje kad ga pokreneš, i to samo sa adresa ugrađenih u aplikaciju, a ono što stigne proverava se pre nego što Nexus to upotrebi.",
+      "Sve što dozvoljava režim „Bez mreže + provere ažuriranja“, i preuzimanja koja pokreneš. Ništa se ne preuzima samo — preuzimanje počinje kad ga pokreneš, i to samo sa adresa ugrađenih u aplikaciju. Paketi, biblioteke i modeli proveravaju se potpisom ili kontrolnim zbirom, a isečen region mape po veličini.",
     chooseConfirm: "Nastavi",
     chooseHint:
       "Ako zatvoriš prozor bez izbora, Nexus ostaje u režimu „Samo bez mreže“ i pitaće te ponovo pri sledećem pokretanju.",
@@ -7629,8 +7629,9 @@ export const sr = {
      *                  database through SQLCipher (`PRAGMA cipher`/`key`), and
      *                  `main/auth.ts` unwraps that key from the passcode
      *                  (Argon2id → AES-GCM, ADR-018).
-     *  - `noTelemetry` — there is no telemetry or analytics dependency, and no
-     *                  such code, anywhere in the tree.
+     *  - `noTelemetry` — no code of ours collects any, and the one dependency
+     *                  that contains telemetry, ONNX Runtime, is started with
+     *                  its sending switched off (`voice/host.ts`).
      *  - `offline`   — the only socket in the tree is `net.fetch` in
      *                  `main/sync/electronFetch.ts`, which `check:egress` pins
      *                  to that one file, and it is unreachable unless the cloud

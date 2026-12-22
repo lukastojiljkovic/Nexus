@@ -253,10 +253,10 @@ export const en = {
       "Nexus opens no connection to the internet. Nothing leaves this computer — neither your data nor a check for a new version.",
     updatesTitle: "Offline + update checks",
     updatesBody:
-      "Nexus contacts GitHub only, and only to check for and download a new version of itself. Your notes and data never leave this computer; GitHub sees your IP address, as any website does.",
+      "Nexus contacts GitHub to check for and download a new version of itself; GitHub sees your IP address, as any website does. Your notes and data are not sent anywhere. If you turn on the assistant's web search, each query you confirm goes to the provider you chose.",
     downloadsTitle: "Offline + update checks + downloads",
     downloadsBody:
-      "Everything “Offline + update checks” allows, plus downloads you start yourself. Nothing is downloaded on its own — a download happens only when you start one, only from the addresses built into the app, and what arrives is checked before Nexus uses it.",
+      "Everything “Offline + update checks” allows, plus downloads you start yourself. Nothing is downloaded on its own — a download happens only when you start one, only from the addresses built into the app. Packs, libraries and models are checked against a signature or a checksum; a cut map region is checked by size.",
     chooseConfirm: "Continue",
     chooseHint:
       "If you close the window without choosing, Nexus stays in “Offline only” and asks again on the next start.",
@@ -7602,8 +7602,9 @@ export const en = {
      *                  database through SQLCipher (`PRAGMA cipher`/`key`), and
      *                  `main/auth.ts` unwraps that key from the passcode
      *                  (Argon2id → AES-GCM, ADR-018).
-     *  - `noTelemetry` — there is no telemetry or analytics dependency, and no
-     *                  such code, anywhere in the tree.
+     *  - `noTelemetry` — no code of ours collects any, and the one dependency
+     *                  that contains telemetry, ONNX Runtime, is started with
+     *                  its sending switched off (`voice/host.ts`).
      *  - `offline`   — the only socket in the tree is `net.fetch` in
      *                  `main/sync/electronFetch.ts`, which `check:egress` pins
      *                  to that one file, and it is unreachable unless the cloud

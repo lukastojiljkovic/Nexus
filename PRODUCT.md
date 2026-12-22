@@ -81,7 +81,8 @@ a real database before it prints `SMOKE OK`.
 Constraints that are deliberate:
 
 - There is no telemetry, no analytics and no crash reporting, and none can be
-  added quietly - a static gate fails on a new network construct.
+  added quietly - a static gate fails on a new network construct. ONNX Runtime,
+  which contains Microsoft's telemetry, is started with its sending off.
 - Currencies are tracked separately and never converted.
 - The Electronics workbench derives and can run a plan on the user's own
   toolchain; anything that depends on a rule that can change is typed by the
