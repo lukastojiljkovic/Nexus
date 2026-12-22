@@ -1,0 +1,241 @@
+// Checks the finished macOS package before anything is published.
+//
+//   node scripts/check-macos-app.mjs --dmg <dmg, or the folder with the one dmg> --report <folder>
+//
+// It takes the app out of the dmg the way a person does and asks two things of it:
+//   signature  `codesign --verify --deep --strict` accepts the app
+//   start      the app opens and draws its first screen
+//
+// Both are needed. A hosted runner lets a page run whose bytes do not match the signature, so an app that a Mac calls
+// damaged starts there; only the signature says that it is broken. And a valid signature says nothing about whether the
+// program works.
+//
+// It starts the real program with the real data folder of the user it runs as, so it refuses to run where that folder
+// already exists. No dependencies: Node's `fetch` and `WebSocket` are enough for Chromium's debugging port.
+
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+
+const PORT = 9333;
+/** The longest wait for one answer of the program, so that a program that hangs is a finding and not a stuck job. */
+const LIMIT = 15_000;
+const DATA = join(homedir(), "Library/Application Support/Nexus");
+
+// --- What the check decides, without a Mac -------------------------------------------------------
+
+/** The verdict over all parts. A part that never answered is a failure: a check that did not run proves nothing. */
+export function outcome(results, parts) {
+  const lines = parts.map((part) => {
+    const result = results.find((r) => r.part === part);
+    if (result === undefined) return `FAILED  ${part}: did not run`;
+    return result.problems.length === 0 ? `ok      ${part}` : `FAILED  ${part}: ${result.problems.join("; ")}`;
+  });
+  return { code: lines.length > 0 && lines.every((line) => line.startsWith("ok")) ? 0 : 1, lines };
+}
+
+/** The one dmg among a folder's names. Several would leave all but one unchecked. */
+export function theOnlyDmg(names) {
+  const found = names.filter((name) => name.endsWith(".dmg"));
+  if (found.length !== 1) throw new Error(`expected one dmg, found ${found.length}: ${found.join(", ")}`);
+  return found[0];
+}
+
+/** The program's own process ids in `ps -axo pid=,command=`, without its helpers and without other copies. */
+export function mainProcesses(list, app) {
+  const program = `${app}/Contents/MacOS/${basename(app, ".app")}`;
+  return list.split("\n").flatMap((line) => {
+    const [, pid, command] = /^\s*(\d+)\s+(.*)$/.exec(line) ?? [];
+    return command === program || command?.startsWith(`${program} `) ? [Number(pid)] : [];
+  });
+}
+
+// --- The Mac ---------------------------------------------------------------------------------------
+
+/** Runs a command to its end. A non-zero code is a result here, never an exception. */
+function run(command, args, options = {}) {
+  const r = spawnSync(command, args, { encoding: "utf8", timeout: 120_000, maxBuffer: 64 << 20, ...options });
+  return { code: r.status ?? r.signal ?? String(r.error), output: `${r.stdout ?? ""}${r.stderr ?? ""}`.trim() };
+}
+
+function must(command, args, options) {
+  const r = run(command, args, options);
+  if (r.code !== 0) throw new Error(`${command} ${args.join(" ")}: ${r.code}\n${r.output}`);
+  return r.output;
+}
+
+/** The dmg's app, copied into a folder of its own as dragging it out of the window does. */
+function takeOut(dmg, work) {
+  const volume = join(work, "volume");
+  must("hdiutil", ["attach", dmg, "-nobrowse", "-readonly", "-mountpoint", volume]);
+  try {
+    const apps = readdirSync(volume).filter((name) => name.endsWith(".app"));
+    if (apps.length !== 1) throw new Error(`expected one app in the dmg, found ${apps.length}`);
+    const app = join(work, apps[0]);
+    must("ditto", [join(volume, apps[0]), app]);
+    return app;
+  } finally {
+    run("hdiutil", ["detach", volume, "-force"]);
+  }
+}
+
+/** The app under check: starting it, talking to its page, ending it. */
+class Program {
+  constructor(app) {
+    this.app = app;
+    this.client = null;
+  }
+
+  pids() {
+    return mainProcesses(run("ps", ["-axo", "pid=,command="]).output, this.app);
+  }
+
+  async ended(seconds) {
+    for (let i = 0; i < seconds * 2; i += 1) {
+      if (this.pids().length === 0) return true;
+      await sleep(500);
+    }
+    return this.pids().length === 0;
+  }
+
+  /** Opens the app through LaunchServices, as a double click does, and attaches to its window's page. */
+  async open() {
+    must("open", ["-n", this.app, "--args", `--remote-debugging-port=${PORT}`]);
+    return this.attach();
+  }
+
+  async attach(seconds = 40) {
+    this.client?.close();
+    this.client = null;
+    for (let i = 0; i < seconds * 2 && this.client === null; i += 1) {
+      const target = (await targets()).find((t) => t.type === "page" && t.url.endsWith("index.html"));
+      if (target === undefined) await sleep(500);
+      else this.client = await connect(target);
+    }
+    if (this.client === null) throw new Error("no window of the program answered");
+  }
+
+  /** Runs a function body in the window's page and answers what it returns. */
+  page(body) {
+    return this.client.evaluate(`(async () => { ${body} })()`);
+  }
+
+  /** Waits until a page expression is true. Answers whether it became true. */
+  async until(expression, seconds = 20) {
+    for (let i = 0; i < seconds * 2; i += 1) {
+      if ((await this.page(`return Boolean(${expression})`).catch(() => false)) === true) return true;
+      await sleep(500);
+    }
+    return false;
+  }
+
+  /** Ends every process of this app at once, for the next part. Only this app's: the pattern is its own folder. */
+  async kill() {
+    this.client?.close();
+    this.client = null;
+    run("pkill", ["-9", "-f", `${this.app}/Contents/`]);
+    if (!(await this.ended(10))) throw new Error("the program could not be ended");
+  }
+}
+
+async function targets() {
+  try {
+    return await (await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(2000) })).json();
+  } catch {
+    return []; // nothing listens yet, or the program is up and does not answer
+  }
+}
+
+/** A minimal client for the debugging protocol: one socket, one promise per call. */
+async function connect(target) {
+  const socket = new WebSocket(target.webSocketDebuggerUrl);
+  const opened = await Promise.race([
+    new Promise((ok) => {
+      socket.addEventListener("open", () => ok(true), { once: true });
+      socket.addEventListener("error", () => ok(false), { once: true });
+    }),
+    sleep(LIMIT, false, { ref: false }),
+  ]);
+  if (!opened) return null;
+  let id = 0;
+  const waiting = new Map();
+  socket.addEventListener("message", (event) => {
+    const message = JSON.parse(event.data);
+    waiting.get(message.id)?.(message);
+    waiting.delete(message.id);
+  });
+  return {
+    close: () => socket.close(),
+    async evaluate(expression) {
+      const { result, error } = await Promise.race([
+        new Promise((ok) => {
+          id += 1;
+          waiting.set(id, ok);
+          socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
+        }),
+        sleep(LIMIT, { error: { message: `no answer in ${LIMIT} ms` } }, { ref: false }),
+      ]);
+      if (error) throw new Error(error.message);
+      if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? "the page threw");
+      return result.result.value;
+    },
+  };
+}
+
+// --- The parts -------------------------------------------------------------------------------------
+
+/** Each part answers its problems; an empty list is a pass. */
+const PARTS = {
+  signature({ app }) {
+    const verified = run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", app]);
+    return verified.code === 0 ? [] : [`codesign answers ${verified.code}: ${verified.output}`];
+  },
+
+  async start({ program }) {
+    await program.open();
+    const drawn = await program.until(`document.querySelector('.auth__form input[type="radio"][value="offline"]') !== null`, 40);
+    return drawn ? [] : [`the first screen did not appear, the window says: ${await program.page("return document.body.innerText.slice(0, 200)")}`];
+  },
+};
+
+async function main() {
+  const { values } = parseArgs({ options: { dmg: { type: "string" }, report: { type: "string" } } });
+  if (values.dmg === undefined || values.report === undefined) throw new Error("usage: check-macos-app.mjs --dmg <file or folder> --report <folder>");
+  if (process.platform !== "darwin") throw new Error("this check runs on macOS");
+  if (existsSync(DATA)) throw new Error(`${DATA} exists: this check starts the real program and must not touch anyone's data`);
+
+  const given = resolve(values.dmg);
+  const dmg = statSync(given).isDirectory() ? join(given, theOnlyDmg(readdirSync(given))) : given;
+  const report = resolve(values.report);
+  mkdirSync(report, { recursive: true });
+  // The real path, because a running program is listed under it and `/var` is a link to `/private/var`.
+  const work = realpathSync(mkdtempSync(join(tmpdir(), "macos-app-")));
+  const app = takeOut(dmg, work);
+  const program = new Program(app);
+  console.log(`Checking ${basename(app)} of ${basename(dmg)} on macOS ${run("sw_vers", ["-productVersion"]).output}`);
+
+  const results = [];
+  for (const [part, check] of Object.entries(PARTS)) {
+    console.log(`\n--- ${part}`);
+    let problems;
+    try {
+      problems = await check({ app, program, work });
+    } catch (error) {
+      problems = [String(error?.message ?? error)];
+    }
+    if (problems.length > 0) run("screencapture", ["-x", join(report, `${part}.png`)]);
+    results.push({ part, problems });
+    writeFileSync(join(report, "results.json"), JSON.stringify(results, null, 2));
+    await program.kill();
+  }
+
+  const { code, lines } = outcome(results, Object.keys(PARTS));
+  console.log(`\n${lines.join("\n")}`);
+  process.exitCode = code;
+}
+
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

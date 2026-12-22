@@ -1,7 +1,7 @@
 name: macOS package start
 
 # Downloads the published macOS package, checks its hash and tries to start it
-# the way a user does. It reads one public release file and writes nothing back.
+# the way a user does. It reads public release files and writes nothing back.
 
 on:
   push:
@@ -18,12 +18,12 @@ jobs:
   start:
     name: ${{ matrix.part }} on ${{ matrix.image }}
     runs-on: ${{ matrix.image }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         image: [macos-26, macos-15]
-        part: [opening, use]
+        part: [package, sample]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,7 +35,7 @@ jobs:
           package-manager-cache: false
 
       - name: Check the published package
-        timeout-minutes: 25
+        timeout-minutes: 40
         env:
           OUT_DIR: ${{ runner.temp }}/macos-package
           PART: ${{ matrix.part }}

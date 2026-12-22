@@ -5,6 +5,8 @@
 // The parts are independent, each on a runner of its own:
 //   keychain  a copy with another signature meets the Keychain entry of an earlier copy
 //   opening   the steps a person takes to open the package, without Apple's developer tools
+//   package   the finished-package check (`check-macos-app.mjs`) on the published dmg and on the same files signed again
+//   sample    a small app of this check's own: what the packer's signing options do, and how quitting behaves
 //   use       one walk through the program: first start, keyboard, pages, files, windows, leaving and coming back
 //
 // Everything worth reading afterwards goes to `<work folder>/report`: `report.json`, one PNG of the whole
@@ -949,7 +951,201 @@ async function usePart() {
   step("program's own files at the end", await dataFiles());
 }
 
-const parts = { keychain: keychainPart, opening: openingPart, use: usePart };
+// --- package ---------------------------------------------------------------------------------------
+
+const PACKER = "26.18.0";
+const ELECTRON = "44.12.1";
+
+/** The packer and what it brings along, in a folder of its own. Nothing in it runs at install time. */
+function packer() {
+  const at = join(work, "packer");
+  mkdirSync(at, { recursive: true });
+  writeFileSync(join(at, "package.json"), JSON.stringify({ name: "packer", private: true }));
+  const installed = run("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund", `electron-builder@${PACKER}`], { cwd: at, timeout: 600_000 });
+  return { at, installed: installed.code === 0 ? 0 : installed.output.slice(-1500) };
+}
+
+async function packagePart() {
+  /** The same files in a dmg of their own, signed by `sign`. */
+  async function image(name, sign) {
+    const folder = join(work, name);
+    mkdirSync(folder, { recursive: true });
+    const app = join(folder, "Nexus.app");
+    const copied = run("ditto", [join(volume, "Nexus.app"), app]).code;
+    const signed = await sign(app);
+    const file = join(work, `${name}.dmg`);
+    const made = run("hdiutil", ["create", "-srcfolder", folder, "-volname", name, "-format", "UDZO", file], { timeout: 600_000 }).code;
+    step(`${name}: the dmg`, { copied, signed, made });
+    return file;
+  }
+  function check(name, file) {
+    rmSync(DATA, { recursive: true, force: true });
+    const r = run("node", ["scripts/check-macos-app.mjs", "--dmg", file, "--report", join(reportDir, name)], { timeout: 900_000 });
+    step(`${name}: the check`, { code: r.code, output: r.output.slice(-3000) });
+  }
+
+  check("published", dmg);
+  check("signed by codesign", await image("signed by codesign", (app) => run("codesign", ["--force", "--deep", "--sign", "-", app]).code));
+
+  // What `identity: "-"` does: the packer's own signing library over the same files, with the packer's options.
+  const { at, installed } = packer();
+  step("the packer", installed);
+  check("signed by the packer", await image("signed by the packer", (app) => {
+    const script = join(at, "sign.mjs");
+    writeFileSync(script, `
+      import { createRequire } from "node:module";
+      const { signAsync } = createRequire(import.meta.url)("@electron/osx-sign");
+      const entitlements = "node_modules/app-builder-lib/templates/entitlements.mac.plist";
+      await signAsync({ app: process.argv[2], identity: "-", identityValidation: false, platform: "darwin", type: "distribution", version: "${ELECTRON}",
+        optionsForFile: () => ({ hardenedRuntime: false, entitlements }) });`);
+    const r = run("node", [script, app], { cwd: at, timeout: 600_000 });
+    return r.code === 0 ? 0 : r.output.slice(-1500);
+  }));
+
+  // The earlier macOS packages were built with the same settings.
+  for (const version of ["2.0.0", "2.0.3", "2.1.1", "2.5.0"]) {
+    const file = join(work, `${version}.dmg`);
+    const got = run("curl", ["-fsSL", "--retry", "3", "-o", file, `https://github.com/lukastojiljkovic/Nexus/releases/download/v${version}/Nexus-${version}-arm64.dmg`], { timeout: 600_000 }).code;
+    const at = join(work, `volume-${version}`);
+    const mounted = run("hdiutil", ["attach", file, "-nobrowse", "-readonly", "-mountpoint", at]).code;
+    const verified = run("codesign", ["--verify", "--deep", "--strict", join(at, "Nexus.app")]);
+    step(`${version}: the signature`, { got, mounted, code: verified.code, output: verified.output.slice(0, 300) });
+    run("hdiutil", ["detach", at, "-force"]);
+    rmSync(file, { force: true });
+  }
+}
+
+// --- sample ------------------------------------------------------------------------------------------
+
+async function samplePart() {
+  const { at, installed } = packer();
+  step("the packer", installed);
+  const source = join(work, "sample");
+  mkdirSync(source, { recursive: true });
+  writeFileSync(join(source, "package.json"), JSON.stringify({ name: "window-sample", version: "1.0.0", description: "Window sample", author: "check", main: "main.js", devDependencies: { electron: ELECTRON } }));
+  writeFileSync(join(source, "child.js"), `
+    const os = require("node:os");
+    let system = null; try { system = process.getSystemMemoryInfo(); } catch (e) { system = String(e); }
+    process.parentPort.postMessage({ free: os.freemem(), total: os.totalmem(), system });`);
+  // A frameless window whose close is put off once for unfinished work, beside a second plain window. The way it
+  // leaves, and its menu, come from the command line.
+  writeFileSync(join(source, "main.js"), `
+    const { app, BrowserWindow, Menu, utilityProcess } = require("electron");
+    const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+    const option = (name) => (process.argv.find((a) => a.startsWith("--" + name + "=")) ?? "").split("=")[1];
+    const log = (what) => fs.appendFileSync(option("log"), JSON.stringify({ at: Date.now(), pid: process.pid, what }) + "\\n");
+    let main;
+    function open() {
+      main = new BrowserWindow({ width: 700, height: 400, frame: false, title: "main", webPreferences: { sandbox: true } });
+      let closing = false;
+      main.on("close", (event) => {
+        log("close");
+        if (closing) return;
+        closing = true; event.preventDefault();
+        setTimeout(() => { if (!main.isDestroyed()) main.close(); }, 700);
+      });
+      main.on("closed", () => { log("closed"); if (option("leave") === "with-the-main-window") app.quit(); });
+      main.on("page-title-updated", (event, title) => { if (title === "relaunch") { log("relaunch"); app.relaunch(); app.quit(); } });
+      main.loadURL("data:text/html,<title>main</title><textarea id=t>text</textarea>");
+    }
+    app.whenReady().then(() => {
+      log("ready");
+      if (option("menu") === "none") Menu.setApplicationMenu(null);
+      if (option("menu") === "own") Menu.setApplicationMenu(Menu.buildFromTemplate([
+        { role: "appMenu" },
+        { role: "editMenu" },
+        { label: "View", submenu: [{ role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }] },
+        { role: "windowMenu" },
+      ]));
+      open();
+      if (option("second") === "yes") new BrowserWindow({ width: 300, height: 200, title: "second" }).loadURL("data:text/html,<title>second</title>second");
+      const child = utilityProcess.fork(path.join(__dirname, "child.js"));
+      child.on("message", (m) => { log({ memory: { main: { free: os.freemem(), total: os.totalmem(), system: process.getSystemMemoryInfo() }, child: m } }); child.kill(); });
+    });
+    app.on("window-all-closed", () => { log("window-all-closed"); if (option("leave") !== "stay") app.quit(); });
+    app.on("activate", () => { log("activate"); if (BrowserWindow.getAllWindows().length === 0) open(); });
+    app.on("before-quit", () => log("before-quit"));
+    app.on("will-quit", () => log("will-quit"));`);
+
+  const fuses = { runAsNode: false, enableNodeOptionsEnvironmentVariable: false, enableNodeCliInspectArguments: false, enableCookieEncryption: true, enableEmbeddedAsarIntegrityValidation: true, onlyLoadAppFromAsar: true, grantFileProtocolExtraPrivileges: true };
+  /** Packs the sample with one signing option and answers the app out of the finished dmg. */
+  function pack(name, identity, extra = {}) {
+    const config = join(work, `${name}.json`);
+    writeFileSync(config, JSON.stringify({
+      appId: "org.example.window-sample", productName: "Window Sample", electronVersion: ELECTRON, npmRebuild: false,
+      directories: { output: join(work, `out-${name}`) }, files: ["main.js", "child.js", "package.json"], asar: true,
+      electronFuses: { ...fuses, ...extra },
+      mac: { target: ["dmg"], identity, hardenedRuntime: false, gatekeeperAssess: false },
+    }));
+    const built = run("node", [join(at, "node_modules/electron-builder/cli.js"), "--mac", "--arm64", "--publish", "never", "--projectDir", source, "--config", config], { cwd: at, timeout: 600_000 });
+    const image = readdirSync(join(work, `out-${name}`)).find((f) => f.endsWith(".dmg"));
+    const mount = join(work, `mount-${name}`), app = join(work, `app-${name}`, "Window Sample.app");
+    mkdirSync(join(work, `app-${name}`), { recursive: true });
+    run("hdiutil", ["attach", join(work, `out-${name}`, image ?? "none"), "-nobrowse", "-readonly", "-mountpoint", mount]);
+    run("ditto", [join(mount, "Window Sample.app"), app]);
+    run("hdiutil", ["detach", mount, "-force"]);
+    step(`packed with ${name}`, {
+      built: built.code, log: built.output.split("\n").filter((l) => /sign|fuse|identity/i.test(l)).slice(-6),
+      verified: run("codesign", ["--verify", "--deep", "--strict", app]),
+      signature: run("codesign", ["-dv", app]).output.split("\n").filter((l) => /^(Identifier|CodeDirectory|Signature|TeamIdentifier)/.test(l)),
+    });
+    return app;
+  }
+  pack("no identity", null);
+  pack("a signature reset with the fuses", null, { resetAdHocDarwinSignature: true });
+  const app = pack("the ad-hoc identity", "-");
+
+  const mine = () => run("pgrep", ["-f", `${app}/Contents/MacOS/Window Sample`]).output.split("\n").filter(Boolean);
+  const menu = () => jxa(`function run() {
+    try { return JSON.stringify(Application("System Events").processes.byName("Window Sample").menuBars[0].menuBarItems().map((m) => [m.name(), (() => { try { return m.menus[0].menuItems().map((i) => i.name()); } catch (e) { return []; } })()])); } catch (e) { return String(e); }
+  }`);
+  const front = () => run("osascript", ["-e", 'tell application "System Events" to set frontmost of process "Window Sample" to true']).code;
+  const keys = (text, modifiers = "command down") => run("osascript", ["-e", `tell application "System Events" to keystroke "${text}" using {${modifiers}}`]).output;
+  async function scene(name, options, act) {
+    const log = join(work, `${name.replace(/[^a-z]+/gi, "-")}.jsonl`);
+    run("open", ["-n", app, "--args", `--log=${log}`, `--remote-debugging-port=${PORT}`, ...options], { timeout: 20_000 });
+    await sleep(6000);
+    const started = mine();
+    let result;
+    try { result = await act({ started }); } catch (error) { result = String(error); }
+    await sleep(7000);
+    step(name, { result, started, left: mine(), picture: picture(name.replace(/[^a-z]+/gi, "-").slice(0, 40)), log: existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)).map((l) => [l.pid, l.what]) : null });
+    run("pkill", ["-9", "-f", `${app}/Contents/`]);
+    await sleep(1500);
+  }
+  const target = async (title) => {
+    const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(2000) })).json();
+    return connect(list.find((t) => t.type === "page" && t.title === title));
+  };
+  const cmdQ = async () => { front(); keys("q"); };
+  const closeMain = async () => { const c = await target("main"); void c.evaluate("window.close()"); };
+  const restart = async () => { const c = await target("main"); void c.evaluate("document.title = 'relaunch'"); };
+
+  await scene("stays without windows, Cmd+Q", ["--leave=stay", "--menu=none"], cmdQ);
+  await scene("stays without windows, relaunch", ["--leave=stay", "--menu=none"], restart);
+  for (const second of ["no", "yes"]) {
+    await scene(`leaves with the main window, second window ${second}, Cmd+Q`, ["--leave=with-the-main-window", "--menu=own", `--second=${second}`], cmdQ);
+    await scene(`leaves with the main window, second window ${second}, closed`, ["--leave=with-the-main-window", "--menu=own", `--second=${second}`], closeMain);
+    await scene(`leaves with the main window, second window ${second}, relaunch`, ["--leave=with-the-main-window", "--menu=own", `--second=${second}`], restart);
+  }
+  await scene("no menu set", ["--leave=with-the-main-window", "--menu=none"], async () => menu());
+  await scene("a menu of its own", ["--leave=with-the-main-window", "--menu=own"], async () => {
+    const c = await target("main");
+    const seen = { menu: menu() };
+    run("bash", ["-c", "printf nothing | pbcopy"]);
+    front(); await c.evaluate("window.before = true; document.querySelector('#t').focus()");
+    keys("a"); await sleep(400); keys("c"); await sleep(600);
+    seen.copied = run("pbpaste", []).output;
+    keys("r"); await sleep(1500); seen.reloaded = (await c.evaluate("window.before")) !== true;
+    keys("i", "command down, option down"); await sleep(2000);
+    const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(2000) })).json();
+    seen.developerTools = list.filter((t) => t.url.startsWith("devtools:")).length;
+    return seen;
+  });
+  step("memory as the system tells it", { vmStat: run("vm_stat", []).output, pressure: run("memory_pressure", ["-Q"]).output });
+}
+
+const parts = { keychain: keychainPart, opening: openingPart, package: packagePart, sample: samplePart, use: usePart };
 if (parts[part] === undefined) throw new Error(`unknown part: ${part}`);
 await parts[part]();
 await stop();
