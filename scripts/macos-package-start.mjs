@@ -5,6 +5,7 @@
 // The parts are independent, each on a runner of its own:
 //   keychain  a copy with another signature meets the Keychain entry of an earlier copy
 //   opening   the steps a person takes to open the package, without Apple's developer tools
+//   use       one walk through the program: first start, keyboard, pages, files, windows, leaving and coming back
 //
 // Everything worth reading afterwards goes to `<work folder>/report`: `report.json`, one PNG of the whole
 // screen per step. No dependencies: Node's own `fetch` and `WebSocket` are enough to talk to
@@ -95,8 +96,10 @@ async function connect(target) {
   if (!opened) return null;
   let id = 0;
   const waiting = new Map();
+  const listeners = [];
   socket.addEventListener("message", (event) => {
     const message = JSON.parse(event.data);
+    for (const [method, listener] of listeners) if (message.method === method) listener(message.params);
     waiting.get(message.id)?.(message);
     waiting.delete(message.id);
   });
@@ -116,6 +119,7 @@ async function connect(target) {
       if (error) return { error: error.message };
       return result.exceptionDetails ? { error: result.exceptionDetails.exception?.description } : result.result.value;
     },
+    on: (method, listener) => listeners.push([method, listener]),
     close: () => socket.close(),
   };
 }
@@ -457,6 +461,15 @@ async function openingPart() {
     allocate: run("bash", ["-c", "/usr/bin/xcrun --find codesign_allocate"]),
   });
 
+  // Which programs the image lets change other programs, and the same for Terminal on a Mac where nobody was asked yet.
+  const permissions = () => run("bash", ["-c",
+    `for db in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do sudo sqlite3 "$db" "select service, client, auth_value from access where service in ('kTCCServiceSystemPolicyAppBundles', 'kTCCServiceSystemPolicyAllFiles') or client = 'com.apple.Terminal'"; done`]).output;
+  step("permission to change other programs", {
+    before: permissions(),
+    reset: run("sudo", ["tccutil", "reset", "All", "com.apple.Terminal"]),
+    after: permissions(),
+  });
+
   step("as downloaded", quarantined());
   await tryToOpen("as downloaded, opened");
   step("as downloaded, dialog closed", [press("CoreServicesUIAgent", "Cancel"), press("CoreServicesUIAgent", "Done")]);
@@ -472,13 +485,21 @@ async function openingPart() {
   ];
   const log = join(work, "terminal.txt");
   const script = join(work, "commands.command");
-  writeFileSync(script, COMMANDS.map((c) => `echo '> ${c}' >> ${log}; ${c} >> ${log} 2>&1; echo "exit $?" >> ${log}`).join("\n"));
+  // A control beside them: a change to a notarized program, which macOS refuses to a Terminal without the permission.
+  const others = readdirSync("/Applications").filter((name) => /^(Google Chrome|Firefox|Microsoft Edge)\.app$/.test(name));
+  const control = join(work, "control.txt");
+  writeFileSync(script, [
+    ...COMMANDS.map((c) => `echo '> ${c}' >> ${log}; ${c} >> ${log} 2>&1; echo "exit $?" >> ${log}`),
+    ...others.map((name) => `echo '> ${name}' >> ${control}; touch "/Applications/${name}/Contents/control.txt" >> ${control} 2>&1; echo "exit $?" >> ${control}`),
+  ].join("\n"));
   chmodSync(script, 0o755);
   step("Terminal, started", run("open", ["-a", "Terminal", script], { timeout: 60_000 }));
   for (let i = 0; i < 60 && !(existsSync(log) && (readFileSync(log, "utf8").match(/^exit /gm) ?? []).length === COMMANDS.length); i += 1) await sleep(1000);
   await sleep(6000);
   step("Terminal, the commands", {
     log: existsSync(log) ? readFileSync(log, "utf8") : null,
+    control: existsSync(control) ? readFileSync(control, "utf8") : null,
+    permissions: permissions(),
     processes: running().map((line) => line.slice(0, 120)),
     windows: windows(),
     picture: picture("terminal-commands"),
@@ -498,7 +519,7 @@ async function openingPart() {
   await tryToOpen("signed and quarantined, opened");
   step("signed and quarantined, dialog closed", press("CoreServicesUIAgent", "Done"));
   await privacySettings("signed and quarantined, Privacy & Security");
-  step("signed and quarantined, Open Anyway", press("System Settings", "Open Anyway"));
+  step("signed and quarantined, Open Anyway", press("System Settings", "“Nexus” was blocked to protect your Mac."));
   await sleep(4000);
   step("signed and quarantined, the next question", { windows: windows(), picture: picture("open-anyway-question") });
   const PASSWORD = "check-account";
@@ -516,7 +537,419 @@ async function openingPart() {
   });
 }
 
-const parts = { keychain: keychainPart, opening: openingPart };
+// --- use -------------------------------------------------------------------------------------------
+
+/** What this check saw go wrong inside the page: exceptions and errors written to its console. */
+function pageErrors(client) {
+  const seen = [];
+  client.on("Runtime.exceptionThrown", (p) => seen.push(p.exceptionDetails.exception?.description ?? p.exceptionDetails.text));
+  client.on("Runtime.consoleAPICalled", (p) => {
+    if (p.type === "error") seen.push(p.args.map((a) => a.value ?? a.description).join(" ").slice(0, 400));
+  });
+  client.on("Log.entryAdded", (p) => { if (p.entry.level === "error") seen.push(p.entry.text.slice(0, 400)); });
+  return seen;
+}
+
+async function usePart() {
+  const PASSCODE = "Check-2026-first";
+  const PRIVATE = "Check-2026-private";
+  let client = null;
+  let errors = [];
+
+  /** One step. Whatever goes wrong in it is its result, so the steps after it still run. */
+  async function check(name, body) {
+    const slug = name.replace(/[^a-z]+/gi, "-").slice(0, 40);
+    let value;
+    try {
+      value = await body();
+    } catch (error) {
+      value = { failed: String(error?.stack ?? error).slice(0, 800) };
+    }
+    const dialogs = windows(["Nexus", "CoreServicesUIAgent", "SecurityAgent", "UserNotificationCenter", "universalAccessAuthWarn"])
+      .filter?.((w) => (w.parts ?? []).length > 0 && w.process !== "Nexus") ?? [];
+    step(name, { value, ...(dialogs.length > 0 ? { dialogs } : {}), picture: picture(slug) });
+    return value;
+  }
+  const js = (body) => call(client, body);
+  const front = () => run("osascript", ["-e", 'tell application "System Events" to set frontmost of process "Nexus" to true']).code;
+  const keys = (text, modifiers = "command down") =>
+    run("osascript", ["-e", `tell application "System Events" to keystroke "${text}" using {${modifiers}}`]).output;
+  const clipboard = () => run("pbpaste", []).output;
+  const mains = () => running().filter((line) => /Contents\/MacOS\/Nexus( |$)/.test(line)).map((line) => line.slice(0, 160));
+  const screenWindows = () =>
+    jxa('function run() { try { return JSON.stringify(Application("System Events").processes.byName("Nexus").windows().map((w) => [w.name(), w.size()])); } catch (e) { return String(e); } }');
+
+  async function start(path = APP) {
+    run("open", ["-n", path, "--args", `--remote-debugging-port=${PORT}`], { timeout: 20_000 });
+    return attach();
+  }
+  async function attach(seconds = 25) {
+    const target = await page(seconds);
+    client = target === null ? null : await connect(target);
+    if (client === null) return "no page";
+    errors = pageErrors(client);
+    for (const domain of ["Runtime", "Log", "Page"]) await client.send(`${domain}.enable`);
+    await sleep(3000);
+    return "attached";
+  }
+  /** Fills a labelled field with real text input, as typing does. */
+  const fill = async (label, text) => {
+    const found = await js(`
+      const label = [...document.querySelectorAll("label")].find((l) => l.textContent.trim().startsWith(${JSON.stringify(label)}));
+      const field = label === undefined ? null : (label.control ?? label.querySelector("input"));
+      if (field === null || field === undefined) return "no field";
+      field.focus(); return "focused"`);
+    if (found === "focused") await client.send("Input.insertText", { text });
+    return found;
+  };
+  const click = (text, tag = "button") => js(`
+    const el = [...document.querySelectorAll(${JSON.stringify(tag)})].find((b) => b.textContent.trim() === ${JSON.stringify(text)} && !b.disabled);
+    if (el === undefined) return "not found: " + [...document.querySelectorAll("button")].map((b) => b.textContent.trim()).slice(0, 25).join(" | ");
+    el.click(); return "clicked"`);
+  const openModule = async (id) => {
+    const r = await js(`const row = document.querySelector('[data-module-id="${id}"]'); if (row === null) return "no row"; row.click(); return "opened"`);
+    await sleep(2500);
+    return r;
+  };
+  const unlockByHand = async () => {
+    const filled = await fill("Passcode", PASSCODE);
+    const clicked = await click("Unlock");
+    await sleep(5000);
+    return { filled, clicked, status: (await js("return await window.nexus.getAuthStatus()")).state };
+  };
+
+  rmSync(DATA, { recursive: true, force: true });
+  step("copy", copyWithItsOwnSignature("use"));
+
+  // --- the first start
+  await check("first start", async () => ({ attached: await start(), text: (await bodyText(client)).slice(0, 80) }));
+  await check("network mode chosen", async () => {
+    const chosen = await js(`
+      const radio = document.querySelector('.auth__form input[type="radio"][value="downloads"]');
+      radio.click(); await new Promise((r) => setTimeout(r, 300));
+      document.querySelector('.auth__form button[type="submit"]').click(); return "submitted"`);
+    await sleep(9000);
+    return { chosen, mains: mains(), attached: await attach(), text: (await bodyText(client)).slice(0, 300) };
+  });
+  await check("account created", async () => {
+    const fields = [await fill("Account name", "Check"), await fill("Passcode", PASSCODE), await fill("Confirm passcode", PASSCODE)];
+    await sleep(500);
+    const clicked = await click("Create account");
+    await sleep(6000);
+    const copied = await click("Copy");
+    await sleep(500);
+    const shown = await js(`return document.querySelector(".auth__code")?.textContent ?? null`);
+    return { fields, clicked, copied, clipboardHoldsTheCode: shown !== null && clipboard() === shown };
+  });
+  await check("recovery kit confirmed", async () => {
+    await js(`document.querySelector(".auth__recovery-kit input[type=checkbox]").click(); return 1`);
+    await sleep(500);
+    const clicked = await click("Continue");
+    await sleep(5000);
+    return { clicked, text: (await bodyText(client)).slice(0, 500) };
+  });
+  await check("app ready", async () => {
+    // Whatever the first run still asks is answered by a reload: the account exists and is open.
+    await client.send("Page.reload");
+    await sleep(6000);
+    return { sidebar: await js(`return document.querySelector(".app__sidebar") !== null`), files: await dataFiles(), guard: guardStorage() };
+  });
+  const PROFILE = "const [p] = await window.nexus.listProfiles(); ";
+
+  // --- the menu bar and the keyboard
+  await check("menu bar", async () => {
+    front();
+    const text = jxa(`function run() {
+      const bar = Application("System Events").processes.byName("Nexus").menuBars[0];
+      return JSON.stringify(bar.menuBarItems().map((m) => {
+        let items = [];
+        try { items = m.menus[0].menuItems().map((i) => { let k = ""; try { k = i.attributes.byName("AXMenuItemCmdChar").value() ?? ""; } catch (e) {} return (i.name() ?? "-") + (k ? " [" + k + "]" : "") + (i.enabled() ? "" : " (off)"); }); } catch (e) {}
+        return { menu: m.name(), items };
+      }));
+    }`);
+    try { return JSON.parse(text); } catch { return text; }
+  });
+  await check("a note typed on the keyboard", async () => {
+    const opened = await openModule("notes");
+    const created = await click("New note");
+    await sleep(3000);
+    const focused = await js(`const e = document.querySelector(".ProseMirror"); if (e === null) return "no editor"; e.focus(); return "focused"`);
+    front();
+    await sleep(500);
+    type("Written on a Mac");
+    await sleep(1500);
+    return { opened, created, focused, text: await js(`return document.querySelector(".ProseMirror")?.innerText ?? null`) };
+  });
+  const editorText = () => js(`return document.querySelector(".ProseMirror")?.innerText ?? null`);
+  await check("Cmd+A, Cmd+C", async () => {
+    run("bash", ["-c", "printf nothing | pbcopy"]);
+    front(); keys("a"); await sleep(400); keys("c"); await sleep(800);
+    return { clipboard: clipboard() };
+  });
+  await check("Cmd+X, Cmd+Z, Cmd+V", async () => {
+    front(); keys("a"); await sleep(400); keys("x"); await sleep(800);
+    const afterCut = await editorText();
+    keys("z"); await sleep(800);
+    const afterUndo = await editorText();
+    run("bash", ["-c", "printf 'Beleška sa slovima čćžšđ ČĆŽŠĐ' | LC_CTYPE=UTF-8 pbcopy"]);
+    keys("a"); await sleep(400); keys("v"); await sleep(1500);
+    return { afterCut, afterUndo, afterPaste: await editorText() };
+  });
+  await check("Cmd+K, Cmd+comma, Cmd+1", async () => {
+    const where = () => js(`return { page: document.querySelector(".app__main")?.dataset.page ?? null, dialog: document.querySelector("[role=dialog]")?.innerText?.slice(0, 80) ?? null }`);
+    const out = {};
+    for (const k of ["k", ",", "1", "2"]) { front(); keys(k); await sleep(2000); out[k] = await where(); key(53); await sleep(700); }
+    return out;
+  });
+  await check("Cmd+R", async () => {
+    await js("window.__before = true; return 1");
+    front(); keys("r"); await sleep(4000);
+    return { reloaded: (await js("return window.__before !== true")), page: await bodyText(client).then((t) => t.slice(0, 80)) };
+  });
+  await check("Cmd+Option+I", async () => {
+    front(); keys("i", "command down, option down"); await sleep(4000);
+    const targets = await (await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(2000) })).json();
+    const seen = targets.map((t) => `${t.type}: ${t.url.slice(0, 60)}`);
+    keys("i", "command down, option down"); await sleep(1500);
+    return seen;
+  });
+
+  // --- every page
+  await check("every page and tool", async () => {
+    await js(`const v = await window.nexus.getModuleVisibility();
+      await window.nexus.setModuleVisibility({ ...v, hidden: [], shown: [...new Set([...v.shown, ...v.hidden])] }); return 1`);
+    await client.send("Page.reload");
+    await sleep(6000);
+    errors.length = 0;
+    // Longer than one answer may take, so the page keeps the result and this reads it afterwards.
+    await js(`window.__walk = null; (async () => {
+      const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+      const until = async (test, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (test()) return true; await pause(25); } return test(); };
+      const pane = document.querySelector(".app__main");
+      const shown = (id) => pane.dataset.page === id && pane.getAttribute("aria-busy") !== "true" && pane.querySelector(".app__page-pending") === null;
+      const failed = () => document.querySelector(".app__main .app__page-failed") !== null;
+      const ids = [...document.querySelectorAll("[data-module-id]")].map((row) => row.getAttribute("data-module-id"));
+      const visits = [], tools = [];
+      for (const id of ids) {
+        document.querySelector('[data-module-id="' + id + '"]')?.click();
+        const ok = await until(() => shown(id), 15000);
+        await pause(300);
+        visits.push([id, ok, failed()]);
+      }
+      for (const drawer of ["tools", "pro"]) {
+        document.querySelector('[data-module-id="' + drawer + '"]')?.click();
+        if (!(await until(() => shown(drawer), 15000))) continue;
+        const count = document.querySelectorAll(".tool__item").length;
+        for (let i = 0; i < count; i += 1) {
+          const item = document.querySelectorAll(".tool__item")[i];
+          if (item === undefined) break;
+          const name = item.textContent.trim();
+          item.click();
+          const ok = await until(() => { const s = document.querySelector(".tool__surface"); const t = document.querySelector(".tool__surface-title"); return s !== null && s.getAttribute("aria-busy") !== "true" && t !== null && t.textContent.trim() === name; }, 15000);
+          tools.push([drawer, name, ok, failed()]);
+        }
+      }
+      window.__walk = { pages: visits.length, badPages: visits.filter((v) => !v[1] || v[2]), tools: tools.length, badTools: tools.filter((t) => !t[2] || t[3]) };
+    })(); return 1`);
+    let result = null;
+    for (let i = 0; i < 90 && result === null; i += 1) { await sleep(3000); result = await js("return window.__walk"); }
+    return { result, errors: [...new Set(errors)].slice(0, 30) };
+  });
+
+  // --- files and natives
+  await check("an attachment with a decomposed name", async () => js(`${PROFILE}
+    const note = await window.nexus.createNote(p.id);
+    const id = note.id ?? note.noteId;
+    const name = "Račun čćžšđ".normalize("NFD") + ".txt";
+    const a = await window.nexus.attachNoteFile(p.id, id, name, new TextEncoder().encode("Tekst priloga čćžšđ"));
+    window.__note = id; window.__attachment = a.id;
+    const list = await window.nexus.listNoteAttachments(p.id, id);
+    const read = await window.nexus.readAttachmentText(p.id, "notes", id, a.id);
+    return { stored: list.map((x) => [x.fileName, x.fileName === name, x.fileName === name.normalize("NFC")]), read }`));
+  await check("the attachment in another program", async () => {
+    const opened = await js(`${PROFILE} return await window.nexus.openNoteAttachment(p.id, window.__note, window.__attachment)`);
+    await sleep(6000);
+    const seen = windows(["TextEdit"]);
+    run("killall", ["TextEdit"]);
+    return { opened, seen };
+  });
+  await check("a PDF in its own window", async () => {
+    await js(`${PROFILE}
+      const objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        "<< /Length 44 >>\\nstream\\nBT /F1 24 Tf 40 100 Td (Page one) Tj ET     \\nendstream", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
+      let pdf = "%PDF-1.4\\n"; const at = [];
+      objects.forEach((o, i) => { at.push(pdf.length); pdf += (i + 1) + " 0 obj\\n" + o + "\\nendobj\\n"; });
+      const x = pdf.length;
+      pdf += "xref\\n0 6\\n0000000000 65535 f \\n" + at.map((n) => String(n).padStart(10, "0") + " 00000 n \\n").join("") + "trailer << /Size 6 /Root 1 0 R >>\\nstartxref\\n" + x + "\\n%%EOF";
+      const a = await window.nexus.attachNoteFile(p.id, window.__note, "Primer.pdf", new TextEncoder().encode(pdf));
+      void window.nexus.previewAttachment(p.id, "notes", window.__note, a.id); return 1`);
+    await sleep(6000);
+    const targets = await (await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(2000) })).json();
+    return { targets: targets.map((t) => `${t.type}: ${t.url.slice(0, 60)}`), windows: screenWindows() };
+  });
+  await check("a picture", async () => js(`${PROFILE}
+    const bytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQImWPYouH2H4QZYAwASrgIhe0ap8UAAAAASUVORK5CYII="), (c) => c.charCodeAt(0));
+    const view = await window.nexus.modules.gallery.importImage({ profileId: p.id, fileName: "slika.png", title: "Slika", notes: "", tags: [], bytes });
+    return view.personal.map((i) => [i.title, i.width, i.height])`));
+  await check("search without diacritics", async () => js(`${PROFILE}
+    const r = await window.nexus.searchQuery(p.id, "beleska", 10); return JSON.stringify(r).slice(0, 600)`));
+  await check("the private section", async () => {
+    const setUp = await js(`${PROFILE} const r = await window.nexus.privSetup(p.id, ${JSON.stringify(PRIVATE)}, false, false); return { ok: r.ok, reason: r.reason }`);
+    const written = await js(`${PROFILE} await window.nexus.privWrite(p.id, null, { title: "Tajna čćž", yjsState: "AAA=", plaintext: "tajni tekst", attachments: [] });
+      const open = await window.nexus.privList(p.id); await window.nexus.privLock();
+      let locked; try { locked = await window.nexus.privList(p.id); } catch (e) { locked = "refused"; }
+      const again = await window.nexus.privUnlock(p.id, ${JSON.stringify(PRIVATE)});
+      return { open: open.map((n) => n.title), locked, unlockedAgain: again.ok, after: (await window.nexus.privList(p.id)).map((n) => n.title) }`);
+    return { setUp, written };
+  });
+  await check("the model runtime", async () => {
+    await js(`${PROFILE} window.__probe = null; window.nexus.modules.assistant.probe({ profileId: p.id }).then((r) => { window.__probe = r; }, (e) => { window.__probe = { failed: String(e) }; }); return 1`);
+    let r = null;
+    for (let i = 0; i < 20 && r === null; i += 1) { await sleep(3000); r = await js("return window.__probe"); }
+    return r === null ? "no answer in a minute" : { failed: r.failed, hardware: r.hardware, unavailable: r.unavailable, recommendations: r.recommendations?.length };
+  });
+  await check("the catalogue of packs", async () => {
+    await js(`window.__catalogue = null; window.nexus.packsCatalogue(true).then((r) => { window.__catalogue = r; }, (e) => { window.__catalogue = { failed: String(e) }; }); return 1`);
+    let r = null;
+    for (let i = 0; i < 20 && r === null; i += 1) { await sleep(3000); r = await js("return window.__catalogue === null ? null : JSON.stringify(window.__catalogue).slice(0, 3000)"); }
+    return r;
+  });
+  await check("the update check", async () => {
+    await js(`window.__update = null; window.nexus.checkForUpdates().then((r) => { window.__update = r; }, (e) => { window.__update = { failed: String(e) }; }); return 1`);
+    let r = null;
+    for (let i = 0; i < 20 && r === null; i += 1) { await sleep(3000); r = await js("return window.__update"); }
+    return r;
+  });
+  await check("the microphone", async () => {
+    await js(`${PROFILE} await window.nexus.modules.recorder.beginCapture({ profileId: p.id }); window.__mic = null;
+      navigator.mediaDevices.getUserMedia({ audio: true }).then((s) => { window.__mic = "granted, " + s.getAudioTracks().length; s.getTracks().forEach((t) => t.stop()); }, (e) => { window.__mic = e.name + ": " + e.message; }); return 1`);
+    await sleep(6000);
+    return { result: await js("return window.__mic"), windows: windows().filter((w) => !["Finder", "Dock", "Nexus"].includes(w.process)) };
+  });
+  await check("a timer that ends", async () => {
+    await js(`${PROFILE} await window.nexus.modules.timers.createCountdown({ profileId: p.id, name: "Kratko", durationSeconds: 3 }); return 1`);
+    await sleep(7000);
+    return windows().filter((w) => !["Finder", "Dock", "Nexus"].includes(w.process));
+  });
+
+  // --- the system's file dialogs
+  /** Answers the open dialog with a path, the way Cmd+Shift+G does. */
+  async function dialogPath(path) {
+    await sleep(3000);
+    const before = picture("file-dialog");
+    front(); keys("g", "command down, shift down"); await sleep(1500);
+    type(path); await sleep(800); key(36); await sleep(1500); key(36); await sleep(3000);
+    return before;
+  }
+  await check("an export through the save dialog", async () => {
+    const folder = join(homedir(), "Izvoz čćžšđ sa razmakom");
+    mkdirSync(folder, { recursive: true });
+    await js(`${PROFILE} window.__export = null; window.nexus.exportData(p.id, null).then((r) => { window.__export = r; }, (e) => { window.__export = { failed: String(e) }; }); return 1`);
+    await sleep(3000);
+    const dialog = picture("save-dialog");
+    // The dialog's own suggestion and folder are kept: the default place is part of what is checked.
+    key(36);
+    await sleep(6000);
+    const answer = await js("return window.__export");
+    return { dialog, answer };
+  });
+  await check("a backup into a folder with a space and čćžšđ", async () => {
+    const folder = join(homedir(), "Rezerva-check");
+    mkdirSync(folder, { recursive: true });
+    await js(`${PROFILE} window.__folder = null; window.nexus.pickBackupFolder(p.id).then((r) => { window.__folder = r; }, (e) => { window.__folder = { failed: String(e) }; }); return 1`);
+    const dialog = await dialogPath(folder);
+    const picked = await js("return window.__folder");
+    const run1 = await js(`${PROFILE} try { await window.nexus.setBackupPassphrase(p.id, "Check-2026-backup"); return await window.nexus.runBackupNow(p.id); } catch (e) { return { failed: String(e) }; }`);
+    return { dialog, picked, run: run1, written: readdirSync(folder) };
+  });
+
+  // --- the window
+  await check("the window", async () => {
+    const out = { before: await js("return await window.nexus.windowState()") };
+    await js(`await window.nexus.windowView("fullscreen-toggle"); return 1`); await sleep(3000);
+    out.fullScreen = await js("return await window.nexus.windowState()"); out.picture = picture("full-screen");
+    await js(`await window.nexus.windowView("fullscreen-toggle"); return 1`); await sleep(3000);
+    await js("await window.nexus.windowMinimize(); return 1"); await sleep(2000);
+    out.minimized = screenWindows();
+    run("open", [APP]); await sleep(2500);
+    out.afterDock = await js("return await window.nexus.windowState()");
+    return out;
+  });
+
+  // --- leaving and coming back
+  await check("Cmd+Q while an account is open", async () => {
+    const state = (await js("return await window.nexus.getAuthStatus()")).state;
+    front(); keys("q");
+    const after = [];
+    for (const wait of [1000, 4000, 5000]) { await sleep(wait); after.push({ mains: mains().length, windows: screenWindows() }); }
+    return { state, after };
+  });
+  await check("opened again after that", async () => {
+    const before = mains().length;
+    run("open", [APP]);
+    await sleep(4000);
+    const attached = await attach(10);
+    const out = { before, mains: mains().length, attached, windows: screenWindows() };
+    if (attached === "attached") out.status = await js("return await window.nexus.getAuthStatus()");
+    if (attached === "attached") out.text = (await bodyText(client)).slice(0, 200);
+    return out;
+  });
+  await check("a second Cmd+Q", async () => { front(); keys("q"); await sleep(6000); return { mains: mains() }; });
+  await stop();
+
+  await check("a new start, the passcode typed", async () => {
+    const attached = await start();
+    const unlocked = await unlockByHand();
+    return { attached, unlocked, notes: await js(`${PROFILE} return (await window.nexus.listNotes(p.id, {})).map((n) => n.title)`) };
+  });
+  await check("the window closed with its own button", async () => {
+    await js(`${PROFILE} await window.nexus.modules.timers.createCountdown({ profileId: p.id, name: "Posle zatvaranja", durationSeconds: 12 }); return 1`);
+    void js("await window.nexus.windowClose(); return 1");
+    await sleep(5000);
+    const closed = { mains: mains().length, windows: screenWindows() };
+    await sleep(14_000);
+    return { closed, whenTheTimerEnds: { mains: mains().length, windows: windows(["Nexus", "NotificationCenter"]) } };
+  });
+  await check("the window opened again from the Dock", async () => {
+    run("open", [APP]);
+    await sleep(4000);
+    const attached = await attach(10);
+    return { attached, mains: mains().length, status: attached === "attached" ? await js("return await window.nexus.getAuthStatus()") : null };
+  });
+  await check("restart for another network mode", async () => {
+    const set = await js(`return await window.nexus.setNetworkMode("offline")`);
+    void js("await window.nexus.relaunchApp(); return 1");
+    const after = [];
+    for (const wait of [2000, 5000, 6000]) { await sleep(wait); after.push({ mains: mains(), windows: screenWindows() }); }
+    return { set, after };
+  });
+  await stop();
+
+  // --- other places
+  await check("from a folder with a space and čćžšđ", async () => {
+    const folder = join(homedir(), "Moji programi čćžšđ");
+    mkdirSync(folder, { recursive: true });
+    const copied = run("ditto", [APP, join(folder, "Nexus.app")]).code;
+    const attached = await start(join(folder, "Nexus.app"));
+    return { copied, attached, unlocked: await unlockByHand(), mains: mains() };
+  });
+  await stop();
+  await check("from a read-only disk image", async () => {
+    const image = join(work, "signed.dmg");
+    const made = run("hdiutil", ["create", "-srcfolder", APP, "-volname", "Nexus copy", "-format", "UDZO", image], { timeout: 600_000 }).code;
+    const at = join(work, "signed-volume");
+    const mounted = run("hdiutil", ["attach", image, "-nobrowse", "-readonly", "-mountpoint", at]).code;
+    const attached = await start(join(at, "Nexus.app"));
+    const out = { made, mounted, attached, unlocked: await unlockByHand(), mains: mains() };
+    await stop();
+    run("hdiutil", ["detach", at, "-force"]);
+    return out;
+  });
+  step("program's own files at the end", await dataFiles());
+}
+
+const parts = { keychain: keychainPart, opening: openingPart, use: usePart };
 if (parts[part] === undefined) throw new Error(`unknown part: ${part}`);
 await parts[part]();
 await stop();
