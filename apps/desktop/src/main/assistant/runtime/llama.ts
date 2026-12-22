@@ -16,12 +16,12 @@
  *      request and a C++ toolchain in a product that promises neither. The
  *      backend is loaded from the app's own files or the load fails and says so.
  *   2. **The backend is the one that LOADS.** `getLlamaGpuTypes("supported")`
- *      answers what this machine can actually run — measured on the maintainer's
- *      laptop as Vulkan, with the CUDA binaries installed and failing their own
- *      load test — and that answer, not the presence of a driver, decides. That
- *      test cannot run in the packaged worker (the patch in `patches/` says why),
- *      so there a GPU build that does not load falls back to the CPU build
- *      rather than refusing.
+ *      answers what this machine can actually run, and that answer, not the
+ *      presence of a driver, decides. CUDA is passed over even where the
+ *      library supports it: the package carries no CUDA build, and Vulkan runs
+ *      on the same cards. The library's own load test cannot run in the
+ *      packaged worker (the patch in `patches/` says why), so there a GPU build
+ *      that does not load falls back to the CPU build rather than refusing.
  *   3. **One chat model and one embedder, at most.** A second chat model cannot
  *      be useful at once and would double the memory the chooser just spent its
  *      arithmetic on. The embedder is allowed to sit BESIDE a chat model because
@@ -627,10 +627,12 @@ export function createLlamaEngine(sink: EngineSink, deps: EngineDeps = {}): Llam
  */
 async function createLlama(sink: EngineSink, loadLibrary: () => Promise<typeof import("node-llama-cpp")>): Promise<Llama> {
   const { getLlama, getLlamaGpuTypes, LlamaLogLevel } = await loadLibrary();
-  let gpu: "cuda" | "vulkan" | "metal" | false = false;
+  let gpu: "vulkan" | "metal" | false = false;
   try {
     const supported = await getLlamaGpuTypes("supported");
-    gpu = supported.find((type) => type !== false) ?? false;
+    // Not simply the first supported type: that is CUDA on a machine with its
+    // toolkit, and no CUDA build is packaged.
+    gpu = supported.find((type) => type === "vulkan" || type === "metal") ?? false;
   } catch (error) {
     sink.log?.(`assistant runtime: no GPU backend could be tested, using the CPU: ${String(error)}`);
   }

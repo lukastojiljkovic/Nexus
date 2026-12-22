@@ -161,3 +161,39 @@ describe("the chat model's calling path and load policy", () => {
     expect(JSON.stringify(generation?.history)).toContain("tasks.create");
   });
 });
+
+describe("the backend the engine loads", () => {
+  /** The stand-in library on a machine whose supported list is `supported`; `failing` builds do not load. */
+  function engineOn(supported: readonly (string | false)[], failing: readonly (string | false)[] = []) {
+    const tried: (string | false)[] = [];
+    const base = fakeLibrary("Qwen", NATIVE, { calls: [], generations: [] });
+    const library = {
+      ...base,
+      getLlamaGpuTypes: async () => [...supported],
+      getLlama: async (options: { readonly gpu: string | false }) => {
+        tried.push(options.gpu);
+        if (failing.includes(options.gpu)) throw new Error(`the ${String(options.gpu)} build is not installed`);
+        return await base.getLlama(options as never);
+      },
+    } as unknown as typeof import("node-llama-cpp");
+    return { engine: createLlamaEngine({ onToken: () => {} }, { library: async () => library }), tried };
+  }
+
+  it("loads Vulkan, never CUDA, on a machine that supports both", async () => {
+    const { engine, tried } = engineOn(["cuda", "vulkan", false]);
+    await engine.loadChat(loadOptions());
+    expect(tried).toEqual(["vulkan"]);
+  });
+
+  it("loads the CPU build when CUDA is the only GPU type the machine supports", async () => {
+    const { engine, tried } = engineOn(["cuda", false]);
+    await engine.loadChat(loadOptions());
+    expect(tried).toEqual([false]);
+  });
+
+  it("falls back to the CPU build when the Vulkan build does not load", async () => {
+    const { engine, tried } = engineOn(["vulkan", false], ["vulkan"]);
+    await engine.loadChat(loadOptions());
+    expect(tried).toEqual(["vulkan", false]);
+  });
+});

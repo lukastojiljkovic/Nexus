@@ -211,6 +211,8 @@ in it, and both are handled rather than hidden:
   CUDA Toolkits 12.4 and 13.1 … make sure you have CUDA Toolkit 13.1 or higher").
   A machine whose CUDA binaries do not load falls back to Vulkan rather than
   refusing to run.
+  *Amended 2026-12-22:* the engine no longer considers CUDA at all. It takes
+  Vulkan or Metal from that list, and the CPU build when neither is there.
 
 `getLlama` is called with **`build: "never"` and `skipDownload: true`**, which is
 the difference between a clear refusal and a network request or a C++ compile in
@@ -313,17 +315,19 @@ files:
 | `node-llama-cpp/llama/gitRelease.bundle` | 33.6 MB | **no** — nothing here builds from source |
 | `@node-llama-cpp/win-x64` (CPU) | 29.3 MB | yes |
 | `@node-llama-cpp/win-x64-vulkan` | 70.9 MB | yes |
-| `@node-llama-cpp/win-x64-cuda` | 167.9 MB | yes |
-| `@node-llama-cpp/win-x64-cuda-ext` (a 350.9 MB `ggml-cuda.dll`) | 350.9 MB | yes |
+| `@node-llama-cpp/win-x64-cuda` | 167.9 MB | **no** since 3.0.1 |
+| `@node-llama-cpp/win-x64-cuda-ext` (a 350.9 MB `ggml-cuda.dll`) | 350.9 MB | **no** since 3.0.1 |
 | `@node-llama-cpp/win-arm64` | 10.5 MB | **no** — an x64 build cannot load it |
 
-**The binaries add 623.2 MB unpacked** to the installer, and 518.8 MB of that is
-the CUDA pair. It is kept because upstream's own Electron template ships exactly
-`${os}-${arch}*` and a user who HAS installed CUDA Toolkit 13.1 would otherwise
-have no way to get CUDA acceleration at all — dropping the two lines is the
-one-line change if the installer's size ever wins. This is a measured trade
-rather than an accident, and the numbers are in the config file itself, beside
-the patterns. The rest of `llama/` stays even though nothing here builds from
+**The binaries add 104.4 MB unpacked** to the installer.
+
+*Amended 2026-12-22.* Until 3.0.0 the package also carried the CUDA pair, another
+518.8 MB, for a user with CUDA Toolkit 13.1. The pair is built with that toolkit,
+which has NVIDIA's own licence, and it runs nowhere without it, while the Vulkan
+build runs on the same cards. 3.0.1 leaves it out: two exclusions after the
+re-include in `electron-builder.yml`.
+
+The rest of `llama/` stays even though nothing here builds from
 source, because `dist/bindings/utils/binariesGithubRelease.js` reads
 `llama/binariesGithubRelease.json` in a **module-scope top-level await**: dropping
 the directory would make `import("node-llama-cpp")` throw before a single token
@@ -405,8 +409,7 @@ download could not finish. `huggingface.co` and `us.aws.cdn.hf.co` are now in
 
 ## 10. What this costs, and what it does not do
 
-- **623.2 MB of installer** (§7), most of it CUDA for a backend that requires a
-  toolkit most users will not have.
+- **104.4 MB of installer** (§7).
 - **One chat model at a time**, and a model swap is a full load (§6).
 - **No vision**, on any entry, until the v4.0.0 line ships (§1).
 - **A split model cannot be downloaded**, though it is recognised (§9).
