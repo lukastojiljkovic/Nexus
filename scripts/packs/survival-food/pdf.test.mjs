@@ -1,12 +1,56 @@
 import { describe, expect, it } from "vitest";
 
-import { pageIsAmbiguous } from "./lib/pdf.mjs";
+import {
+  documentFindings,
+  finishLines,
+  pageBlocks,
+  pageIsAmbiguous,
+  tableFindings,
+  tableGrid,
+  toLines,
+} from "./lib/pdf.mjs";
 
 /**
- * The guide reader's refusals, on lines written out here. What it reads on a real
- * page is checked by the build, run by run and cell by cell, before it writes a
- * byte of pack.
+ * The guide reader, on a table and on lines written out here. What it reads on a
+ * real page is checked by the build, run by run and cell by cell, before it writes
+ * a byte of pack. That check compares a cell with its own runs, so only a table
+ * whose right columns are known shows a value that went into the wrong one.
  */
+describe("a table on a page", () => {
+  const page = {
+    number: 1,
+    lines: finishLines(
+      toLines([
+        item("Drying time by cut and tray", 100, 700),
+        ...row(680, ["Cut", "Tray", "Below", "From 40", "Above"]),
+        ...row(670, [null, null, "40 °C", "to 60 °C", "60 °C"]),
+        ...row(650, ["Slices", "Upper", "9 h", "7", "5"]),
+        ...row(630, ["Halves", "Lower", "12 h", null, "8"]),
+        item("Turn the trays at half time.", 63, 590, 11.5),
+      ]),
+    ),
+  };
+  const furniture = { isFurniture: () => false };
+  const blocks = pageBlocks(page, furniture, 11.5);
+  const [table] = blocks.filter((block) => block.kind === "table");
+
+  it("puts every value under its own column, past a wrapped header and an empty cell", () => {
+    expect(blocks.map((block) => block.kind)).toEqual(["paragraph", "table", "paragraph"]);
+    expect(tableGrid(table)).toEqual([
+      ["Cut", "Tray", "Below 40 °C", "From 40 to 60 °C", "Above 60 °C"],
+      ["Slices", "Upper", "9 h", "7", "5"],
+      ["Halves", "Lower", "12 h", "", "8"],
+    ]);
+  });
+
+  it("accounts for every run of the page, and names one that is lost", () => {
+    expect(tableFindings(table)).toEqual([]);
+    expect(documentFindings([page], furniture, blocks)).toEqual([]);
+    const without = { ...table, cells: table.cells.map((cells, index) => (index === 1 ? cells.slice(0, 4) : cells)) };
+    expect(tableFindings(without)).toEqual([{ rule: "lost-run", text: "5" }]);
+  });
+});
+
 describe("the reader's two refusals", () => {
   it("refuses a page where a table line shares the page with prose inside the table's own band", () => {
     // Guide 1's reconstructed pages: the guide's author re-flowed the process
@@ -54,6 +98,12 @@ describe("the reader's two refusals", () => {
     expect(pageIsAmbiguous({ lines }, 11.5)).toBe(false);
   });
 });
+
+/** The runs of one table line, one per column that has a value. */
+function row(y, values) {
+  const columns = [100, 180, 250, 320, 400];
+  return values.flatMap((value, index) => (value === null ? [] : [item(value, columns[index], y)]));
+}
 
 /** A glyph run, with the identity the reader gives it. */
 function item(text, x, y, height = 8.7, width = text.length * 4) {
