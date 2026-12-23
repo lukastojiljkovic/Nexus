@@ -23,7 +23,9 @@ for word in "$@"; do
 done
 
 pin() { plutil -extract "$1" raw -o - "$pins"; }
-name=$(pin product.name)
+name=$(pin product.name 2>/dev/null) || name=
+unread=
+if [ -z "$name" ]; then unread=1 name=$(basename -- "$(dirname -- "$contents")" .app); fi
 runtime="$HOME/Library/Application Support/$name/runtime"
 app="$runtime/$name.app"
 work="$runtime/new"
@@ -59,7 +61,7 @@ SCRIPT
 }
 hide() { if [ -n "$shown" ]; then kill "$shown" 2>/dev/null || :; wait "$shown" 2>/dev/null || :; shown=; fi; }
 # show <text>: the same window beside the work; its only button ends the work (see stopped).
-show() { say "$1"; hide; if [ -z "$quiet" ]; then box "$1" Cancel >"$work/answer" & shown=$!; fi; }
+show() { go_on; say "$1"; hide; if [ -z "$quiet" ]; then box "$1" Cancel >"$work/answer" & shown=$!; fi; }
 # Only the person's own word stops the work. A window that ends for another reason leaves the work to go on without it.
 stopped() {
   if [ -n "$shown" ] && ! kill -0 "$shown" 2>/dev/null; then
@@ -69,6 +71,7 @@ stopped() {
   fi
   return 1
 }
+go_on() { if stopped; then exit 130; fi; }
 # Whatever ends the work early leaves no half of an app behind.
 clean() { hide; rm -rf "$work"; }
 fail() { trap - EXIT; clean; say "$1"; if [ -z "$quiet" ]; then (box "$1" OK) >/dev/null 2>&1 || :; fi; exit "${2:-1}"; }
@@ -82,14 +85,19 @@ ended() {
 trap 'ended' EXIT
 trap 'exit 130' INT TERM HUP
 
+damaged="This copy of $name is damaged: its list of downloads is not readable. Download $name again."
+if [ -n "$unread" ]; then fail "$damaged" 2; fi
+
 sha() { shasum -a 256 "$1" | cut -c1-64; }
 
 # get <electron|ffmpeg>: that zip in $downloads, its bytes the pinned ones.
 get() {
   file=$(pin "zips.$1.file") url=$(pin "zips.$1.url") want=$(pin "zips.$1.sha256")
-  case $file in */* | .* | '') fail "This copy of $name is damaged: its list of downloads is not readable." 2 ;; esac
+  case $file in */* | .* | '') fail "$damaged" 2 ;; esac
+  other=
   for beside in "$(dirname -- "$(dirname -- "$contents")")" "$HOME/Downloads"; do
-    if [ -f "$beside/$file" ] && [ "$(sha "$beside/$file")" = "$want" ]; then cp "$beside/$file" "$downloads/$file"; fi
+    if [ ! -f "$beside/$file" ]; then continue; fi
+    if [ "$(sha "$beside/$file")" = "$want" ]; then cp "$beside/$file" "$downloads/$file"; else other=" The $file in $beside is not the one that this version needs."; fi
   done
   if [ ! -f "$downloads/$file" ] || [ "$(sha "$downloads/$file")" != "$want" ]; then
     rm -f "$downloads/$file"
@@ -99,7 +107,9 @@ get() {
       if stopped; then kill "$fetch" 2>/dev/null || :; rm -f "$downloads/$file.part"; exit 130; fi
       sleep 1
     done
-    wait "$fetch" || fail "$file could not be fetched. Check the connection and open $name again, or put the file in Downloads: $url" 7
+    got=0; wait "$fetch" || got=$?
+    [ "$got" -ne 23 ] || fail "$file could not be saved. Make room on the disk and open $name again." 4 # curl could not write
+    [ "$got" -eq 0 ] || fail "$file could not be fetched.$other Check the connection and open $name again, or put the file in Downloads: $url" 7
     [ "$(sha "$downloads/$file.part")" = "$want" ] || { rm -f "$downloads/$file.part"; fail "The $file that arrived is not the one this version of $name was made for, so it was not used." 3; }
     mv "$downloads/$file.part" "$downloads/$file"
   fi
@@ -142,6 +152,7 @@ assemble() {
   show "Putting $name together."
   exec 2>"$work/said"
   { ditto -x -k "$downloads/$electron" "$work/electron" && ditto -x -k "$downloads/$ffmpeg" "$work/ffmpeg"; } || fail "Electron could not be unpacked. Is the disk full?" 4
+  go_on
   new="$work/electron/Electron.app"
   resources="$new/Contents/Resources"
   rm -f "$resources/default_app.asar" "$resources/electron.icns"
@@ -159,6 +170,7 @@ assemble() {
   plutil -replace LSApplicationCategoryType -string "$(pin product.category)" "$plist"
   plutil -replace ElectronAsarIntegrity -json "{\"Resources/app.asar\":{\"algorithm\":\"SHA256\",\"hash\":\"$(pin integrity)\"}}" "$plist"
   { codesign --force --deep --sign - "$new" && codesign --verify --deep --strict "$new"; } 2>"$work/codesign.txt" || fail "macOS could not sign $name: $(tail -1 "$work/codesign.txt")" 6
+  go_on
   rm -rf "$app"
   mv "$new" "$app"
   rm -f "$downloads/$electron" "$downloads/$ffmpeg"
@@ -166,8 +178,9 @@ assemble() {
   clean
 }
 
-# The copy is used again while it holds this package's pins, which name its version and app.asar, and its seal is whole.
-if ! cmp -s "$pins" "$app/Contents/Resources/electron-pins.json" || ! codesign --verify --strict "$app" 2>/dev/null; then assemble; fi
+# The copy is used again while it holds this package's pins, which name its version and app.asar, and its seal is whole. --deep: without it
+# codesign looks only shallowly at nested code, and all of Electron is nested code.
+if ! cmp -s "$pins" "$app/Contents/Resources/electron-pins.json" || ! codesign --verify --deep --strict "$app" 2>/dev/null; then assemble; fi
 if [ -n "$only" ]; then say "assembled in $app"; exit 0; fi
 # Through the system, so that the app, and not this program, has the icon in the Dock, the permissions and the documents.
 word=$(open -n "$app" --args "$@" 2>&1) || fail "macOS did not open $name. It says: $word" 8
