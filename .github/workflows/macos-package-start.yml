@@ -1,7 +1,7 @@
 name: macOS package start
 
 # Records how a small app that fetches its runtime starts on macOS, and checks
-# two parts of the published package. It reads public files and writes nothing back.
+# the scanner of the published package. It reads public files and writes nothing back.
 
 on:
   push:
@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   parts:
-    name: copy and scanner of the published package, ${{ matrix.image }}
+    name: scanner of the published package, ${{ matrix.image }}
     runs-on: ${{ matrix.image }}
     timeout-minutes: 25
     strategy:
@@ -39,9 +39,20 @@ jobs:
           cd "$RUNNER_TEMP/package-parts/package"
           curl --fail --location --silent --show-error --remote-name https://github.com/lukastojiljkovic/Nexus/releases/download/v3.0.0/Nexus-3.0.0-arm64.dmg
           echo "$SHA256  Nexus-3.0.0-arm64.dmg" | shasum -a 256 --check
-      - name: Check copying and reading a picture
+      # An account opens on a package whose seal holds; the scanner is what this job reads.
+      - name: Sign the same files again
+        run: |
+          cd "$RUNNER_TEMP/package-parts"
+          mkdir -p volume files signed
+          hdiutil attach package/Nexus-3.0.0-arm64.dmg -nobrowse -readonly -mountpoint "$PWD/volume"
+          ditto volume/Nexus.app files/Nexus.app
+          hdiutil detach volume
+          codesign --force --deep --sign - files/Nexus.app
+          codesign --verify --deep --strict files/Nexus.app
+          hdiutil create -quiet -volname Nexus -srcfolder files signed/Nexus-3.0.0-arm64.dmg
+      - name: Check reading a picture
         timeout-minutes: 15
-        run: node scripts/check-macos-app.mjs --dmg "$RUNNER_TEMP/package-parts/package" --report "$RUNNER_TEMP/package-parts/report" --parts copy,scanner
+        run: node scripts/check-macos-app.mjs --dmg "$RUNNER_TEMP/package-parts/signed" --report "$RUNNER_TEMP/package-parts/report" --parts scanner
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

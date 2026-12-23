@@ -30,7 +30,8 @@ work="$runtime/new"
 downloads="$HOME/Library/Caches/$name/electron"
 shown=
 
-say() { printf '%s: %s\n' "$name" "$*" >&2; }
+exec 3>&2 # assemble sends the errors of its steps into a file, and these words go on to where they went
+say() { printf '%s: %s\n' "$name" "$*" >&3; }
 # box <text> <button> [the default button]: a small window. It prints what the person did: "cancelled", or "button returned:<button>, ...".
 # The texts are arguments, never script. It takes the place of the shell that calls it, so call it in one of its own: $(box ...), or in the
 # background, where that shell's number is the window's.
@@ -70,8 +71,15 @@ stopped() {
 }
 # Whatever ends the work early leaves no half of an app behind.
 clean() { hide; rm -rf "$work"; }
-fail() { clean; say "$1"; if [ -z "$quiet" ]; then (box "$1" OK) >/dev/null 2>&1 || :; fi; exit "${2:-1}"; }
-trap 'clean' EXIT
+fail() { trap - EXIT; clean; say "$1"; if [ -z "$quiet" ]; then (box "$1" OK) >/dev/null 2>&1 || :; fi; exit "${2:-1}"; }
+# The last word on every end. A step that fails without a message of its own gets one here: only the person's own Cancel ends in silence.
+ended() {
+  code=$?
+  case $code in 0 | 130) clean; return ;; esac
+  why=$(tail -1 "$work/said" 2>/dev/null) || why=
+  fail "$name could not be put together, so it was not started. Open it again to try once more.${why:+ The step that failed says: $why}" 9
+}
+trap 'ended' EXIT
 trap 'exit 130' INT TERM HUP
 
 sha() { shasum -a 256 "$1" | cut -c1-64; }
@@ -132,12 +140,14 @@ assemble() {
   get electron; electron=$file
   get ffmpeg; ffmpeg=$file
   show "Putting $name together."
+  exec 2>"$work/said"
   { ditto -x -k "$downloads/$electron" "$work/electron" && ditto -x -k "$downloads/$ffmpeg" "$work/ffmpeg"; } || fail "Electron could not be unpacked. Is the disk full?" 4
   new="$work/electron/Electron.app"
   resources="$new/Contents/Resources"
   rm -f "$resources/default_app.asar" "$resources/electron.icns"
-  # -c: on the same volume the two copies share their blocks.
-  cp -cR "$package/." "$resources/"
+  # -c: on the same volume the two copies share their blocks. macOS runs an app that was just downloaded from a volume of its own, and
+  # there macOS 15 refuses to clone instead of copying.
+  cp -cR "$package/." "$resources/" 2>/dev/null || cp -R "$package/." "$resources/"
   cp "$work/ffmpeg/libffmpeg.dylib" "$new/Contents/Frameworks/Electron Framework.framework/Versions/A/Libraries/libffmpeg.dylib"
   fuses "$new/Contents/Frameworks/Electron Framework.framework/Versions/A/Electron Framework" "$(pin fuses.wire)" || fail "Electron's switches could not be set, so $name was not started." 5
   mv "$new/Contents/MacOS/Electron" "$new/Contents/MacOS/$name"
@@ -152,6 +162,7 @@ assemble() {
   rm -rf "$app"
   mv "$new" "$app"
   rm -f "$downloads/$electron" "$downloads/$ffmpeg"
+  exec 2>&3
   clean
 }
 
