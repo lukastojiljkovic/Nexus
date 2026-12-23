@@ -1,7 +1,7 @@
 name: macOS package start
 
-# Downloads the published packages, checks their hashes and uses them the way a
-# user does. It reads public release files and writes nothing back.
+# Records how a small window app behaves on each system. It reads public
+# packages and writes nothing back.
 
 on:
   push:
@@ -15,15 +15,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  start:
-    name: ${{ matrix.part }} on ${{ matrix.image }}
+  permissions:
+    name: permissions of a page on ${{ matrix.image }}
     runs-on: ${{ matrix.image }}
-    timeout-minutes: 45
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        image: [macos-26, macos-15]
-        part: [package]
+        image: [macos-26, macos-15, windows-2025, ubuntu-24.04]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,17 +33,34 @@ jobs:
           node-version: "24"
           package-manager-cache: false
 
-      - name: Walk through the published package
-        timeout-minutes: 40
+      - name: Install a screen and a window manager
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb openbox
+
+      - name: Run the sample on Linux
+        if: runner.os == 'Linux'
         env:
-          OUT_DIR: ${{ runner.temp }}/macos-package
-          PART: ${{ matrix.part }}
-        run: node scripts/macos-package-start.mjs "$OUT_DIR" "$PART"
+          DISPLAY: ":99"
+        run: |
+          Xvfb :99 -screen 0 1400x900x24 &
+          sleep 1
+          openbox &
+          sleep 1
+          node scripts/window-sample-permissions.mjs "$RUNNER_TEMP/permission-check"
+
+      - name: Run the sample
+        if: runner.os != 'Linux'
+        env:
+          OUT_DIR: ${{ runner.temp }}/permission-check
+        shell: bash
+        run: node scripts/window-sample-permissions.mjs "$OUT_DIR"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: ${{ matrix.part }}-${{ matrix.image }}
-          path: ${{ runner.temp }}/macos-package/report
+          name: permissions-${{ matrix.image }}
+          path: ${{ runner.temp }}/permission-check/report
           if-no-files-found: error
           retention-days: 7
