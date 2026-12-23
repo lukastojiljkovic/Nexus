@@ -61,8 +61,11 @@ writeFileSync(join(source, "index.html"), PAGE(`
 <iframe name="inline"></iframe>
 <script>document.querySelector("iframe[name=inline]").srcdoc = ${JSON.stringify(PAGE("")).replaceAll("</script", "<\\/script")};</script>`));
 
+writeFileSync(join(source, "preload.cjs"), `
+const { ipcRenderer } = require("electron");
+for (const type of ["copy", "cut"]) addEventListener(type, (event) => ipcRenderer.send("event", { type, target: event.target?.nodeName, selected: getSelection().toString(), prevented: event.defaultPrevented }));`);
 writeFileSync(join(source, "main.cjs"), `
-const { app, BrowserWindow, clipboard, session } = require("electron");
+const { app, BrowserWindow, clipboard, ipcMain, session } = require("electron");
 const fs = require("node:fs"), path = require("node:path");
 const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const out = process.argv.at(-1);
@@ -83,7 +86,7 @@ app.whenReady().then(async () => {
   const answer = (kind, contents, name, more) => { const yes = answers[rule](kind, name); asked.push({ kind, name, from: whose(contents), ...more, yes }); return yes; };
   s.setPermissionRequestHandler((contents, name, callback, details) => callback(answer("request", contents, name, { url: contents.getURL().split("/").at(-1), details })));
   s.setPermissionCheckHandler((contents, name, origin, details) => answer("check", contents, name, { origin, details }));
-  const options = { width: 960, height: 420, webPreferences: { sandbox: true, contextIsolation: true } };
+  const options = { width: 960, height: 420, webPreferences: { sandbox: true, contextIsolation: true, preload: path.join(__dirname, "preload.cjs") } };
   windows.second = new BrowserWindow({ ...options, title: "second" });
   await windows.second.loadFile("frame.html");
   windows.main = new BrowserWindow({ ...options, title: "main" });
@@ -114,7 +117,30 @@ app.whenReady().then(async () => {
     press(windows.main, { plain: 11, allowed: 321, inline: 631 }[frame] + 100, 181 + 30);
     return until(() => windows.main.webContents.executeJavaScript("window.fromFrame"));
   };
-  for (rule of Object.keys(answers)) {
+  // When the page's own copy reaches the clipboard, counted from the moment the main process hears of it, and what clearing leaves.
+  rule = "none";
+  report.copyEvents = [];
+  for (const select of ["getSelection().selectAllChildren(document.getElementById('text'))", "getSelection().removeAllRanges()"]) {
+    await front(windows.main);
+    await clipboard.writeText("held before");
+    await windows.main.webContents.executeJavaScript(select + "; null");
+    const seen = [];
+    const heard = new Promise((ok) => ipcMain.once("event", async (event, what) => {
+      const from = Date.now();
+      for (const pause of [0, 5, 10, 20, 50, 100, 250]) { await wait(pause); const text = await clipboard.readText(); seen.push([Date.now() - from, text]); }
+      ok(what);
+    }));
+    windows.main.webContents.copy();
+    report.copyEvents.push({ select, heard: await Promise.race([heard, wait(3000)]), seen, held: await held() });
+  }
+  clipboard.clear();
+  report.cleared = await held();
+  fs.writeFileSync(out, JSON.stringify(report, null, 1));
+
+  for (rule of ["both, writing and full screen", "none"]) {
+    for (const name of ["fullScreen", "videoFullScreen"]) await scene(name + ", pressed, first", () => inPage(name));
+  }
+  if (process.argv.includes("--all")) for (rule of Object.keys(answers)) {
     for (const name of ["write", "writeItem", "writeAfterASecond", "writeAfterSevenSeconds", "read", "copyCommand", "pasteCommand", "fullScreen", "videoFullScreen"]) await scene(name + ", pressed", () => inPage(name));
     await wait(6000);
     await scene("write, not pressed", async () => { await front(windows.main); return windows.main.webContents.executeJavaScript("act('write')", false); });
@@ -123,19 +149,6 @@ app.whenReady().then(async () => {
     await scene("write, window behind another", async () => { await front(windows.main); await front(windows.second); return windows.main.webContents.executeJavaScript("act('write')", true); });
   }
 
-  // What the main process sees of the page's own copy command, and what clearing leaves.
-  rule = "none";
-  await front(windows.main);
-  await windows.main.webContents.executeJavaScript("getSelection().selectAllChildren(document.getElementById('text')); document.addEventListener('copy', () => { document.title = 'copied ' + Date.now(); }); null");
-  const seen = [];
-  await clipboard.writeText("held before");
-  windows.main.webContents.once("page-title-updated", async () => { for (const ms of [0, 20, 80, 250]) { await wait(ms); seen.push({ ms, ...await held() }); } });
-  windows.main.webContents.copy();
-  await wait(1500);
-  report.copyEvent = seen;
-  clipboard.clear();
-  report.cleared = await held();
-  fs.writeFileSync(out, JSON.stringify(report, null, 1));
   app.quit();
 }).catch((error) => { report.error = String(error?.stack ?? error); fs.writeFileSync(out, JSON.stringify(report, null, 1)); app.exit(1); });`);
 
@@ -152,5 +165,5 @@ console.log("electron:", ended.code, ended.output.slice(-3000));
 if (!existsSync(file)) throw new Error("the sample wrote nothing");
 const report = JSON.parse(readFileSync(file, "utf8"));
 for (const { rule, name, result, held, asked } of report.scenes) console.log(`${rule} | ${name} | ${JSON.stringify(result)} | holds ${held.text} | ${asked.map((a) => `${a.kind} ${a.name} ${a.yes}`).join(", ")}`);
-console.log(JSON.stringify({ copyEvent: report.copyEvent, cleared: report.cleared, error: report.error }, null, 1));
+console.log(JSON.stringify({ copyEvents: report.copyEvents, cleared: report.cleared, error: report.error }, null, 1));
 if (ended.code !== 0) process.exitCode = 1;
