@@ -31,30 +31,46 @@ downloads="$HOME/Library/Caches/$name/electron"
 shown=
 
 say() { printf '%s: %s\n' "$name" "$*" >&2; }
-# box <text> <button> [the default button]: a small window; ends with 1 on Cancel. The texts are arguments, never script. It takes the
-# place of the shell that calls it, so call it in one of its own: (box ...), or in the background, where that shell's number is the window's.
+# box <text> <button> [the default button]: a small window. It prints what the person did: "cancelled", or "button returned:<button>, ...".
+# The texts are arguments, never script. It takes the place of the shell that calls it, so call it in one of its own: $(box ...), or in the
+# background, where that shell's number is the window's.
 box() {
-  exec osascript - "$1" "$name" "$2" "${3:-}" 2>/dev/null <<'SCRIPT'
+  exec osascript - "$1" "$name" "$2" "${3:-}" <<'SCRIPT'
 on run argv
   set theText to item 1 of argv
   set theTitle to item 2 of argv
   set theFirst to item 3 of argv
   set theSecond to item 4 of argv
-  if theSecond is "" then
-    display dialog theText with title theTitle buttons {theFirst} default button 1 giving up after 3600
-  else
-    display dialog theText with title theTitle buttons {theFirst, theSecond} default button 2 cancel button 1
-  end if
+  try
+    if theSecond is not "" then
+      display dialog theText with title theTitle buttons {theFirst, theSecond} default button 2 cancel button 1 giving up after 3600
+    else if theFirst is "Cancel" then
+      -- No default button: Return, pressed once more than needed, must not stop the work.
+      display dialog theText with title theTitle buttons {theFirst} cancel button 1 giving up after 3600
+    else
+      display dialog theText with title theTitle buttons {theFirst} default button 1 giving up after 3600
+    end if
+  on error number -128
+    return "cancelled"
+  end try
 end run
 SCRIPT
 }
 hide() { if [ -n "$shown" ]; then kill "$shown" 2>/dev/null || :; wait "$shown" 2>/dev/null || :; shown=; fi; }
 # show <text>: the same window beside the work; its only button ends the work (see stopped).
-show() { say "$1"; hide; if [ -z "$quiet" ]; then box "$1" Cancel >/dev/null & shown=$!; fi; }
-stopped() { [ -z "$quiet" ] && ! kill -0 "$shown" 2>/dev/null; }
+show() { say "$1"; hide; if [ -z "$quiet" ]; then box "$1" Cancel >"$work/answer" & shown=$!; fi; }
+# Only the person's own word stops the work. A window that ends for another reason leaves the work to go on without it.
+stopped() {
+  if [ -n "$shown" ] && ! kill -0 "$shown" 2>/dev/null; then
+    ended=0; wait "$shown" || ended=$?; shown=
+    [ "$(cat "$work/answer")" != cancelled ] || return 0
+    say "the window ended by itself (exit $ended)"
+  fi
+  return 1
+}
 # Whatever ends the work early leaves no half of an app behind.
 clean() { hide; rm -rf "$work"; }
-fail() { clean; say "$1"; if [ -z "$quiet" ]; then (box "$1" OK) >/dev/null || :; fi; exit "${2:-1}"; }
+fail() { clean; say "$1"; if [ -z "$quiet" ]; then (box "$1" OK) >/dev/null 2>&1 || :; fi; exit "${2:-1}"; }
 trap 'clean' EXIT
 trap 'exit 130' INT TERM HUP
 
@@ -106,7 +122,12 @@ assemble() {
   rm -rf "$work"
   mkdir -p "$work" "$downloads"
   if [ -z "$quiet" ]; then
-    (box "$name needs Electron, the free program that it runs in. It is fetched once, about 125 MB, from Electron's release page on GitHub, and checked before it is used." Cancel Continue) >/dev/null || exit 130
+    word=$(box "$name needs Electron, the free program that it runs in. It is fetched once, about 125 MB, from Electron's release page on GitHub, and checked before it is used." Cancel Continue) || word=
+    case $word in
+      "button returned:Continue"*) ;;
+      '') fail "$name could not ask whether it may fetch Electron, so it did not." 8 ;;
+      *) exit 130 ;;
+    esac
   fi
   get electron; electron=$file
   get ffmpeg; ffmpeg=$file
@@ -137,6 +158,5 @@ assemble() {
 # The copy is used again while it holds this package's pins, which name its version and app.asar, and its seal is whole.
 if ! cmp -s "$pins" "$app/Contents/Resources/electron-pins.json" || ! codesign --verify --strict "$app" 2>/dev/null; then assemble; fi
 if [ -n "$only" ]; then say "assembled in $app"; exit 0; fi
-trap - EXIT
 # Through the system, so that the app, and not this program, has the icon in the Dock, the permissions and the documents.
-exec open -n "$app" --args "$@"
+word=$(open -n "$app" --args "$@" 2>&1) || fail "macOS did not open $name. It says: $word" 8

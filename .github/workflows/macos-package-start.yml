@@ -1,7 +1,7 @@
 name: macOS package start
 
-# Records how a small window app behaves on each system. It reads public
-# packages and writes nothing back.
+# Records how a small app that fetches its runtime starts on macOS, and checks
+# two parts of the published package. It reads public files and writes nothing back.
 
 on:
   push:
@@ -15,53 +15,38 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  permissions:
-    name: permissions of a page on ${{ matrix.image }}
+  parts:
+    name: copy and scanner of the published package, ${{ matrix.image }}
     runs-on: ${{ matrix.image }}
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        image: [macos-26, macos-15, windows-2025, ubuntu-24.04]
+        image: [macos-26, macos-15]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
           package-manager-cache: false
-
-      - name: Install a screen and a window manager
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb openbox
-
-      - name: Run the sample on Linux
-        if: runner.os == 'Linux'
+      - name: Fetch the published package
         env:
-          DISPLAY: ":99"
+          SHA256: ead6e7ac838f6dd46689b0530b1391c802936714d7a27eb0df15f5ef34034242
         run: |
-          Xvfb :99 -screen 0 1400x900x24 &
-          sleep 1
-          openbox &
-          sleep 1
-          node scripts/window-sample-permissions.mjs "$RUNNER_TEMP/permission-check"
-
-      - name: Run the sample
-        if: runner.os != 'Linux'
-        env:
-          OUT_DIR: ${{ runner.temp }}/permission-check
-        shell: bash
-        run: node scripts/window-sample-permissions.mjs "$OUT_DIR"
-
+          mkdir -p "$RUNNER_TEMP/package-parts/package"
+          cd "$RUNNER_TEMP/package-parts/package"
+          curl --fail --location --silent --show-error --remote-name https://github.com/lukastojiljkovic/Nexus/releases/download/v3.0.0/Nexus-3.0.0-arm64.dmg
+          echo "$SHA256  Nexus-3.0.0-arm64.dmg" | shasum -a 256 --check
+      - name: Check copying and reading a picture
+        timeout-minutes: 15
+        run: node scripts/check-macos-app.mjs --dmg "$RUNNER_TEMP/package-parts/package" --report "$RUNNER_TEMP/package-parts/report" --parts copy,scanner
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: permissions-${{ matrix.image }}
-          path: ${{ runner.temp }}/permission-check/report
+          name: parts-${{ matrix.image }}
+          path: ${{ runner.temp }}/package-parts/report
           if-no-files-found: error
           retention-days: 7
 
