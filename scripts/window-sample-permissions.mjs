@@ -93,12 +93,12 @@ app.whenReady().then(async () => {
   const front = async (w) => { w.show(); app.focus({ steal: true }); w.focus(); w.webContents.focus(); await wait(400); };
   const press = (w, x, y) => { for (const type of ["mouseDown", "mouseUp"]) w.webContents.sendInputEvent({ type, x, y, button: "left", clickCount: 1 }); };
   async function until(read, ms = 12000) { const end = Date.now() + ms; for (;;) { const value = await read(); if (value) return value; if (Date.now() > end) return "no answer"; await wait(100); } }
-  const held = () => ({ text: clipboard.readText(), kinds: clipboard.availableFormats() });
+  const held = async () => { const parts = []; for (const item of await clipboard.read()) for (const type of item.types) { const part = await item.getType(type).catch(String); parts.push([type, typeof part === "string" ? part : (await part.text?.())?.slice(0, 300) ?? JSON.stringify(part)]); } return { text: await clipboard.readText(), parts }; };
   async function scene(name, act) {
-    clipboard.writeText("held before"); asked = [];
+    await clipboard.writeText("held before"); asked = [];
     let result; try { result = await act(); } catch (error) { result = String(error); }
     await wait(300);
-    report.scenes.push({ rule, name, result, held: held(), asked });
+    report.scenes.push({ rule, name, result, held: await held(), asked });
     fs.writeFileSync(out, JSON.stringify(report, null, 1));
   }
   const inPage = async (name, w = windows.main) => {
@@ -128,13 +128,13 @@ app.whenReady().then(async () => {
   await front(windows.main);
   await windows.main.webContents.executeJavaScript("getSelection().selectAllChildren(document.getElementById('text')); document.addEventListener('copy', () => { document.title = 'copied ' + Date.now(); }); null");
   const seen = [];
-  clipboard.writeText("held before");
-  windows.main.webContents.once("page-title-updated", async () => { for (const ms of [0, 20, 80, 250]) { await wait(ms); seen.push({ ms, ...held(), html: clipboard.readHTML() }); } });
+  await clipboard.writeText("held before");
+  windows.main.webContents.once("page-title-updated", async () => { for (const ms of [0, 20, 80, 250]) { await wait(ms); seen.push({ ms, ...await held() }); } });
   windows.main.webContents.copy();
   await wait(1500);
   report.copyEvent = seen;
   clipboard.clear();
-  report.cleared = held();
+  report.cleared = await held();
   fs.writeFileSync(out, JSON.stringify(report, null, 1));
   app.quit();
 }).catch((error) => { report.error = String(error?.stack ?? error); fs.writeFileSync(out, JSON.stringify(report, null, 1)); app.exit(1); });`);
