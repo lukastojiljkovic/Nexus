@@ -581,6 +581,7 @@ import {
   asRecord,
   asString,
 } from "./ipcValidators.js";
+import { applicationMenu } from "./menu.js";
 import { createModuleHost } from "./moduleHost.js";
 // CULTURE's main-process seam (ADR-090 §3): the services its handlers need (blob
 // store, blob-reference union, packs root). Its arts guide reads images through
@@ -13447,6 +13448,15 @@ function createWindow(): BrowserWindow {
       });
   });
 
+  // The program ends with its main window (`window-all-closed` below), and an
+  // open PDF preview must not keep it: it would stay with the account open and
+  // nothing on the screen that could lock it. A card being printed to PDF in a
+  // hidden window still finishes first.
+  win.once("closed", () => {
+    if (mainWindow === win) mainWindow = null;
+    closeDocPreviewWindows();
+  });
+
   // SEC-EL-03: deny every attempt to open a new window. Windows stay denied even
   // now that the app has external links: an address goes out through the ONE
   // channel (`external:open` -> `main/external.ts`, ADR-107), which is a rule
@@ -14528,6 +14538,24 @@ async function runSmoke(win: BrowserWindow): Promise<void> {
   await runSmokePageWalk(win);
 }
 
+/**
+ * The last rehearsal, and the one that ends the run: closing the main window ends the program, with an account open and
+ * a PDF preview beside it. `SMOKE OK` is therefore written by the quit itself, and a program that stays is a failure.
+ */
+function runSmokeExitRehearsal(win: BrowserWindow): void {
+  requireDb(); // locked, the close would have nothing to wait for
+  openDocPreviewWindow({ fileName: "smoke.pdf", sha256: "0".repeat(64) });
+  const stays = setTimeout(() => {
+    process.stderr.write("SMOKE FAIL: the program stays after its main window was closed\n");
+    shutdown(1);
+  }, 20_000);
+  app.once("will-quit", () => {
+    clearTimeout(stays);
+    process.stdout.write("SMOKE OK\n");
+  });
+  win.close();
+}
+
 // --- `--shots` and `--demo` --------------------------------------------------
 
 /** Where the sweep writes. Beside the app source in dev, which is the only place `--shots` ever runs. */
@@ -14735,8 +14763,8 @@ app.whenReady().then(async () => {
     setMainLocale(app.getLocale().toLowerCase().startsWith("sr") ? "sr" : "en");
   }
 
-  // SEC-EL: kill Electron's stock application menu, and answer no to every web
-  // permission.
+  // SEC-EL: replace Electron's stock application menu (`menu.ts`), and answer no
+  // to every web permission.
   //
   // `frame: false` removed the menu BAR from the screen; it did not remove the
   // MENU. Its accelerators stayed registered, so a shipped commercial build
@@ -14746,11 +14774,12 @@ app.whenReady().then(async () => {
   // the part that kept anyone from re-checking: a false claim in a comment is
   // worse than the omission it hides.
   //
-  // Clipboard shortcuts survive this on Windows. The Cut/Copy/Paste menu ROLES
-  // are only load-bearing on macOS; Chromium handles the chords natively for
-  // editable content everywhere else, and this app is Windows-only (DPAPI, the
-  // Windows credential vault, Segoe UI Variable).
-  Menu.setApplicationMenu(null);
+  // Clipboard shortcuts survive without a menu on Windows and Linux, where
+  // Chromium handles the chords natively for editable content. On a Mac the
+  // Cut/Copy/Paste menu roles are what does, and `null` would leave the stock
+  // menu in place, so `menu.ts` gives it one of its own.
+  const menu = applicationMenu(process.platform);
+  Menu.setApplicationMenu(menu === null ? null : Menu.buildFromTemplate(menu));
 
   // The one rung of the Electron hardening set that had neither code nor a
   // stated reason. Nexus asks the web platform for almost nothing —
@@ -15046,10 +15075,7 @@ app.whenReady().then(async () => {
     if (isSmoke) {
       mainWindow.webContents.once("did-finish-load", () => {
         void runSmoke(mainWindow!)
-          .then(() => {
-            process.stdout.write("SMOKE OK\n");
-            shutdown(0);
-          })
+          .then(() => runSmokeExitRehearsal(mainWindow!))
           .catch((error: unknown) => {
             process.stderr.write(
               `SMOKE FAIL: ${error instanceof Error ? error.message : String(error)}\n`,
@@ -15118,11 +15144,6 @@ app.whenReady().then(async () => {
     shutdown(1);
   }
 
-  app.on("activate", () => {
-    if (!isAutomatedRun && BrowserWindow.getAllWindows().length === 0) {
-      mainWindow = createWindow();
-    }
-  });
 }).catch((error: unknown) => {
   // THE `try` INSIDE THE CALLBACK DOES NOT COVER THE CALLBACK. It begins after
   // the sandbox wipe, the proxy switch and the spellcheck switch, and a throw in
@@ -15144,8 +15165,13 @@ app.whenReady().then(async () => {
   shutdown(1);
 });
 
+// On a Mac too, where programs often stay without a window: this one would stay
+// with the account open, and the Dock would show it again without the passcode.
+// It is also what ends a quit there: the main window puts its close off once, for
+// the work it owes, and that calls off the quit that asked for it (Cmd+Q, a
+// restart for another network mode). This one starts again with the work done.
 app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") app.quit();
+  app.quit();
 });
 
 // BEFORE `will-quit`, deliberately: the running phases are written through a

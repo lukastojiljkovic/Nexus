@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { mainProcesses, outcome, theOnlyDmg } from "./check-macos-app.mjs";
+import { mainProcesses, outcome, restarted, theOnlyDmg, unwantedItems } from "./check-macos-app.mjs";
 
 describe("outcome", () => {
   it("passes only when every part ran and every part passed", () => {
@@ -39,6 +39,22 @@ describe("theOnlyDmg", () => {
   it("refuses none and refuses several, because the others would leave unchecked", () => {
     expect(() => theOnlyDmg(["latest-mac.yml"])).toThrow(/found 0/);
     expect(() => theOnlyDmg(["a.dmg", "b.dmg"])).toThrow(/found 2/);
+  });
+});
+
+describe("restarted", () => {
+  it("wants one copy, and a new one", () => {
+    expect(restarted([501], [612])).toBe(true);
+    expect(restarted([501], [501])).toBe(false);
+    expect(restarted([501], [501, 612])).toBe(false);
+    expect(restarted([501], [])).toBe(false);
+  });
+});
+
+describe("unwantedItems", () => {
+  it("finds the reloads and the developer tools of a default menu, and nothing in a plain one", () => {
+    expect(unwantedItems(["Reload", "Force Reload", "Toggle Developer Tools", "Actual Size"])).toHaveLength(3);
+    expect(unwantedItems(["About Nexus", "Quit Nexus", "Copy", "Zoom In", "Toggle Full Screen", "Minimize"])).toEqual([]);
   });
 });
 

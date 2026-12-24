@@ -75,6 +75,15 @@ dependency updates since 3.0.0.
 - **A new passcode and a new recovery code made at the same moment could undo each
   other,** so that the one Nexus had just shown did not open the account. Settings now
   finishes one before it starts the other.
+- **An open PDF preview kept Nexus running after its main window was closed, with
+  the account still open.** Closing the main window now closes the previews too
+  and ends the program.
+- **On a Mac, Nexus stayed open without a window after it was closed, and the
+  Dock brought it back without asking for the passcode.** Closing the window now
+  ends the program, ⌘Q quits it, and a restart from the settings no longer leaves
+  a second copy running.
+- **On a Mac, ⌘R reloaded the page and ⌥⌘I opened the developer tools.** The menu
+  bar no longer has them.
 - **Backups that named a deleted Culture venue or a removed pantry item could
   not be restored.** A visit or plan whose venue was deleted, or a shopping line
   whose pantry item was removed, kept its link in the backup, and restoring
