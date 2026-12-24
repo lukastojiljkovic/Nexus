@@ -183,6 +183,8 @@ dependency updates since 3.0.0.
   and the two could overwrite each other's private notes and settings. The window
   that is already open now comes up instead. A portable Nexus and an installed one
   still run side by side.
+- **A start that failed said nothing**, so Nexus seemed not to open at all. A
+  dialog now says what failed.
 
 ### Security
 

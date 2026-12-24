@@ -59,6 +59,8 @@ export interface ShellStrings {
   portableRefusedBody: string;
   folderInUseTitle: string;
   folderInUseBody: string;
+  startFailedTitle: string;
+  startFailedBody: string;
   zimDialogTitle: string;
   zimFilterName: string;
   defaultAccountLabel: string;
@@ -153,6 +155,10 @@ const SR: ShellStrings = {
   folderInUseTitle: "Nexus je već otvoren",
   folderInUseBody:
     "Neki Nexus već koristi ove podatke, ali se ne javlja. Možda je zauzet, ili je otvoren na drugom računaru. Sačekaj malo ili ga tamo zatvori, pa pokreni Nexus ponovo.",
+  /** The dialog of a start that failed (`index.ts`), on the same terms: the error's own words follow on a second paragraph, untranslated. */
+  startFailedTitle: "Nexus ne može da se pokrene",
+  startFailedBody:
+    "Pokretanje nije uspelo, pa se Nexus zatvara. Pokreni ga još jednom. Ako se ova poruka ponovi, u nastavku piše šta nije uspelo.",
   /**
    * The ZIM file picker (ADR-098). A pack is a FOLDER and a ZIM is one FILE, so
    * the two dialogs say which of the two is being chosen rather than sharing the
@@ -205,6 +211,9 @@ const EN: ShellStrings = {
   folderInUseTitle: "Nexus is already open",
   folderInUseBody:
     "Another Nexus is using this data, but it does not answer. It may be busy, or open on another computer. Wait a moment or close it there, then start Nexus again.",
+  startFailedTitle: "Nexus could not start",
+  startFailedBody:
+    "Something failed while Nexus was starting, so it is closing. Start it once more. If this message comes back, the text below says what failed.",
   zimDialogTitle: "Choose a ZIM file",
   zimFilterName: "ZIM files",
   defaultPersonalProfileName: "Personal profile",

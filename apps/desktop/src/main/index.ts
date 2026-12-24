@@ -14835,6 +14835,16 @@ function shutdown(code: number): void {
   app.exit(code);
 }
 
+/** Ends a start that failed. A person gets the reason in a dialog: with only a line on stderr, a double click on the icon would do nothing at all. */
+function failStartup(error: unknown): void {
+  const reason = error instanceof Error ? error.message : String(error);
+  process.stderr.write(`Startup failed: ${reason}\n`);
+  if (!isAutomatedRun) {
+    dialog.showErrorBox(shellStrings().startFailedTitle, `${shellStrings().startFailedBody}\n\n${reason}`);
+  }
+  shutdown(1);
+}
+
 // --- Lifecycle --------------------------------------------------------------
 
 app.whenReady().then(async () => {
@@ -15234,10 +15244,7 @@ app.whenReady().then(async () => {
       });
     }
   } catch (error) {
-    process.stderr.write(
-      `Startup failed: ${error instanceof Error ? error.message : String(error)}\n`,
-    );
-    shutdown(1);
+    failStartup(error);
   }
 
 }).catch((error: unknown) => {
@@ -15255,10 +15262,7 @@ app.whenReady().then(async () => {
   // This is the guard that makes the class impossible rather than merely absent.
   // From here on, every throw out of startup ends the process with a sentence and
   // a non-zero code, whatever it was.
-  process.stderr.write(
-    `Startup failed: ${error instanceof Error ? error.message : String(error)}\n`,
-  );
-  shutdown(1);
+  failStartup(error);
 });
 
 // On a Mac too, where programs often stay without a window: this one would stay
