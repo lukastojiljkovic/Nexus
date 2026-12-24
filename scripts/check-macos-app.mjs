@@ -126,6 +126,11 @@ function menuItems(program) {
   return JSON.parse(must("osascript", ["-l", "JavaScript", "-e", script, String(program.pids()[0])])).filter((name) => name !== null);
 }
 
+/** A value as source text for the page, with no character that could end the script or a line of it. */
+export function literal(value) {
+  return JSON.stringify(value).replace(/[<>\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+
 /** Opens the program and its account, which the first use creates. */
 async function openAccount(program) {
   await program.open();
@@ -133,8 +138,8 @@ async function openAccount(program) {
     const { accounts } = await window.nexus.getAuthStatus();
     if (accounts.length === 0) await window.nexus.setNetworkMode("offline");
     const answer = accounts.length === 0
-      ? await window.nexus.createAccount("Check", ${JSON.stringify(PASSCODE)})
-      : await window.nexus.unlockWithPasscode(${JSON.stringify(PASSCODE)});
+      ? await window.nexus.createAccount("Check", ${literal(PASSCODE)})
+      : await window.nexus.unlockWithPasscode(${literal(PASSCODE)});
     return answer.ok ? null : answer.reason`);
   if (refused !== null) throw new Error(`the account did not open: ${refused}`);
 }
@@ -257,7 +262,7 @@ export class Program {
     const row = `document.querySelector('[data-module-id="${module}"]')`;
     if (!(await this.until(`${row} !== null`))) throw new Error(`the sidebar has no "${module}"`);
     await this.page(`${row}.click()`);
-    if (!(await this.until(`document.querySelector(${JSON.stringify(selector)}) !== null`))) throw new Error(`"${module}" does not show ${selector}`);
+    if (!(await this.until(`document.querySelector(${literal(selector)}) !== null`))) throw new Error(`"${module}" does not show ${selector}`);
   }
 
   /** Waits until a page expression is true. Answers whether it became true. */
@@ -329,7 +334,8 @@ async function connect(target) {
   };
   socket.addEventListener("message", (event) => {
     const message = JSON.parse(event.data);
-    waiting.get(message.id)?.(message);
+    const answer = waiting.get(message.id);
+    if (typeof answer === "function") answer(message);
     waiting.delete(message.id);
   });
   return {
@@ -493,7 +499,7 @@ export const PARTS = {
       g.fillRect(0, 0, 900, 260);
       g.fillStyle = "black";
       g.font = "64px Helvetica, Arial, sans-serif";
-      ${JSON.stringify(PRINTED)}.forEach((line, i) => g.fillText(line, 40, 100 + 100 * i));
+      ${literal(PRINTED)}.forEach((line, i) => g.fillText(line, 40, 100 + 100 * i));
       const files = new DataTransfer();
       files.items.add(new File([await new Promise((ok) => canvas.toBlob(ok))], "print.png", { type: "image/png" }));
       const input = document.querySelector('.scanner input[type="file"]');

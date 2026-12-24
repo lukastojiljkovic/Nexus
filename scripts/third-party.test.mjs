@@ -120,8 +120,12 @@ describe("the committed supplement", () => {
   it("credits the data under Creative Commons licences with the licence's address and what was changed", () => {
     const data = supplementEntries(supplement, "data").filter(({ licence }) => licence.startsWith("CC-BY"));
     expect(data.map(({ id }) => id)).toEqual(["data:constellation-names-sr", "data:geonames", "data:iau", "data:nllb-languages"]);
-    for (const { id, notice } of data) {
-      expect(notice, id).toMatch(/https:\/\/creativecommons\.org\/licenses\/by(-sa)?\/4\.0\//);
+    const addresses = {
+      "CC-BY-4.0": "https://creativecommons.org/licenses/by/4.0/",
+      "CC-BY-SA-4.0": "https://creativecommons.org/licenses/by-sa/4.0/",
+    };
+    for (const { id, licence, notice } of data) {
+      expect(notice, id).toContain(addresses[licence]);
       expect(notice, id).toMatch(/Changes made: |the others are unchanged/);
     }
   });

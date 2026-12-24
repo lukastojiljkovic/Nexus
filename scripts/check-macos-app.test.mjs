@@ -14,7 +14,16 @@ vi.mock("node:child_process", () => ({
 // The waits stay in their order and last no time.
 vi.mock("node:timers/promises", () => ({ setTimeout: (ms, value) => new Promise((done) => setTimeout(done, Math.min(ms, 20) / 4, value)) }));
 
-import { main, mainProcesses, outcome, PARTS, Program, restarted, theOnlyDmg, unwantedItems } from "./check-macos-app.mjs";
+import { literal, main, mainProcesses, outcome, PARTS, Program, restarted, theOnlyDmg, unwantedItems } from "./check-macos-app.mjs";
+
+describe("literal", () => {
+  it("reads back as the same value and carries nothing that ends a script or a line", () => {
+    const value = ["</script>", "a \"quoted\" word", "line\u2028and\u2029page"];
+    const source = literal(value);
+    expect(source).not.toMatch(/[<>\u2028\u2029]/);
+    expect(JSON.parse(source)).toEqual(value);
+  });
+});
 
 describe("outcome", () => {
   it("passes only when every part ran and every part passed", () => {

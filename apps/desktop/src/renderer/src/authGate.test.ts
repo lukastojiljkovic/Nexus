@@ -34,7 +34,7 @@ const drawn = (markup: string): string => markup.replaceAll("&quot;", '"').repla
 const gate = (overrides: Partial<AuthStatus>): string =>
   drawn(renderToStaticMarkup(createElement(AuthGate, { status: status(overrides), onUnlocked: () => {} })));
 const buttons = (markup: string): string[] =>
-  [...markup.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(([, inner]) => (inner ?? "").replace(/<.*/, ""));
+  [...markup.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(([, inner]) => (inner ?? "").split("<")[0]!);
 
 const REFUSED = { keystoreAvailable: false, keychainSilent: true, keychainRefused: true } as const;
 

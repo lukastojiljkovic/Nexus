@@ -15,7 +15,9 @@ describe("EngineFailureText", () => {
   it("names the missing package and offers Microsoft's page when the runtime is missing", () => {
     const html = drawn(true);
     expect(html).toContain(strings.engines.runtimeMissing);
-    expect(html).toMatch(new RegExp(`<button[^>]*title="${VISUAL_CPP_PAGE}"[^>]*>${strings.engines.runtimePage}</button>`));
+    const button = /<button[^>]*>[^<]*<\/button>/.exec(html)?.[0] ?? "";
+    expect(button).toContain(`title="${VISUAL_CPP_PAGE}"`);
+    expect(button).toContain(`>${strings.engines.runtimePage}</button>`);
     expect(html).not.toContain(USUAL);
   });
 
