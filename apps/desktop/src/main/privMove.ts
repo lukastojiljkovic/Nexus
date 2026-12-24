@@ -60,6 +60,8 @@ export interface PrivMoveDeps {
   runInTransaction<T>(write: () => T): T;
   /** `rebuildSearchIndex` over the whole database — move-in's FTS token-residue scrub. */
   rebuildSearchIndex(): void;
+  /** `restore.ts`'s own. Called in one step with the delete that ends a move, so that no undo can come between the two and a move that failed changes nothing. */
+  settleUndoAfterCrossing(profileId: string, files: ReadonlyMap<string, Uint8Array>): void;
   now(): Date;
 }
 
@@ -129,6 +131,7 @@ export async function moveNoteToPrivate(
   // 2. Attachment bytes into the private store. Collected for cleanup: a
   // failure here (an unreadable blob) must not leave sealed strays behind.
   const idMap = new Map<string, string>();
+  const publicFiles = new Map<string, Uint8Array>();
   const refs = [];
   try {
     for (const row of rows) {
@@ -136,6 +139,7 @@ export async function moveNoteToPrivate(
       if (bytes === null) {
         throw new Error(`Attachment blob ${row.sha256} is missing from the public store.`);
       }
+      publicFiles.set(row.sha256, bytes);
       const ref = await privAddAttachment(deps.priv, profileId, {
         fileName: row.fileName,
         mime: row.mime,
@@ -169,9 +173,10 @@ export async function moveNoteToPrivate(
     deps.cards(profileId).detachCardsFromNote(noteId);
     notes.hardDelete(noteId);
   });
+  deps.settleUndoAfterCrossing(profileId, publicFiles);
 
   // 5. Blob GC (deduped — two rows can name one hash) and the FTS scrub.
-  for (const sha256 of new Set(rows.map((row) => row.sha256))) {
+  for (const sha256 of publicFiles.keys()) {
     await deps.releaseBlob(profileId, sha256);
   }
   deps.rebuildSearchIndex();
@@ -214,8 +219,10 @@ export async function movePrivateNoteOut(
   // Rows before the document (the `noteDuplicate.ts` order): the rewrite
   // needs the ids these inserts mint.
   const idMap = new Map<string, string>();
+  const publicFiles = new Map<string, Uint8Array>();
   for (const { ref, bytes } of files) {
     const { sha256 } = await deps.saveBlob(bytes);
+    publicFiles.set(sha256, bytes);
     const row = attachments.add(
       created.id,
       // Re-sniffed, never the envelope's claim (SEC-FILE-02) — the envelope is
@@ -245,7 +252,9 @@ export async function movePrivateNoteOut(
   compactNow(notes, created.id);
 
   // Both copies exist; only now does the sealed side go (row + blobs).
-  await privDelete(deps.priv, profileId, id);
+  await privDelete(deps.priv, profileId, id, () => {
+    deps.settleUndoAfterCrossing(profileId, publicFiles);
+  });
 
   const listed = notes.list().find((note) => note.id === created.id);
   return { ok: true, note: listed ?? ({ ...created, title } as NoteMeta) };

@@ -227,8 +227,15 @@ Boundaries, stated rather than hidden:
   "One-click undo immediately after" (IMEX-006) is exactly that window; a
   durable multi-step history is not what the requirement asks for and would
   need its own storage design.
+- A note that moves into or out of the private section (ADR-057) ends an undo
+  that covers the public tables alone. Replayed after the move, it would take
+  away a note that came out, its only copy, or make one that went in public
+  again. The undo of a restore that replaced the private notes too covers both
+  halves and stays: it takes the move back whole, and holds the moved note's
+  public files in memory to write them back.
 - Attachment **blobs** are content-addressed and shared. A restore only ever
-  *adds* blobs. Undo removes precisely those the restore created, and only
+  *adds* blobs. Undo removes precisely those the restore created, and those it
+  wrote back itself for a moved note that no row names afterwards, and only
   through `deleteBlobIfOrphaned` with a live reference count read from the
   database — so a blob that anything still references survives the check
   regardless of who wrote it.

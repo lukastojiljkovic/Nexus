@@ -698,6 +698,7 @@ import {
   replanLlmImport,
   requestUndo,
   restoreStatus,
+  settleUndoAfterCrossing,
   type ImportDeps,
 } from "./restore.js";
 import {
@@ -7829,6 +7830,7 @@ function privMoveDeps(): PrivMoveDeps {
     rebuildSearchIndex: () => {
       rebuildSearchIndex(requireDb().raw);
     },
+    settleUndoAfterCrossing,
     now: () => new Date(),
   };
 }

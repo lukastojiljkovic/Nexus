@@ -103,6 +103,7 @@ function makeDeps(): PrivMoveDeps {
     rebuildSearchIndex: () => {
       rebuildSearchIndex(db.raw);
     },
+    settleUndoAfterCrossing: () => {},
     now: () => new Date(),
   };
 }

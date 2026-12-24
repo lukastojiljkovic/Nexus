@@ -23,7 +23,7 @@ import { TypedConfirmDialog } from "./TypedConfirmDialog.js";
 import { strings } from "./strings.js";
 import { moduleName } from "./moduleName.js";
 import { ModuleSettingsGear } from "./moduleSettingsGear.js";
-import { PRIV_LOCKED_EVENT } from "./privEvents.js";
+import { PRIV_LOCKED_EVENT, crossPrivateLine } from "./privEvents.js";
 
 /**
  * The „Privatno" section page (PRIV v1 / ADR-057 §5): one component, three
@@ -651,7 +651,7 @@ function PrivSection({ profileId, onStatusChange, onRecheck }: PrivSectionProps)
     setDialogBusy(true);
     setDialogError(null);
     try {
-      const result = await window.nexus.privMoveOut(profileId, entry.id);
+      const result = await crossPrivateLine(window.nexus.privMoveOut(profileId, entry.id));
       if (!result.ok) {
         setDialogError(strings.priv.moveOutDialog.tooLarge);
         return;

@@ -329,8 +329,10 @@ interface RestoreUndo {
   unarchived: readonly UnarchivedRow[] | null;
   /** The fresh sealed private-blob files the restore's re-seal wrote — removed (best-effort, no refcount: the ids are random and never shared) when undone. */
   addedPrivateBlobs: readonly string[];
-  /** Every blob hash `applyRestore` actually wrote (`saveBlob`'s `created: true`) — the only ones undo may ever remove. */
+  /** Every blob hash `applyRestore` actually wrote (`saveBlob`'s `created: true`) — with `crossedFiles`, the only ones undo may ever remove. */
   addedBlobs: readonly string[];
+  /** The public files of the notes that crossed the private line since, by hash (`settleUndoAfterCrossing`). Written back before the rows that name them, and removed again when no row does. */
+  crossedFiles?: Map<string, Uint8Array>;
   appliedAt: string;
   summary: RestoreApplyResult;
   /** What the profile held right after the operation: anything else in it later was written since (`writtenSinceUndoPoint`). Null when it could not be read. */
@@ -905,7 +907,7 @@ export async function previewRestore(
  *    restore the subject it belonged to may not even exist anymore.
  * 2. Captures the undo snapshot — this profile's CURRENT state, gathered with
  *    the exact same functions the exporter uses — before a single row of it
- *    is touched.
+ *    is touched, but after step 3 and in one uninterrupted step with the write.
  * 3. Writes every attachment blob the archive can supply, ONE AT A TIME
  *    (never all resident at once), BEFORE the database transaction. This
  *    order is deliberate: if the write below then fails partway, this leaves
@@ -954,8 +956,6 @@ export async function applyRestore(
 
   const currentProfile = deps.getProfile(profileId);
   const undoSettings = await gatherProfileSettings(deps, profileId);
-  const undoData = gatherProfileData(deps, profileId);
-  const undoDerived = deriveRestoredNotes(undoData.notes);
 
   // Every distinct blob the restored rows reference AND the archive actually
   // carries (a missing one is counted below, never fetched). ALL THREE
@@ -1025,6 +1025,12 @@ export async function applyRestore(
       missingPrivateBlobs = resealed.missingBlobs;
     }
   }
+
+  // Read last, with nothing awaited between it and the replace: a note may cross
+  // the private line while the files above are written, and an undo with an older
+  // picture of the notes would lose it or make it public again.
+  const undoData = gatherProfileData(deps, profileId);
+  const undoDerived = deriveRestoredNotes(undoData.notes);
 
   const now = new Date().toISOString();
   const derived = deriveRestoredNotes(ready.data.notes);
@@ -1126,6 +1132,9 @@ export async function undoRestore(deps: RestoreDeps, profileId: string): Promise
   deps.cancelFocusSession(profileId);
   cancelIdleCompactions();
 
+  const crossedFiles = toUndo.crossedFiles ?? new Map<string, Uint8Array>();
+  for (const bytes of crossedFiles.values()) await deps.saveBlob(bytes);
+
   const now = new Date().toISOString();
   const store = deps.restoreStore(profileId);
   const standing = store.readUnarchived();
@@ -1155,7 +1164,7 @@ export async function undoRestore(deps: RestoreDeps, profileId: string): Promise
   );
 
   let blobsRemoved = 0;
-  for (const sha256 of toUndo.addedBlobs) {
+  for (const sha256 of new Set([...toUndo.addedBlobs, ...crossedFiles.keys()])) {
     const refCount = deps.blobRefCount(profileId, sha256);
     if (refCount === 0) blobsRemoved += 1;
     await deps.deleteBlobIfOrphaned(sha256, refCount);
@@ -1263,6 +1272,23 @@ export async function writtenSinceUndoPoint(
  */
 export function privateUndoPending(profileId: string): boolean {
   return undo !== null && undo.profileId === profileId && undo.privateSealed !== null;
+}
+
+/**
+ * What becomes of the undo on offer when a note has crossed between the public
+ * tables and the private ones. `files` are its attachments as the public store
+ * holds them, by hash.
+ *
+ * An undo that would put back the public tables alone ends here: replayed after
+ * the crossing it would take away a note that came out of the private section,
+ * its only copy, and make one that went in public again. The undo of a restore
+ * that replaced both halves stays, because it takes the crossing back whole. It
+ * keeps the files, which a note that went in no longer has on the disk.
+ */
+export function settleUndoAfterCrossing(profileId: string, files: ReadonlyMap<string, Uint8Array>): void {
+  if (undo === null || undo.profileId !== profileId) return;
+  if (undo.privateSealed === null) undo = null;
+  else undo.crossedFiles = new Map([...(undo.crossedFiles ?? []), ...files]);
 }
 
 /**
@@ -1636,7 +1662,8 @@ export function replanImport(
  * profile than `profileId` names. In order:
  *
  * 1. Captures the undo snapshot — this profile's CURRENT state, gathered with
- *    the exact same functions the exporter uses — before a single row is added.
+ *    the exact same functions the exporter uses — before a single row is added,
+ *    but after step 2 and in one uninterrupted step with the insert.
  * 2. Writes every attachment blob the archive can supply, ONE AT A TIME, BEFORE
  *    the database transaction, for the same reason `applyRestore` does: a
  *    failure below then leaves at most a few unreferenced files, where the
@@ -1675,8 +1702,6 @@ export async function applyImport(
 
   const currentProfile = deps.getProfile(profileId);
   const undoSettings = await gatherProfileSettings(deps, profileId);
-  const undoData = gatherProfileData(deps, profileId);
-  const undoDerived = deriveRestoredNotes(undoData.notes);
 
   // Exactly the blobs the plan's surviving attachment rows name AND the archive
   // actually carries — `blobNames` is the planner's own de-duplicated union over
@@ -1690,6 +1715,10 @@ export async function applyImport(
     const { created } = await deps.saveBlob(bytes);
     if (created) addedBlobs.push(sha256);
   }
+
+  // Read last, as in `applyRestore` and for the same reason.
+  const undoData = gatherProfileData(deps, profileId);
+  const undoDerived = deriveRestoredNotes(undoData.notes);
 
   const now = new Date().toISOString();
   const derived = deriveRestoredNotes(ready.plan.data.notes);

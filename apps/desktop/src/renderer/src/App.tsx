@@ -101,7 +101,7 @@ import {
   ToolsPage,
 } from "./routes.js";
 import { answerEditorFlushRequests, flushOpenEditors } from "./openEditors.js";
-import { PRIV_LOCKED_EVENT } from "./privEvents.js";
+import { PRIV_LOCKED_EVENT, PRIV_MOVED_EVENT } from "./privEvents.js";
 import { formatArchiveInstant } from "./timeFormat.js";
 import { NotificationCenter } from "./NotificationCenter.js";
 import { NotificationAppetiteDialog } from "./NotificationAppetiteDialog.js";
@@ -938,11 +938,12 @@ export function App() {
 
   // Asked once per unlocked session, and only after profiles are known: main
   // holds the undo in memory, so a locked or freshly launched app has nothing
-  // to report and the banner never appears.
+  // to report and the banner never appears. Asked again after a note crossed the
+  // private line, which ends most undos: the button would only fail then.
   useEffect(() => {
     if (authStatus?.state !== "unlocked" || activeProfileId === null) return;
     let active = true;
-    void (async () => {
+    const ask = async (): Promise<void> => {
       try {
         const status = await window.nexus.restoreStatus(activeProfileId);
         if (active) {
@@ -952,12 +953,16 @@ export function App() {
       } catch (error) {
         console.error("Nexus: failed to read the restore status:", error);
       }
-    })();
+    };
+    const askAgain = (): void => void ask();
+    askAgain();
+    window.addEventListener(PRIV_MOVED_EVENT, askAgain);
     return () => {
       // A lock or a profile switch ends the offer: the next one to unlock may be
       // a different account, and must not see the records it asks about.
       setRestoreUndo(null);
       active = false;
+      window.removeEventListener(PRIV_MOVED_EVENT, askAgain);
     };
   }, [authStatus?.state, activeProfileId]);
 

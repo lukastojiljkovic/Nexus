@@ -91,6 +91,11 @@ dependency updates since 3.0.0.
 - **A restore or its undo that failed halfway could leave the profile without
   part of its data.** Both now change everything or nothing, modules included,
   and work for a study plan with several topics on one day.
+- **A note moved in or out of Private could be lost, or show up in Notes again,
+  when a restore or an import was undone afterwards.** Such a move now ends the
+  option to undo, and both dialogs say so before you confirm. After a restore
+  that also brought back private notes, undoing still works and takes the move
+  back too.
 
 ### Security
 

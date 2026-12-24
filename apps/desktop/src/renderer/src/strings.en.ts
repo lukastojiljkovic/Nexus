@@ -1988,7 +1988,7 @@ export const en = {
       action: "Move to Private",
       title: "Move to Private",
       warning:
-        "The note is encrypted and disappears from Notes, search, exports and backups — its version history and links to other notes are deleted.",
+        "The note is encrypted and disappears from Notes, search, exports and backups — its version history and links to other notes are deleted. If you have recently imported or restored data, you may no longer be able to undo that after the move.",
       /** The two things that deliberately SURVIVE the move, said before the field. */
       keepNote:
         "Study cards made from the note stay in their deck, with no link to it; tasks made from its checklist stay in Tasks.",
@@ -2149,7 +2149,7 @@ export const en = {
     moveOutDialog: {
       title: "Move to Notes",
       warning:
-        "The note is decrypted and becomes an ordinary note — visible in Notes, in search, in exports and backups.",
+        "The note is decrypted and becomes an ordinary note — visible in Notes, in search, in exports and backups. If you have recently imported or restored data, you may no longer be able to undo that after the move.",
       confirmLabel: "Note title to confirm",
       confirmPlaceholder: "Enter the exact title",
       submit: "Move",

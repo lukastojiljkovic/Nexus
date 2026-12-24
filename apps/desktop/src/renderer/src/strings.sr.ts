@@ -1991,7 +1991,7 @@ export const sr = {
       action: "Premesti u Privatno",
       title: "Premeštanje u Privatno",
       warning:
-        "Beleška se šifruje i nestaje iz Beleški, pretrage, izvoza i rezervnih kopija — istorija verzija i veze sa drugim beleškama se brišu.",
+        "Beleška se šifruje i nestaje iz Beleški, pretrage, izvoza i rezervnih kopija — istorija verzija i veze sa drugim beleškama se brišu. Posle premeštanja možda više nećeš moći da opozoveš nedavni uvoz ili vraćanje podataka.",
       /** The two things that deliberately SURVIVE the move, said before the field. */
       keepNote:
         "Kartice za učenje nastale iz beleške ostaju u svom špilu, bez veze sa njom; zadaci napravljeni iz njene liste ostaju u Zadacima.",
@@ -2152,7 +2152,7 @@ export const sr = {
     moveOutDialog: {
       title: "Premeštanje u Beleške",
       warning:
-        "Beleška se dešifruje i postaje obična beleška — vidljiva u Beleškama, u pretrazi, u izvozima i rezervnim kopijama.",
+        "Beleška se dešifruje i postaje obična beleška — vidljiva u Beleškama, u pretrazi, u izvozima i rezervnim kopijama. Posle premeštanja možda više nećeš moći da opozoveš nedavni uvoz ili vraćanje podataka.",
       confirmLabel: "Naslov beleške za potvrdu",
       confirmPlaceholder: "Upiši tačan naslov",
       submit: "Premesti",
