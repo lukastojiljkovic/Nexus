@@ -64,7 +64,7 @@ import type {
   LlamaModel,
 } from "node-llama-cpp";
 
-import type { HardwareReading } from "./hardware.js";
+import { availableMacRamBytes, type HardwareReading } from "./hardware.js";
 import type { CatalogueSampling } from "./catalogue.js";
 import {
   chatHistoryFrom,
@@ -554,7 +554,7 @@ export function createLlamaEngine(sink: EngineSink, deps: EngineDeps = {}): Llam
       const backend = instance.supportsGpuOffloading && instance.gpu !== false ? instance.gpu : "cpu";
       return {
         totalRamBytes: ram.total,
-        freeRamBytes: ram.free,
+        freeRamBytes: process.platform === "darwin" ? availableMacRamBytes(process.getSystemMemoryInfo()) : ram.free,
         cpuThreads: instance.cpuMathCores,
         backend,
         deviceNames: await instance.getGpuDeviceNames(),

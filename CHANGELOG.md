@@ -90,6 +90,10 @@ dependency updates since 3.0.0.
   to open again, which brings the question back. The recovery kit still opens the
   account without the Keychain; its key then lies in a file only you can read, and
   goes back into the Keychain once that answers.
+- **On a Mac the assistant said that there was not enough memory for any local
+  model.** It counted only the memory that macOS keeps empty, which is close to
+  nothing on every Mac. It now also counts what macOS frees as soon as a program
+  asks for it.
 - **Backups that named a deleted Culture venue or a removed pantry item could
   not be restored.** A visit or plan whose venue was deleted, or a shopping line
   whose pantry item was removed, kept its link in the backup, and restoring

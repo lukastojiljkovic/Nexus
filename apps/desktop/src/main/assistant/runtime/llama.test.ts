@@ -1,5 +1,5 @@
 import type { CompletionRequest, LoadedModelInfo, ModelCapability, ToolSpec } from "@nexus/core";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { createLlamaEngine, type LoadChatOptions } from "./llama.js";
 
@@ -195,5 +195,38 @@ describe("the backend the engine loads", () => {
     const { engine, tried } = engineOn(["vulkan", false], ["vulkan"]);
     await engine.loadChat(loadOptions());
     expect(tried).toEqual(["vulkan", false]);
+  });
+});
+
+describe("the memory the chooser may count on", () => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform") as PropertyDescriptor;
+  afterEach(() => {
+    Object.defineProperty(process, "platform", platform);
+    Reflect.deleteProperty(process, "getSystemMemoryInfo");
+  });
+
+  function engineOn(name: NodeJS.Platform) {
+    Object.defineProperty(process, "platform", { ...platform, value: name });
+    // Electron's own reading on an idle Mac with 7 GB, in kilobytes, as recorded on macOS 26.
+    Object.assign(process, { getSystemMemoryInfo: () => ({ total: 7_340_032, free: 58_864, fileBacked: 3_639_440, purgeable: 24_336 }) });
+    const llama = {
+      gpu: false,
+      supportsGpuOffloading: false,
+      cpuMathCores: 3,
+      getRamState: async () => ({ total: 7_516_192_768, free: 60_276_736 }),
+      getVramState: async () => ({ total: 0, used: 0, free: 0, unifiedSize: 0 }),
+      getGpuDeviceNames: async () => [],
+    };
+    const library = { getLlama: async () => llama, getLlamaGpuTypes: async () => [false], LlamaLogLevel: { warn: 0 } };
+    return createLlamaEngine({ onToken: () => {} }, { library: async () => library as unknown as typeof import("node-llama-cpp") });
+  }
+
+  it("counts the pages macOS gives up on demand, not only the free ones", async () => {
+    expect((await engineOn("darwin").hardware()).freeRamBytes).toBe((58_864 + 3_639_440 + 24_336) * 1024);
+  });
+
+  it("keeps the library's own figure on Windows and Linux", async () => {
+    expect((await engineOn("win32").hardware()).freeRamBytes).toBe(60_276_736);
+    expect((await engineOn("linux").hardware()).freeRamBytes).toBe(60_276_736);
   });
 });
