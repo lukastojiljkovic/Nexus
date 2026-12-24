@@ -8132,6 +8132,17 @@ export const sr = {
   },
 
   /**
+   * A local engine (translation, the assistant) that cannot start on Windows because
+   * Microsoft's runtime is missing or too old. The package's name is Microsoft's own, so it
+   * is the same in both languages and finds the right entry on Microsoft's page.
+   */
+  engines: {
+    runtimeMissing:
+      "Za ovo je potreban Microsoft Visual C++ Redistributable (x64), koji na ovom računaru nedostaje ili je zastareo: instaliraj ga, pa ponovo pokreni Nexus.",
+    runtimePage: "Otvori Microsoftovu stranicu za preuzimanje",
+  },
+
+  /**
    * Keyboard shortcuts (ADR-040 / SET-013): the Settings card that remaps the
    * core set, and the reference overlay that documents every key in the app.
    *

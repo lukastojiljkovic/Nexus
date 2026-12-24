@@ -64,6 +64,7 @@ import {
 import { applyPortableMode, PORTABLE_MARKER_FILE } from "./portable.js";
 import { absorbStrayUserData, strayUserDataDir } from "./strayUserData.js";
 import { createUpdateHttp, openReleasePage } from "./update/electron.js";
+import { answerEngineRuntimeMissing } from "./engineRuntime.js";
 import { openExternalUrl } from "./external.js";
 import { createPackCatalogueIpc, type PackCatalogueIpc } from "./packs/catalogueIpc.js";
 import { createDownloadHttp } from "./download/electron.js";
@@ -13284,6 +13285,12 @@ function registerIpc(): void {
     assertTrustedSender(event);
     const url = asString(asRecord(payload).url, "url");
     return await openExternalUrl(url);
+  });
+
+  // Asked by a screen whose local engine failed (`main/engineRuntime.ts`).
+  ipcMain.handle(IpcChannel.engineRuntimeMissing, (event, payload): boolean => {
+    assertTrustedSender(event);
+    return answerEngineRuntimeMissing(payload);
   });
 
   // The module kit's channels (ADR-090): one `ipcMain.handle` per channel a

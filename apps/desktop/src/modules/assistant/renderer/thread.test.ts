@@ -10,6 +10,7 @@ import {
   canCompact,
   citationTarget,
   firstLine,
+  engineMayBeBehind,
   groupThread,
   numberedCitations,
   summaryBoundary,
@@ -364,6 +365,27 @@ describe("what a failed turn says", () => {
         { type: "done", stopReason: "length" },
       ]),
     ).toBe(en.thread.errors["step-limit"]);
+  });
+});
+
+describe("engineMayBeBehind", () => {
+  // Main loads the model before it accepts a message or a summary, so an engine that
+  // cannot start refuses the call itself: no turn begins and no code arrives.
+  it("holds for the messages an engine that did not start leaves on the page", () => {
+    for (const [locale, table] of [["sr", sr], ["en", en]] as const) {
+      applyLocale(locale);
+      for (const message of [table.errors.send, table.errors.compact, table.thread.errors["model-failed"]]) {
+        expect(engineMayBeBehind(message), message).toBe(true);
+      }
+    }
+  });
+
+  it("does not hold for a message about anything else", () => {
+    applyLocale("en");
+    const { load, action, lostStream } = en.errors;
+    for (const message of [load, action, lostStream, en.thread.errors["context-full"], en.thread.errors.aborted]) {
+      expect(engineMayBeBehind(message), message).toBe(false);
+    }
   });
 });
 

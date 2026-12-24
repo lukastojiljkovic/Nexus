@@ -18,6 +18,7 @@ import {
   type AsyncState,
 } from "@nexus/ui";
 import type { ModulePageProps } from "../../../shared/moduleApi.js";
+import { EngineFailure } from "../../../renderer/src/moduleKit/EngineFailure.js";
 import { activeLocale, declaredText } from "../../../renderer/src/moduleKit/moduleSurface.js";
 import { SafetyNotice } from "../../../renderer/src/safetyNotice.js";
 import { manifest } from "../shared/manifest.js";
@@ -46,6 +47,7 @@ import { ModelPanel } from "./ModelPanel.js";
 import {
   canCompact,
   citationTarget,
+  engineMayBeBehind,
   firstLine,
   groupThread,
   numberedCitations,
@@ -644,7 +646,11 @@ export function AssistantSurface({
       )}
       {error !== null && phase !== "failed" && (
         <div className="asst__error" role="alert">
-          <span>{error}</span>
+          {engineMayBeBehind(error) ? (
+            <EngineFailure engine="llama" message={error} />
+          ) : (
+            <span>{error}</span>
+          )}
           {lost && (
             <Button size="sm" variant="quiet" onClick={retryLost}>
               {copy.errors.retry}

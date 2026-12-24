@@ -4,6 +4,7 @@ import { Button, Card, EmptyState, Icon, LoadingState, Segmented, TextArea } fro
 import { copyText, type CopyState } from "../../../../renderer/src/copyText.js";
 import { activeLocale } from "../../../../renderer/src/moduleKit/moduleSurface.js";
 import { fill, intlTags } from "../../../../renderer/src/strings.js";
+import { EngineFailure } from "../../../../renderer/src/moduleKit/EngineFailure.js";
 import {
   NLLB_PACK_IDS,
   TRANSLATOR_TEXT_MAX_CHARS,
@@ -291,9 +292,14 @@ export function TranslateTab({ request, onRequestApplied }: TranslateTabProps) {
         {runtime !== null && (
           <div className="translator__memory" role="status">
             <span className="nx-hint">
-              {runtime.state === "resident" && runtime.model !== null
-                ? fill(copy.translate.memoryResident, { model: MODEL_LABEL[runtime.model] })
-                : lookupRuntimeState(runtime.state)}
+              {/* A failed translation says why in its own pane, so this line does not repeat it. */}
+              {runtime.state === "error" && view.kind !== "failed" ? (
+                <EngineFailure engine="onnxruntime" message={copy.translate.memoryError} />
+              ) : runtime.state === "resident" && runtime.model !== null ? (
+                fill(copy.translate.memoryResident, { model: MODEL_LABEL[runtime.model] })
+              ) : (
+                lookupRuntimeState(runtime.state)
+              )}
             </span>
             <Button
               size="sm"
@@ -375,7 +381,7 @@ export function TranslateTab({ request, onRequestApplied }: TranslateTabProps) {
             {message !== null &&
               (view.kind === "failed" ? (
                 <p className="translator__error" role="alert">
-                  {message}
+                  <EngineFailure engine="onnxruntime" message={message} />
                 </p>
               ) : (
                 <p className="nx-hint">{message}</p>

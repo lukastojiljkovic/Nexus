@@ -23,4 +23,6 @@ Preuzete referentne biblioteke se takođe čitaju: za pitanje asistent pretražu
 
 Alatke koje menjaju podatke ili idu na mrežu traže potvrdu pre svake radnje; odbijanje je uobičajen odgovor i ništa se ne menja. Pretraga weba je isključena dok je ne uključiš u Podešavanjima, u kartici „Asistent“, i radi samo u režimu mreže „Ažuriranja“ ili „Preuzimanja“.
 
+Na Windowsu je modelu asistenta potreban Microsoft Visual C++ Redistributable (x64), koji ne dolazi uz Nexus; ako nedostaje ili je zastareo, stranica to kaže, a „Otvori Microsoftovu stranicu za preuzimanje“ otvara u tvom pregledaču stranicu sa koje se preuzima.
+
 Povezano: settings-modules, network-and-updates, content-packs, search

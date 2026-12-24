@@ -22,6 +22,8 @@ Nexus is a desktop application that keeps your tasks, calendar, notes, documents
 
 Every release also carries `SHA256SUMS.txt` with its Ed25519 signature `SHA256SUMS.txt.sig`, a CycloneDX SBOM, the rendered `THIRD-PARTY-NOTICES.md`, and build-provenance attestations. On Linux the app uses the Secret Service when one is available and falls back to an owner-only local guard when it is not. Code signing is paused for now, so SmartScreen warns on first run; the source is all here for anyone who wants to check what the installer does, and the attestations tie each file to the commit and workflow that built it. The macOS build has no update path yet: a new version is installed by downloading the next `.dmg`.
 
+On Windows, the translator and the assistant need [Microsoft Visual C++ Redistributable (x64)](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist), which Nexus does not include: without it, or with an old version, they do not start, and the app says so.
+
 ## What it does
 
 Forty-three modules in six groups, beside the **Dashboard** (today's agenda, upcoming tasks, expiring documents, exams and study time, from widgets you place yourself) and **Settings**. Every registered module is visible on a new install. What the app shows is one device-level setting (ADR-101): hide a module, order the groups, order the rows.

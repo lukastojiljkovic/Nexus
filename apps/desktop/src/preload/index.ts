@@ -978,6 +978,7 @@ const api: NexusApi = {
   packsDownloadResume: (id) => ipcRenderer.invoke(IpcChannel.packsDownloadResume, { id }),
   packsDownloadCancel: (id) => ipcRenderer.invoke(IpcChannel.packsDownloadCancel, { id }),
   openExternal: (url) => ipcRenderer.invoke(IpcChannel.externalOpen, { url }),
+  engineRuntimeMissing: (engine) => ipcRenderer.invoke(IpcChannel.engineRuntimeMissing, { engine }),
   onPacksChanged: (listener) => {
     // Carries a payload, so it is typed at the boundary like `onUpdateChanged`:
     // a hint to draw the new list, not a fact the renderer acts on unchecked.

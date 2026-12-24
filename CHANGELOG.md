@@ -34,6 +34,10 @@ dependency updates since 3.0.0.
   manual and Settings say what each network mode contacts, what a web search
   sends and how a download is checked. ONNX Runtime, the library behind voice and
   translation, now starts with its own telemetry switched off.
+- **The translator and the assistant say when Windows lacks what they need.** Both
+  use Microsoft Visual C++ Redistributable (x64), which Nexus does not include.
+  Where it is missing or out of date, the page now names it and has a button that
+  opens Microsoft's download page in your browser.
 - **Updated libraries:** the Tiptap editor 3.35.1, MapLibre GL 6.21.0,
   dxf-viewer 1.0.51, mathjs 15.3.0, KaTeX 0.19.1, Transformers.js 4.3.2,
   sharp 0.35.6, hash-wasm 4.13.0 (the Argon2id behind the passcode and the

@@ -23,4 +23,6 @@ The reference libraries you downloaded are read as well: for a question the assi
 
 Tools that change data or go to the network ask for confirmation before acting; a refusal is an ordinary answer and nothing changes. Web search stays off until you turn it on in Settings, on the "Assistant" card, and it works only in the `updates` or `downloads` network mode.
 
+On Windows, the assistant's model needs Microsoft Visual C++ Redistributable (x64), which Nexus does not include; when it is missing or out of date, the page says so, and "Open Microsoft's download page" opens the page to get it from in your browser.
+
 Related: settings-modules, network-and-updates, content-packs, search

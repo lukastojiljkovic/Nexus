@@ -8099,6 +8099,17 @@ export const en = {
   },
 
   /**
+   * A local engine (translation, the assistant) that cannot start on Windows because
+   * Microsoft's runtime is missing or too old. The package's name is Microsoft's own, so it
+   * is the same in both languages and finds the right entry on Microsoft's page.
+   */
+  engines: {
+    runtimeMissing:
+      "This needs Microsoft Visual C++ Redistributable (x64), which is missing or out of date on this computer: install it, then start Nexus again.",
+    runtimePage: "Open Microsoft's download page",
+  },
+
+  /**
    * Keyboard shortcuts (ADR-040 / SET-013): the Settings card that remaps the
    * core set, and the reference overlay that documents every key in the app.
    *

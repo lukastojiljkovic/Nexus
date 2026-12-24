@@ -1083,6 +1083,7 @@ export const IpcChannel = {
   // pure function in main, because `shell.openExternal` on a hostile string is
   // the phishing primitive ADR-089 refused.
   externalOpen: "external:open",
+  engineRuntimeMissing: "engine:runtime-missing",
   appInfo: "app:info",
   // The device's module arrangement (ADR-101). Device-level, like `network:*`
   // and `cloud.json` before them: ONE setting for the whole app, not one per
@@ -9067,6 +9068,13 @@ export const NETWORK_MODES = ["offline", "updates", "downloads"] as const;
 export type NetworkMode = (typeof NETWORK_MODES)[number];
 
 /**
+ * The native engines this app runs, each in a process of its own: ONNX Runtime for
+ * voice and translation, llama.cpp for the assistant's models.
+ */
+export const LOCAL_ENGINES = ["onnxruntime", "llama"] as const;
+export type LocalEngine = (typeof LOCAL_ENGINES)[number];
+
+/**
  * What the choice screen and the „Mreža i ažuriranja" card read.
  *
  * `choiceRequired` is the FIRST-RUN trigger and it is true for a new install
@@ -11045,6 +11053,11 @@ export interface NexusApi {
    * `false` rather than an exception.
    */
   openExternal(url: string): Promise<boolean>;
+  /**
+   * Asked after a local engine failed: whether a library of the Visual C++ runtime
+   * that the engine needs is missing from this Windows or too old. Always `false` elsewhere.
+   */
+  engineRuntimeMissing(engine: LocalEngine): Promise<boolean>;
   appInfo(): Promise<AppInfo>;
   /**
    * The device's module arrangement (ADR-101) — read once when the shell mounts,
