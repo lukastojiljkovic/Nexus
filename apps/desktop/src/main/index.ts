@@ -765,6 +765,7 @@ import {
   type DocTextContent,
   DEMO_PROFILE_NAME,
   EDITOR_FLUSH_GRACE_MS,
+  RECORDING_SAVE_GRACE_MS,
   type ElecCircuit,
   type ElecCircuitDocument,
   type ExportResult,
@@ -1255,11 +1256,16 @@ let mainWindow: BrowserWindow | null = null;
  * protocol lives in `editorFlush.ts`; this is only the delivery — the request
  * goes to the main window, and there being none is an answer, not an error.
  */
-const editorFlush = createEditorFlush((requestId) => {
-  if (mainWindow === null || mainWindow.isDestroyed()) return false;
-  mainWindow.webContents.send(IpcChannel.editorsFlushRequested, { requestId });
-  return true;
-}, EDITOR_FLUSH_GRACE_MS);
+const editorFlush = createEditorFlush(
+  (requestId, closing) => {
+    if (mainWindow === null || mainWindow.isDestroyed()) return false;
+    mainWindow.webContents.send(IpcChannel.editorsFlushRequested, { requestId, closing });
+    return true;
+  },
+  EDITOR_FLUSH_GRACE_MS,
+  // The page stores the recording first and flushes its editors after it.
+  RECORDING_SAVE_GRACE_MS + EDITOR_FLUSH_GRACE_MS,
+);
 
 /**
  * The unlocked session's data key (hex), held only for as long as the
@@ -13065,7 +13071,10 @@ function registerIpc(): void {
   // closed in the meantime. An id nobody is waiting for is ignored.
   ipcMain.handle(IpcChannel.editorsFlushed, (event, payload): void => {
     assertTrustedSender(event);
-    editorFlush.acknowledge(asPositiveInteger(asRecord(payload).requestId, "requestId"));
+    const answer = asRecord(payload);
+    const requestId = asPositiveInteger(answer.requestId, "requestId");
+    if (asBoolean(answer.saving, "saving")) editorFlush.saving(requestId);
+    else editorFlush.acknowledge(requestId);
   });
 
   // Sync (the cloud half). Validation shims over `main/sync/service.ts`, which
@@ -13506,9 +13515,10 @@ function createWindow(): BrowserWindow {
   // Closing the window is an exit, like a lock (DC-149, ADR-057): what it tears
   // down is the page whose editors still owe a debounced write, and then the
   // process that seals the private section's close capture. So the close is
-  // put off (`deferredClose.ts`), and in that order — first the open editors send
-  // what they owe, bounded by the grace, then the capture seals — and the window
-  // closes whatever either did. Locked (`db === null`)
+  // put off (`deferredClose.ts`), and in that order — first the page ends
+  // and stores a running recording and the open editors send what they owe, each
+  // bounded by its grace, then the capture seals — and the window closes whatever
+  // either did. Locked (`db === null`)
   // means no editor is open and nothing is owed by one; text copied out of the
   // private section may still be on the clipboard, and nothing would take it off
   // after the program has ended, so it goes last. Electron emits the window's
@@ -13520,7 +13530,7 @@ function createWindow(): BrowserWindow {
       owes: () => db !== null || privClipboard.owes(),
       work: async () => {
         try {
-          if (db !== null) await editorFlush.request();
+          if (db !== null) await editorFlush.request(true);
           if (db !== null && privHasPendingCaptures()) await privCaptureAndLock(privDeps());
         } catch (error) {
           console.error("Failed to seal closing private-note versions on window close:", error);

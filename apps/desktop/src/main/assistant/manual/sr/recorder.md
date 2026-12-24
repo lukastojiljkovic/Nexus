@@ -14,4 +14,8 @@ Kako se koristi:
 
 Nexus traži pristup mikrofonu ili kameri samo dok snimaš; ako je dozvola odbijena, stranica to kaže i upućuje na Windows podešavanja privatnosti. Snimci žive u profilu, na ovom računaru.
 
+Dok snimanje traje, Nexus se ne zaključava sam. Ako ga zaključaš, zatvoriš ili napustiš stranicu, snimanje se završava, a snimak se čuva. Isto se dešava kad snimak dostigne najveću veličinu ili dužinu koju Nexus može da sačuva i kad se mikrofon ili kamera isključe.
+
+Ako snimak ne može da se sačuva, na primer zato što je disk pun, poruka na vrhu prozora nudi da pokušaš ponovo. Nexus dotad drži snimak u memoriji; ako pre toga zatvoriš Nexus, snimak se gubi.
+
 Povezano: notes, settings-notifications

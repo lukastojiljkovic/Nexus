@@ -11,6 +11,7 @@ import { createEditorFlush } from "./editorFlush.js";
  */
 
 const GRACE = 1_500;
+const SAVING_GRACE = 30_000;
 
 /** Whether the promise has settled yet, read without waiting on it. */
 function watch(promise: Promise<void>): { settled: () => boolean } {
@@ -23,11 +24,13 @@ function watch(promise: Promise<void>): { settled: () => boolean } {
 
 describe("createEditorFlush", () => {
   let sent: number[];
+  let closing: boolean[];
   let deliver: boolean;
 
   beforeEach(() => {
     vi.useFakeTimers();
     sent = [];
+    closing = [];
     deliver = true;
   });
 
@@ -36,10 +39,15 @@ describe("createEditorFlush", () => {
   });
 
   const create = () =>
-    createEditorFlush((requestId) => {
-      sent.push(requestId);
-      return deliver;
-    }, GRACE);
+    createEditorFlush(
+      (requestId, windowCloses) => {
+        sent.push(requestId);
+        closing.push(windowCloses);
+        return deliver;
+      },
+      GRACE,
+      SAVING_GRACE,
+    );
 
   it("resolves when the renderer answers", async () => {
     const flush = create();
@@ -81,15 +89,50 @@ describe("createEditorFlush", () => {
 
   it("resolves at once when delivering the request throws, and says so", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const flush = createEditorFlush(() => {
-      throw new Error("Object has been destroyed");
-    }, GRACE);
+    const flush = createEditorFlush(
+      () => {
+        throw new Error("Object has been destroyed");
+      },
+      GRACE,
+      SAVING_GRACE,
+    );
     const request = watch(flush.request());
     await vi.advanceTimersByTimeAsync(0);
     expect(request.settled()).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
     expect(errors).toHaveBeenCalledOnce();
     errors.mockRestore();
+  });
+
+  it("says whether the window is about to close, and assumes it is not", () => {
+    const flush = create();
+    void flush.request();
+    void flush.request(true);
+    expect(closing).toEqual([false, true]);
+  });
+
+  it("waits longer for a recording that is being saved, and until it is", async () => {
+    const flush = create();
+    const request = watch(flush.request(true));
+    flush.saving(1);
+    await vi.advanceTimersByTimeAsync(SAVING_GRACE - 1);
+    expect(request.settled()).toBe(false);
+    flush.acknowledge(1);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(request.settled()).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("gives a recording the longer grace once, however often it is told", async () => {
+    const flush = create();
+    const request = watch(flush.request(true));
+    flush.saving(1);
+    await vi.advanceTimersByTimeAsync(SAVING_GRACE - 1);
+    flush.saving(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(request.settled()).toBe(true);
+    expect(() => flush.saving(1)).not.toThrow();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("ignores an answer that arrives after the grace", async () => {

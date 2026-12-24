@@ -14,4 +14,8 @@ How to use it:
 
 Nexus asks for the microphone or the camera only while you record; if permission is refused, the page says so and points at the Windows privacy settings. Recordings live in the profile, on this computer.
 
+While a recording runs, Nexus does not lock itself. If you lock it, close it or leave the page, the recording stops and is saved. The same happens when it reaches the largest size or length Nexus can store, and when the microphone or the camera is unplugged.
+
+If a recording cannot be saved, for example because the disk is full, a message at the top of the window offers to try again. Nexus keeps the recording in memory until then; if you close Nexus first, it is lost.
+
 Related: notes, settings-notifications

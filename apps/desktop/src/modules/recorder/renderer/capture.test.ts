@@ -3,6 +3,8 @@ import { RECORDING_MIME_TYPES } from "@nexus/core";
 import {
   bytesPerMs,
   captureElapsedMs,
+  captureLeftMs,
+  captureToStore,
   levelFromWaveform,
   measuredBytesPerMs,
   mimePreferences,
@@ -113,11 +115,68 @@ describe("the size cap's arithmetic", () => {
   });
 });
 
+describe("captureLeftMs", () => {
+  const limits = { bytes: 512 * 1024 * 1024, ms: 12 * 3_600_000 };
+
+  it("ends a capture while what is still on its way fits under the size limit", () => {
+    // A video at the requested rate, with one chunk a second: the first moment
+    // with nothing left to record, and the chunks that arrive after it.
+    const rate = bytesPerMs(2_500_000 + 128_000);
+    let seconds = 0;
+    while (captureLeftMs(limits, seconds * 1_000 * rate, seconds * 1_000, rate) > 0) seconds += 1;
+    const written = seconds * 1_000 * rate;
+    expect(written + 3 * 1_000 * rate).toBeLessThanOrEqual(limits.bytes);
+    // Not much sooner than it has to: 512 MiB is about 27 minutes of it.
+    expect(seconds).toBeGreaterThan(26 * 60);
+  });
+
+  it("ends a capture before the length the store refuses, however little it weighs", () => {
+    expect(captureLeftMs(limits, 1_000, limits.ms - 60_000, 0.001)).toBeGreaterThan(0);
+    expect(captureLeftMs(limits, 1_000, limits.ms - 1_000, 0.001)).toBe(0);
+  });
+
+  it("says how long there is for whichever limit comes first", () => {
+    const long = captureLeftMs(limits, 0, 0, 0.001);
+    expect(long).toBeLessThanOrEqual(limits.ms);
+    expect(long).toBeGreaterThan(limits.ms - 60_000);
+    expect(captureLeftMs(limits, limits.bytes, 0, 16)).toBe(0);
+  });
+});
+
+describe("captureToStore", () => {
+  const capture = {
+    profileId: "p",
+    kind: "audio" as const,
+    mime: "audio/webm;codecs=opus" as const,
+    bytes: new Uint8Array([1, 2, 3]),
+    limitMs: 12 * 3_600_000,
+  };
+
+  it("sends the length the clock says, in whole milliseconds and never none", () => {
+    expect(captureToStore({ ...capture, ranMs: 61_234.6 }).durationMs).toBe(61_235);
+    expect(captureToStore({ ...capture, ranMs: 0 }).durationMs).toBe(1);
+  });
+
+  it("cuts a length the store would refuse, and leaves the sound as it is", () => {
+    expect(captureToStore({ ...capture, ranMs: capture.limitMs + 0.4 }).durationMs).toBe(capture.limitMs);
+    const long = captureToStore({ ...capture, ranMs: 15 * 3_600_000 });
+    expect(long.durationMs).toBe(capture.limitMs);
+    expect(long.bytes).toBe(capture.bytes);
+  });
+});
+
 describe("captureElapsedMs", () => {
   it("counts wall-clock time, minus the stretches spent paused", () => {
-    expect(captureElapsedMs(1_000, 5_000, 1_000)).toBe(3_000);
-    expect(captureElapsedMs(1_000, 5_000, 0)).toBe(4_000);
+    expect(captureElapsedMs(1_000, 5_000, 1_000, null)).toBe(3_000);
+    expect(captureElapsedMs(1_000, 5_000, 0, null)).toBe(4_000);
     // Never negative, however the readings arrive.
-    expect(captureElapsedMs(5_000, 1_000, 0)).toBe(0);
+    expect(captureElapsedMs(5_000, 1_000, 0, null)).toBe(0);
+  });
+
+  it("leaves out the pause a recording is still in, so stopping from it does not add it to the length", () => {
+    // Recorded for 9 s before a pause of 15 minutes, then stopped.
+    expect(captureElapsedMs(1_000, 910_000, 0, 10_000)).toBe(9_000);
+    // The same with 2 s of an earlier pause.
+    expect(captureElapsedMs(1_000, 910_000, 2_000, 10_000)).toBe(7_000);
   });
 });

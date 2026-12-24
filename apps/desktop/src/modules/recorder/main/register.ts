@@ -110,6 +110,7 @@ export function register(host: ModuleHostSurface): void {
       storage,
       tags,
       limitBytes: MAX_RECORDING_BYTES,
+      limitMs: MAX_RECORDING_DURATION_MS,
       // The store's own caps, sent rather than restated in the page: they are
       // its columns' CHECKs, and a form with a second copy of „200 characters"
       // would refuse text the store would have taken.

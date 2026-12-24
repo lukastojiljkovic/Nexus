@@ -191,6 +191,13 @@ dependency updates since 3.0.0.
   a pause, a change of its price, name or note wrote a payment for every month in
   between. Now only a change of its start date or of the days it falls on moves
   the next payment.
+- **A recording longer than the automatic lock was lost**, and so was one that
+  was running when Nexus was locked or closed. While the Recorder records, Nexus
+  does not lock itself; locking or closing it ends the recording and saves it
+  first. One that reached the largest size or length Nexus can store, or whose
+  microphone or camera was unplugged, was lost too; it now ends there and is
+  saved. One that cannot be saved, for example because the disk is full, is kept
+  until Nexus closes, and a message offers to try again.
 - **Two texts promised more than Nexus does.** An automatic backup has no private
   notes in it, and the transactions of a deleted account stay in the ledger.
 

@@ -36,6 +36,7 @@ import {
   matchesQuery,
   splitTags,
 } from "./entries.js";
+import { followStoredCaptures } from "./storeCapture.js";
 import "./recorder.css";
 
 /**
@@ -100,6 +101,8 @@ export default function RecorderPage({ profileId }: ModulePageProps) {
   useEffect(() => {
     void refresh();
   }, [refresh]);
+
+  useEffect(() => followStoredCaptures(profileId, adopt), [adopt, profileId]);
 
   /** Runs one mutation: clears the previous refusal, performs it, adopts main's answer. */
   const run = useCallback(
@@ -192,9 +195,9 @@ export default function RecorderPage({ profileId }: ModulePageProps) {
       <CaptureSection
         profileId={profileId}
         limitBytes={view.limitBytes}
+        limitMs={view.limitMs}
         countdown={view.settings.countdown}
         startRef={captureStartRef}
-        onSaved={adopt}
       />
 
       {!empty && (

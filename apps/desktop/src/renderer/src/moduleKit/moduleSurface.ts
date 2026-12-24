@@ -46,6 +46,15 @@ export { openExternal } from "../links.js";
 // place to show asks the shell through this one event, and does not switch pages.
 export { openAppLocation } from "../../../modules/assistant/renderer/location.js";
 
+// --- What outlives a module's page -------------------------------------------
+//
+// Locking and closing take the page and the database with it. A module that
+// records registers what it is recording, so that both wait until it is saved;
+// a write that failed goes to the shell, which says so on every page and can
+// send it again.
+export { registerOpenRecording } from "../openEditors.js";
+export { reportUnsavedExit, type UnsavedExitReport } from "../unsavedExits.js";
+
 // --- What a module needs to DRAW a value (ADR-090) ---------------------------
 //
 // The app has exactly one function that turns minor units into money, and a

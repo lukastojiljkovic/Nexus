@@ -100,7 +100,12 @@ import {
   TasksPage,
   ToolsPage,
 } from "./routes.js";
-import { answerEditorFlushRequests, flushOpenEditors } from "./openEditors.js";
+import {
+  answerEditorFlushRequests,
+  flushBeforeExit,
+  flushOpenEditors,
+  recordingRuns,
+} from "./openEditors.js";
 import { PRIV_LOCKED_EVENT, PRIV_MOVED_EVENT } from "./privEvents.js";
 import { formatArchiveInstant } from "./timeFormat.js";
 import { NotificationCenter } from "./NotificationCenter.js";
@@ -587,8 +592,9 @@ export function App() {
 
   /** The sidebar's manual Zaključaj action, and the idle auto-lock's own trigger. */
   async function handleLock(): Promise<void> {
-    // DC-149: the lock closes the database the open editors write through.
-    await flushOpenEditors();
+    // DC-149: the lock closes the database the open editors write through, and
+    // the one a recording is saved into.
+    await flushBeforeExit();
     try {
       await window.nexus.lock();
     } catch (error) {
@@ -633,7 +639,12 @@ export function App() {
     let throttleTimeout: ReturnType<typeof setTimeout> | undefined;
 
     function scheduleLock(): void {
-      lockTimeout = setTimeout(() => void handleLock(), autoLockMinutes * 60_000);
+      lockTimeout = setTimeout(() => {
+        // A lecture is recorded with nobody at the keyboard: the lock waits for
+        // the next round, and comes once the recording is over or paused.
+        if (recordingRuns()) scheduleLock();
+        else void handleLock();
+      }, autoLockMinutes * 60_000);
     }
 
     function resetTimer(): void {

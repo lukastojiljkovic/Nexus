@@ -907,15 +907,17 @@ const api: NexusApi = {
     // re-validated here rather than trusted: anything that is not a positive
     // safe integer is not a request main made, and is dropped.
     const handler = (_event: unknown, payload: unknown): void => {
-      const requestId = (payload as { requestId?: unknown } | null)?.requestId;
+      const request = payload as { requestId?: unknown; closing?: unknown } | null;
+      const requestId = request?.requestId;
       if (typeof requestId === "number" && Number.isSafeInteger(requestId) && requestId >= 1) {
-        listener(requestId);
+        listener(requestId, request?.closing === true);
       }
     };
     ipcRenderer.on(IpcChannel.editorsFlushRequested, handler);
     return () => ipcRenderer.removeListener(IpcChannel.editorsFlushRequested, handler);
   },
-  editorsFlushed: (requestId) => ipcRenderer.invoke(IpcChannel.editorsFlushed, { requestId }),
+  editorsFlushed: (requestId, saving) =>
+    ipcRenderer.invoke(IpcChannel.editorsFlushed, { requestId, saving }),
   // Sync. One-line shims like every other method here: the whole protocol — the
   // derivations, both sign-ins, the step-up, the mint or the recovery unwrap,
   // and the byte-for-byte readback — happens in main, and what crosses this

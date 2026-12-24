@@ -973,7 +973,8 @@ export const IpcChannel = {
   //
   // The answer is honoured in ANY auth state, because all it does is resolve a
   // promise main is already holding; it opens nothing and reads nothing. And
-  // main never waits past `EDITOR_FLUSH_GRACE_MS` for it.
+  // main never waits past `EDITOR_FLUSH_GRACE_MS` for it, or, once the renderer
+  // says that it is storing a recording, longer (`main/editorFlush.ts`).
   editorsFlushRequested: "editors:flush-requested",
   editorsFlushed: "editors:flushed",
   // Sync (the cloud half). The smallness is the design — no count here, because
@@ -1108,6 +1109,14 @@ export type IpcChannel = (typeof IpcChannel)[keyof typeof IpcChannel];
  * for one IPC write, sealing a private note included, on a loaded machine.
  */
 export const EDITOR_FLUSH_GRACE_MS = 1_500;
+
+/**
+ * The longest an exit that closes the database waits for a recording it ended to
+ * be stored. A recording can be up to `MAX_RECORDING_BYTES` (512 MB), and it is
+ * nowhere but in memory until it is stored, so it gets far longer than an
+ * editor's last edit; bounded all the same, for the reason above.
+ */
+export const RECORDING_SAVE_GRACE_MS = 30_000;
 
 /**
  * The local account's session state (ADR-018): `"uninitialized"` (no account
@@ -10928,10 +10937,10 @@ export interface NexusApi {
   onWindowStateChanged(listener: (state: WindowState) => void): () => void;
   /** Zoom or full screen for the calling window. The resulting state arrives through `onWindowStateChanged`, never as a reply — one path, so the strip can never disagree with itself. */
   windowView(command: WindowViewCommand): Promise<void>;
-  /** Subscribes to main asking for what the open editors owe, pushed before an exit main starts itself: the private section's idle lock, lock-on-minimize, closing the window (DC-149). Answer with {@link NexusApi.editorsFlushed}. Returns an unsubscribe function. */
-  onEditorsFlushRequested(listener: (requestId: number) => void): () => void;
-  /** Answers one {@link NexusApi.onEditorsFlushRequested} request, once every open editor's write has answered. */
-  editorsFlushed(requestId: number): Promise<void>;
+  /** Subscribes to main asking for what the open editors owe, pushed before an exit main starts itself: the private section's idle lock, lock-on-minimize, closing the window (DC-149). `closing` is true for the last one only, which also ends a recording. Answer with {@link NexusApi.editorsFlushed}. Returns an unsubscribe function. */
+  onEditorsFlushRequested(listener: (requestId: number, closing: boolean) => void): () => void;
+  /** Answers one {@link NexusApi.onEditorsFlushRequested} request, once every open editor's write has answered. With `saving` it is not the answer yet: a recording is being stored, and main waits longer for the one without it. */
+  editorsFlushed(requestId: number, saving: boolean): Promise<void>;
   /** Whether cloud is on for this launch, whether this build has a project, and which account this computer belongs to. Answers while locked. */
   syncStatus(): Promise<SyncStatusView>;
   /** Writes the cloud switch and answers with the whole status. Takes effect on the NEXT launch — `cloudRestartRequired` comes back true in both directions, and the settings card says so. */
