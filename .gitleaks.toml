@@ -129,4 +129,10 @@ regexes = [
   # session that fetched it. Named literally, so a real key in that file is
   # still a finding.
   '''^ELUTvGegwq3zxC8HskTMl4UcXMYZC6h9WN49EVJAld4$''',
+
+  # MADE-UP PASSPHRASES OF TWO TESTS. `privRecovery.test.ts` and
+  # `recoveryForms.test.ts` in apps/desktop open a throwaway private section with
+  # these three, created by the test and gone with it. They are flagged because the
+  # constants say PASSWORD. Named literally, so any other value there is a finding.
+  '''^Privatno-2026(-lozinka|-nova)?$''',
 ]
