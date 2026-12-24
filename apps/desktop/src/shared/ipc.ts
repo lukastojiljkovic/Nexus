@@ -908,6 +908,10 @@ export const IpcChannel = {
   // through the NORMAL note-creation path, so triggers index the result.
   privMoveIn: "priv:move-in",
   privMoveOut: "priv:move-out",
+  // Two facts from the page and never a text: something was copied out of the
+  // section, and the person wants it to stay on the clipboard.
+  privClipboardCopied: "priv:clipboard-copied",
+  privClipboardKeep: "priv:clipboard-keep",
   // In-app file preview (DOC / ADR-064). ONE pair of channels across the three
   // public attachment surfaces (notes, tasks, subject materials) rather than a
   // per-module trio, because the request is the same everywhere: the module
@@ -7008,6 +7012,9 @@ export const PRIV_PLAINTEXT_MAX_BYTES = 2_097_152;
 export const PRIV_ATTACHMENT_MAX_BYTES = 104_857_600; // 100 MB
 export const PRIV_ATTACHMENTS_MAX_COUNT = 50;
 
+/** How long text copied out of the private section stays on the clipboard (`main/privClipboard.ts`). The page's notice names this time. */
+export const PRIV_CLIPBOARD_CLEAR_MS = 30_000;
+
 /**
  * The private section's whole visible state (`priv:status`). While `setUp` is
  * false the lock preferences report the defaults a fresh setup would write
@@ -10835,6 +10842,13 @@ export interface NexusApi {
   privReopen(profileId: string, input: PrivReopenInput): Promise<PrivReopenResult>;
   /** Drops the held PRIV DEK immediately — the renderer's panic path, and what every app lock also does on its own. */
   privLock(): Promise<void>;
+  /**
+   * Text was copied or cut in the section: main takes it off the clipboard after `PRIV_CLIPBOARD_CLEAR_MS`, or when the program ends, if it is
+   * still there. False when the clipboard did not show it, so that it stays until the person copies something else.
+   */
+  privClipboardCopied(): Promise<boolean>;
+  /** The person keeps the copied text on the clipboard. */
+  privClipboardKeep(): Promise<void>;
   /** The unlocked section's notes, newest-touched first, each title freshly decrypted; a row that fails to open arrives as a named unreadable entry. */
   privList(profileId: string): Promise<PrivNoteListEntry[]>;
   /** One note's decrypted envelope. Only while unlocked. */

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import type { Dispatch, FormEvent, SetStateAction } from "react";
+import type { ClipboardEvent, Dispatch, FormEvent, SetStateAction } from "react";
 import * as Y from "yjs";
 import {
   AsyncSurface,
@@ -14,8 +14,14 @@ import {
   Toast,
   type AsyncState,
 } from "@nexus/ui";
-import type { PrivCodeLossAnswer, PrivNoteListEntry, PrivStatus } from "../../shared/ipc.js";
+import {
+  PRIV_CLIPBOARD_CLEAR_MS,
+  type PrivCodeLossAnswer,
+  type PrivNoteListEntry,
+  type PrivStatus,
+} from "../../shared/ipc.js";
 import { authErrorMessage, formatCountdown, passcodeMeetsPolicy } from "./AuthGate.js";
+import { type PrivateCopyWatch, watchPrivateCopies } from "./privClipboard.js";
 import { answerTo, askedAfter, asksForCode, NOT_ASKED, PresentCodeField } from "./privCodeLoss.js";
 import { codeFormProblem, lockFace, reopenErrorMessage } from "./privReopenForm.js";
 import { dateTimeFormat } from "./intl.js";
@@ -43,9 +49,6 @@ import { PRIV_LOCKED_EVENT, crossPrivateLine } from "./privEvents.js";
  * worst a race can produce is an error line and an immediate flip to the
  * lock screen.
  */
-
-/** How long the clipboard guard waits before its best-effort clear (PRIV-012) — stated in the notice copy. */
-const CLIPBOARD_CLEAR_MS = 30_000;
 
 /** Note-list date, `NotesPage`'s own compact recipe, in the active locale. */
 function formatNoteDate(iso: string): string {
@@ -764,7 +767,7 @@ interface PrivSectionProps {
   onRecheck: () => void;
 }
 
-function PrivSection({ profileId, onStatusChange, onRecheck }: PrivSectionProps) {
+export function PrivSection({ profileId, onStatusChange, onRecheck }: PrivSectionProps) {
   const s = strings.priv.section;
   const [entries, setEntries] = useState<PrivNoteListEntry[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -776,9 +779,9 @@ function PrivSection({ profileId, onStatusChange, onRecheck }: PrivSectionProps)
   const [pendingMoveOut, setPendingMoveOut] = useState<PrivNoteListEntry | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [dialogBusy, setDialogBusy] = useState(false);
-  // The clipboard guard's armed timer + its visible notice (PRIV-012).
-  const [clipboardArmed, setClipboardArmed] = useState(false);
-  const clipboardTimerRef = useRef<number | null>(null);
+  // The notice that says whether what was copied leaves the clipboard again (PRIV-012), up for as long as main waits.
+  const [copyNotice, setCopyNotice] = useState<"clears" | "stays" | null>(null);
+  const copyNoticeTimer = useRef<number | null>(null);
 
   const loadEntries = useCallback(async () => {
     try {
@@ -900,36 +903,41 @@ function PrivSection({ profileId, onStatusChange, onRecheck }: PrivSectionProps)
   }
 
   /**
-   * The best-effort clipboard guard (PRIV-012): every copy inside the section
-   * arms one 30-second clear, replacing any previous arm. The clear runs only
-   * with the document focused — `writeText` would reject otherwise, and a
-   * clipboard the user has since filled elsewhere is theirs, but a focused
-   * clear of OUR 30-second-old copy is the promise the notice makes.
+   * Every copy or cut that takes text of the section along is reported to main,
+   * which takes it off the clipboard again (PRIV-012, `main/privClipboard.ts`); a
+   * page may not write there without a press. The notice belongs to this page
+   * alone: leaving it, or locking the section, changes nothing about the clearing.
    */
-  const onSectionCopy = useCallback(() => {
-    if (clipboardTimerRef.current !== null) window.clearTimeout(clipboardTimerRef.current);
-    setClipboardArmed(true);
-    clipboardTimerRef.current = window.setTimeout(() => {
-      clipboardTimerRef.current = null;
-      setClipboardArmed(false);
-      if (!document.hasFocus()) return;
-      navigator.clipboard.writeText("").catch(() => {
-        // Best-effort by design — the notice's own copy says so.
-      });
-    }, CLIPBOARD_CLEAR_MS);
+  const onPrivateCopy = useCallback(async () => {
+    const clears = await window.nexus.privClipboardCopied().catch((error: unknown) => {
+      console.error("Nexus: the copied text will not be cleared from the clipboard:", error);
+      return false;
+    });
+    if (copyNoticeTimer.current !== null) window.clearTimeout(copyNoticeTimer.current);
+    setCopyNotice(clears ? "clears" : "stays");
+    copyNoticeTimer.current = window.setTimeout(() => setCopyNotice(null), PRIV_CLIPBOARD_CLEAR_MS);
   }, []);
 
-  const cancelClipboardClear = useCallback(() => {
-    if (clipboardTimerRef.current !== null) {
-      window.clearTimeout(clipboardTimerRef.current);
-      clipboardTimerRef.current = null;
-    }
-    setClipboardArmed(false);
+  const section = useRef<HTMLDivElement>(null);
+  const copies = useRef<PrivateCopyWatch | null>(null);
+  useEffect(() => {
+    if (section.current === null) return;
+    const watch = watchPrivateCopies(document, section.current, () => void onPrivateCopy());
+    copies.current = watch;
+    return watch.stop;
+  }, [onPrivateCopy]);
+  const throughSection = (event: ClipboardEvent): void => copies.current?.through(event.nativeEvent);
+
+  const keepOnClipboard = useCallback(() => {
+    void window.nexus.privClipboardKeep().then(
+      () => setCopyNotice(null),
+      (error: unknown) => console.error("Nexus: the clipboard is cleared all the same:", error),
+    );
   }, []);
 
   useEffect(
     () => () => {
-      if (clipboardTimerRef.current !== null) window.clearTimeout(clipboardTimerRef.current);
+      if (copyNoticeTimer.current !== null) window.clearTimeout(copyNoticeTimer.current);
     },
     [],
   );
@@ -951,7 +959,7 @@ function PrivSection({ profileId, onStatusChange, onRecheck }: PrivSectionProps)
       : { status: "ready", data: visible };
 
   return (
-    <div className="priv" onCopy={onSectionCopy}>
+    <div className="priv" ref={section} onCopy={throughSection} onCut={throughSection}>
       <PageHeader
         title={moduleName("priv")}
         sigil="priv"
@@ -991,12 +999,16 @@ function PrivSection({ profileId, onStatusChange, onRecheck }: PrivSectionProps)
       </p>
 
       {/* Dismissing hides the offer only: the clear stays armed, as the notice says. */}
-      {clipboardArmed && (
+      {copyNotice !== null && (
         <Toast
-          message={strings.priv.clipboard.notice}
-          undo={{ label: strings.priv.clipboard.cancel, onUndo: cancelClipboardClear }}
+          message={copyNotice === "clears" ? strings.priv.clipboard.notice : strings.priv.clipboard.noticeStays}
+          undo={
+            copyNotice === "clears"
+              ? { label: strings.priv.clipboard.cancel, onUndo: keepOnClipboard }
+              : undefined
+          }
           dismissLabel={strings.priv.clipboard.dismiss}
-          onDismiss={() => setClipboardArmed(false)}
+          onDismiss={() => setCopyNotice(null)}
         />
       )}
 

@@ -5,6 +5,7 @@
 // It takes the app out of the dmg the way a person does and asks this of it:
 //   signature  `codesign --verify --deep --strict` accepts the app
 //   start      the app opens and draws its first screen
+//   copy       "Copy" puts the recovery code on the clipboard or says that it failed, and text copied in Private leaves it again
 //   quit       it ends when its window is closed, and on Cmd+Q
 //   restart    its own restart leaves one new copy, with the account closed
 //   menu       its menu bar offers no reload and no developer tools, and their shortcuts do nothing
@@ -90,12 +91,11 @@ function must(command, args, options) {
   return r.output;
 }
 
-/** Presses keys as the keyboard does, with the program in front. */
-function press(program, key, modifiers) {
-  const [pid] = program.pids();
-  must("osascript", ["-e", `tell application "System Events" to set frontmost of (first process whose unix id is ${pid}) to true`]);
-  must("osascript", ["-e", `tell application "System Events" to keystroke "${key}" using {${modifiers}}`]);
-}
+/** The system's clipboard, past the program. */
+const clipboard = {
+  read: () => must("pbpaste", []),
+  write: (text) => must("pbcopy", [], { input: text }),
+};
 
 /** Presses "Deny" in every Keychain question that comes. Answers how many came; the program waits until they are answered. */
 async function denyKeychain() {
@@ -139,6 +139,11 @@ async function openAccount(program) {
   if (refused !== null) throw new Error(`the account did not open: ${refused}`);
 }
 
+/** Closes the program's window with its own button's call. The page may go before it answers. */
+function closeWindow(program) {
+  return program.page("void window.nexus.windowClose()").catch(() => {});
+}
+
 /** The dmg's app, copied into a folder of its own as dragging it out of the window does. */
 function takeOut(dmg, work) {
   const volume = join(work, "volume");
@@ -155,7 +160,7 @@ function takeOut(dmg, work) {
 }
 
 /** The app under check: starting it, talking to its page, ending it. */
-class Program {
+export class Program {
   constructor(app) {
     this.app = app;
     this.client = null;
@@ -198,6 +203,35 @@ class Program {
   /** Runs a function body in the window's page and answers what it returns. */
   page(body) {
     return this.client.evaluate(`(async () => { ${body} })()`);
+  }
+
+  /** Brings the program to the front; a page without the focus may not write to the clipboard. */
+  front() {
+    must("osascript", ["-e", `tell application "System Events" to set frontmost of (first process whose unix id is ${this.pids()[0]}) to true`]);
+  }
+
+  /** Presses keys as the keyboard does, with the program in front. */
+  press(key, modifiers) {
+    this.front();
+    must("osascript", ["-e", `tell application "System Events" to keystroke "${key}" using {${modifiers}}`]);
+  }
+
+  /** Presses the mouse on the middle of an element, given as a page expression, as a person does. */
+  async pressOn(element) {
+    this.front();
+    const [x, y] = await this.page(`
+      const it = ${element};
+      it.scrollIntoView({ block: "center" });
+      await new Promise((ok) => setTimeout(ok, 500));
+      const { left, top, width, height } = it.getBoundingClientRect();
+      return [left + width / 2, top + height / 2]`);
+    for (const type of ["mousePressed", "mouseReleased"]) await this.client.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+  }
+
+  /** Types a text into a field, given as a page expression. */
+  async type(field, text) {
+    await this.page(`${field}.focus()`);
+    await this.client.send("Input.insertText", { text });
   }
 
   /** Loads the page again, for what it reads only when it starts: an account opened from here, for one. */
@@ -260,9 +294,18 @@ async function connect(target) {
   if (!opened) return null;
   let id = 0;
   const waiting = new Map();
+  // Without this a question to a program that has ended would leave nothing for Node to wait for, and the check would stop in its middle.
+  const gone = { error: { message: "the program is gone" } };
+  let closed = false;
+  socket.addEventListener("close", () => {
+    closed = true;
+    for (const answer of waiting.values()) answer(gone);
+    waiting.clear();
+  });
   const send = async (method, params) => {
     const { result, error } = await Promise.race([
       new Promise((ok) => {
+        if (closed) return ok(gone);
         id += 1;
         waiting.set(id, ok);
         socket.send(JSON.stringify({ id, method, params }));
@@ -303,11 +346,80 @@ export const PARTS = {
     return drawn ? [] : [`the first screen did not appear, the window says: ${await program.page("return document.body.innerText.slice(0, 200)")}`];
   },
 
+  async copy({ program, clipboard }) {
+    const problems = [];
+    // The first account, made by hand: its recovery code is shown once, and only on the screen that follows.
+    await program.open();
+    await program.page(`await window.nexus.setNetworkMode("offline")`);
+    await program.reload();
+    const fields = `document.querySelectorAll(".auth__form .nx-textfield__input")`;
+    if (!(await program.until(`${fields}.length === 3`))) return ["the form for the first account did not appear, so this part says nothing"];
+    for (const [i, text] of ["Check", PASSCODE, PASSCODE].entries()) await program.type(`${fields}[${i}]`, text);
+    await program.pressOn(`document.querySelector('.auth__form button[type="submit"]')`);
+    if (!(await program.until(`document.querySelector(".auth__code") !== null`))) return ["no recovery code appeared, so this part says nothing"];
+
+    const button = `document.querySelector(".auth__recovery-kit button")`;
+    await program.page(`navigator.clipboard.writeText = () => Promise.reject(new DOMException("refused by the check", "NotAllowedError"))`);
+    await program.pressOn(button);
+    if (!(await program.until(`document.querySelector('.auth__recovery-kit [role="alert"]') !== null`, 5))) problems.push("a recovery code that could not be copied: nothing says so");
+    await program.page("delete navigator.clipboard.writeText");
+    clipboard.write("from before");
+    await program.pressOn(button);
+    await sleep(1000);
+    if (clipboard.read() !== (await program.page(`return document.querySelector(".auth__code").textContent`))) problems.push(`"Copy" did not put the recovery code on the clipboard`);
+
+    await program.page(`
+      const [profile] = await window.nexus.listProfiles();
+      const made = await window.nexus.privSetup(profile.id, "Check-2026-private", false, false, null);
+      if (!made.ok) throw new Error(made.reason)`);
+    await program.reload();
+    const field = `document.querySelector(".priv .nx-textfield__input")`;
+    await program.show("priv", ".priv .nx-textfield__input");
+    const text = "copied in Private";
+    await program.type(field, text);
+    const copyIt = async () => {
+      clipboard.write("from before");
+      program.front();
+      await program.page(`${field}.focus(); ${field}.select()`);
+      program.press("c", "command down");
+      await sleep(1000);
+      if (clipboard.read() !== text) throw new Error([...problems, "Cmd+C in Private copied nothing, so the rest of this part says nothing"].join("; "));
+    };
+    await copyIt();
+    await sleep(35_000);
+    if (clipboard.read() === text) problems.push("text copied in Private is still on the clipboard after 35 seconds");
+
+    // With the whole page selected the copy starts in the sidebar, and takes what stands in Private along.
+    clipboard.write("from before");
+    await program.page("document.activeElement.blur()");
+    program.press("a", "command down");
+    program.press("c", "command down");
+    await sleep(1000);
+    if (!clipboard.read().includes(text)) throw new Error([...problems, "Cmd+A and Cmd+C took nothing of Private along, so the rest of this part says nothing"].join("; "));
+    await sleep(35_000);
+    if (clipboard.read().includes(text)) problems.push("text of Private that was copied with the whole page is still on the clipboard after 35 seconds");
+
+    // Another program's text, after a copy in Private and a cut that takes nothing: the page's own words cannot be cut out.
+    await copyIt();
+    clipboard.write("from elsewhere");
+    await program.page(`document.activeElement.blur(); getSelection().selectAllChildren(document.querySelector(".priv__no-chart"))`);
+    program.press("x", "command down");
+    await sleep(35_000);
+    if (clipboard.read() !== "from elsewhere") problems.push("what was copied elsewhere after it is gone too");
+
+    await copyIt();
+    // The page holds its window back, so that the program is still there when the clipboard is read. On Linux a program takes its text along when it ends.
+    await program.page(`addEventListener("beforeunload", (event) => event.preventDefault())`);
+    await closeWindow(program);
+    await sleep(5000);
+    if (program.pids().length === 0) problems.push("the program ended although its page held the window, so nothing is known about the clipboard at its end");
+    else if (clipboard.read() === text) problems.push("text copied in Private is still on the clipboard when the program ends");
+    return problems;
+  },
+
   async quit({ program }) {
     const problems = [];
-    // The page may go before it answers.
-    const close = () => program.page("void window.nexus.windowClose()").catch(() => {});
-    for (const [how, leave] of [["its window was closed", close], ["Cmd+Q", () => press(program, "q", "command down")]]) {
+    for (const [how, leave] of [["its window was closed", () => closeWindow(program)], ["Cmd+Q", () => program.press("q", "command down")]]) {
       await openAccount(program);
       await leave();
       if (!(await program.ended(20))) problems.push(`the program still runs 20 seconds after ${how}`);
@@ -336,12 +448,12 @@ export const PARTS = {
     if (names.length === 0) return ["the menu bar could not be read"];
     const problems = unwantedItems(names).map((name) => `the menu bar has "${name}"`);
     await program.page(`window.keysSeen = []; window.addEventListener("keydown", (e) => window.keysSeen.push(e.key.toLowerCase()), true)`);
-    press(program, "r", "command down");
+    program.press("r", "command down");
     await sleep(3000);
     const seen = await program.page("return window.keysSeen ?? null");
     if (seen === null) problems.push("Cmd+R loads the page again");
     else if (!seen.includes("r")) problems.push("Cmd+R did not reach the page, so this part says nothing");
-    press(program, "i", "command down, option down");
+    program.press("i", "command down, option down");
     await sleep(3000);
     if ((await targets()).some((t) => t.url.startsWith("devtools:"))) problems.push("Cmd+Option+I opens the developer tools");
     return problems;
@@ -425,7 +537,7 @@ async function main() {
     console.log(`\n--- ${part}`);
     let problems;
     try {
-      problems = await check({ app, program, work });
+      problems = await check({ app, program, clipboard });
     } catch (error) {
       problems = [String(error?.message ?? error)];
     }

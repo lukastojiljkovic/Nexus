@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import { Button, Checkbox, Notice, TextField } from "@nexus/ui";
 import type { SyncActivityView, SyncEnableProblem, SyncStatusView } from "../../shared/ipc.js";
 import { ConfirmDialog } from "./ConfirmDialog.js";
+import { CopyCode } from "./CopyCode.js";
 import { labelClass } from "./settingsSearch.js";
 import { fill, strings } from "./strings.js";
 import { syncCardState } from "./syncCardState.js";
@@ -75,7 +76,6 @@ export function SyncSection({ hits }: SyncSectionProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [recoveryCode, setRecoveryCode] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   const [confirmedCode, setConfirmedCode] = useState(false);
   const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
 
@@ -294,19 +294,7 @@ export function SyncSection({ hits }: SyncSectionProps) {
         <h3 className="nx-eyebrow set__module-group-title">{s.recoveryTitle}</h3>
         <p className="nx-hint">{s.recoveryIntro}</p>
         <pre className="auth__code">{card.code}</pre>
-        <Button
-          size="sm"
-          onClick={() => {
-            void navigator.clipboard
-              .writeText(card.code)
-              .then(() => setCopied(true))
-              .catch((copyError: unknown) => {
-                console.error("Nexus: failed to copy the sync recovery code:", copyError);
-              });
-          }}
-        >
-          {copied ? strings.auth.recoveryKit.copied : strings.auth.recoveryKit.copy}
-        </Button>
+        <CopyCode code={card.code} />
         <Checkbox checked={confirmedCode} onChange={(event) => setConfirmedCode(event.target.checked)}>
           {strings.auth.recoveryKit.confirmCheckbox}
         </Checkbox>
@@ -316,7 +304,6 @@ export function SyncSection({ hits }: SyncSectionProps) {
           onClick={() => {
             setRecoveryCode(null);
             setConfirmedCode(false);
-            setCopied(false);
           }}
         >
           {s.recoveryDone}

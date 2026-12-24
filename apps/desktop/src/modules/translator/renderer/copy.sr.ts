@@ -90,6 +90,7 @@ export const sr = {
     progress: "{translated} od {total} rečenica",
     copy: "Kopiraj",
     copied: "Kopirano",
+    copyFailed: "Nije kopirano",
     script: "Pismo",
     latin: "Latinica",
     cyrillic: "Ćirilica",

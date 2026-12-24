@@ -3,6 +3,7 @@ import type { Dispatch, FormEvent, SetStateAction } from "react";
 import { Button, Card, Checkbox, ListRow, StarField, TextField } from "@nexus/ui";
 import { MAX_ACCOUNT_LABEL_LENGTH, PASSCODE_MIN_LENGTH } from "../../shared/ipc.js";
 import type { AccountSummary, AuthErrorReason, AuthStatus } from "../../shared/ipc.js";
+import { CopyCode } from "./CopyCode.js";
 import { strings } from "./strings.js";
 
 /**
@@ -120,23 +121,11 @@ interface RecoveryKitPanelProps {
  */
 export function RecoveryKitCode({ code, onContinue }: RecoveryKitPanelProps) {
   const [confirmed, setConfirmed] = useState(false);
-  const [copied, setCopied] = useState(false);
-
-  async function copy(): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-    } catch (error) {
-      console.error("Nexus: failed to copy the recovery code:", error);
-    }
-  }
 
   return (
     <>
       <pre className="auth__code">{code}</pre>
-      <Button size="sm" onClick={() => void copy()}>
-        {copied ? strings.auth.recoveryKit.copied : strings.auth.recoveryKit.copy}
-      </Button>
+      <CopyCode code={code} />
       <Checkbox checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)}>
         {strings.auth.recoveryKit.confirmCheckbox}
       </Checkbox>

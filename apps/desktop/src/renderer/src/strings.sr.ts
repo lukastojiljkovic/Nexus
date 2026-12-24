@@ -341,6 +341,7 @@ export const sr = {
         "Ovaj kod se prikazuje samo jednom. Zapiši ga i sačuvaj odvojeno od računara — ako ikada zaboraviš pristupni kod, ovo je jedini način da ponovo uđeš u svoje podatke.",
       copy: "Kopiraj",
       copied: "Kopirano",
+      copyFailed: "Kod nije kopiran. Klikni na njega da se označi i kopiraj ga tastaturom, ili ga prepiši.",
       // Gender-neutral by construction: Serbian past participles agree with the
       // speaker, and "Zapisao sam" would address only half the users.
       confirmCheckbox: "Kod je zapisan i sačuvan",
@@ -2185,13 +2186,13 @@ export const sr = {
       },
     },
     /**
-     * The best-effort clipboard guard (PRIV-012): copying inside the section
-     * offers a 30-second auto-clear. Honest about its own reach — clearing
-     * needs the app focused at that moment, and another copy elsewhere
-     * replaces the content anyway.
+     * After a copy or a cut inside the section (PRIV-012): main takes that text
+     * off the clipboard after 30 seconds, and leaves anything copied since.
      */
     clipboard: {
-      notice: "Kopirano — klipbord se briše za 30 s ako je Nexus tada u prvom planu.",
+      notice: "Kopirano. Nexus briše ovaj tekst iz klipborda za 30 sekundi.",
+      /** When main could not read the clipboard, so it cannot tell this text from another program's. */
+      noticeStays: "Kopirano, ali Nexus ne može da obriše ovaj tekst iz klipborda. Kad ti tamo više ne treba, kopiraj nešto drugo.",
       cancel: "Zadrži u klipbordu",
       dismiss: "Zatvori",
     },

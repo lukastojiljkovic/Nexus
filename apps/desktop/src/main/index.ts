@@ -13,6 +13,7 @@ import { pathToFileURL } from "node:url";
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   Menu,
@@ -33,6 +34,8 @@ import { readFileBounded } from "./boundedRead.js";
 // near the bottom of this file. Why a rule about who may ask is its own file
 // rather than a line here: `scannerMedia.ts`'s own header.
 import { allows as allowsScannerMedia, appMediaOrigins } from "./scannerMedia.js";
+import { deferClose } from "./deferredClose.js";
+import { allowsOwnPage } from "./pagePermissions.js";
 // The LAB module's two Electron-shaped facts: the serial port picker, and the
 // save dialog its two file ops write through. The module's own `register.ts` is
 // electron-free so it stays testable, which is why the wiring is one call here
@@ -524,6 +527,7 @@ import {
   type AccountPasscodeCheck,
   type PrivDeps,
 } from "./priv.js";
+import { createPrivClipboard } from "./privClipboard.js";
 import { moveNoteToPrivate, movePrivateNoteOut, type PrivMoveDeps } from "./privMove.js";
 import { clearCopiesOfMovedNotes } from "./privMoveLeftovers.js";
 import {
@@ -7811,6 +7815,14 @@ const privBlobFiles: PrivDeps["privBlobs"] = {
   },
 };
 
+/** What was copied out of the private section and waits to leave the clipboard. It outlives a lock of the section and of the account. */
+const privClipboard = createPrivClipboard({
+  // Item by item: `getType` is overloaded, and only a call with a text type is known to answer a Blob.
+  read: async () =>
+    (await clipboard.read()).map((item) => ({ types: item.types, getType: (type) => item.getType(type) })),
+  clear: () => clipboard.clear(),
+});
+
 function privDeps(): PrivDeps {
   const session = requireDb();
   return {
@@ -12738,6 +12750,18 @@ function registerIpc(): void {
     await privCaptureAndLock(privDeps());
   });
 
+  // Both are allowed while locked as well: the text stays on the clipboard when
+  // the section closes, and neither channel says anything about what it is.
+  ipcMain.handle(IpcChannel.privClipboardCopied, (event): Promise<boolean> => {
+    assertTrustedSender(event);
+    return privClipboard.copied();
+  });
+
+  ipcMain.handle(IpcChannel.privClipboardKeep, (event): void => {
+    assertTrustedSender(event);
+    privClipboard.keep();
+  });
+
   ipcMain.handle(IpcChannel.privList, (event, payload): Promise<PrivNoteListEntry[]> => {
     assertTrustedSender(event);
     const profileId = asId(asRecord(payload).profileId, "profileId");
@@ -13442,30 +13466,32 @@ function createWindow(): BrowserWindow {
   // Closing the window is an exit, like a lock (DC-149, ADR-057): what it tears
   // down is the page whose editors still owe a debounced write, and then the
   // process that seals the private section's close capture. So the close is
-  // deferred exactly once, and in that order — first the open editors send what
-  // they owe, bounded by the grace, then the capture seals — and the `finally`
-  // closes the window whatever either did, so this can never strand a window
-  // open. `closing` makes the second pass unconditional. Locked (`db === null`)
-  // means no editor is open and nothing is owed. Electron emits the window's
+  // put off (`deferredClose.ts`), and in that order — first the open editors send
+  // what they owe, bounded by the grace, then the capture seals — and the window
+  // closes whatever either did. Locked (`db === null`)
+  // means no editor is open and nothing is owed by one; text copied out of the
+  // private section may still be on the clipboard, and nothing would take it off
+  // after the program has ended, so it goes last. Electron emits the window's
   // `close` BEFORE the page's `beforeunload`, which is why main can ask first,
   // and why the editors no longer carry a `beforeunload` flush of their own.
-  let closing = false;
-  win.on("close", (event) => {
-    if (closing || db === null) return;
-    closing = true;
-    event.preventDefault();
-    void editorFlush
-      .request()
-      .then(() =>
-        db !== null && privHasPendingCaptures() ? privCaptureAndLock(privDeps()) : undefined,
-      )
-      .catch((error: unknown) => {
-        console.error("Failed to seal closing private-note versions on window close:", error);
-      })
-      .finally(() => {
+  win.on(
+    "close",
+    deferClose({
+      owes: () => db !== null || privClipboard.owes(),
+      work: async () => {
+        try {
+          if (db !== null) await editorFlush.request();
+          if (db !== null && privHasPendingCaptures()) await privCaptureAndLock(privDeps());
+        } catch (error) {
+          console.error("Failed to seal closing private-note versions on window close:", error);
+        }
+        await privClipboard.settle();
+      },
+      close: () => {
         if (!win.isDestroyed()) win.close();
-      });
-  });
+      },
+    }),
+  );
 
   // The program ends with its main window (`window-all-closed` below), and an
   // open PDF preview must not keep it: it would stay with the account open and
@@ -14816,8 +14842,10 @@ app.whenReady().then(async () => {
   // this app's own page only), and the SCANNER the camera
   // (`main/scannerMedia.ts`: `media`, video only, this app's own origin only).
   // The LAB opens a serial port (`modules/lab/main/serialPermission.ts`:
-  // `serial`, this app's own origin only). A request is allowed when ONE
-  // module's rule allows it; every other permission name still reaches
+  // `serial`, this app's own origin only). Every "Copy" button writes to the
+  // clipboard, right after a press and from the app's own page only
+  // (`main/pagePermissions.ts`); reading it is allowed to nobody. A request is
+  // allowed when ONE rule allows it; every other permission name still reaches
   // `callback(false)`.
   const devOrigin = devServerOrigin(process.env);
   const mediaOrigins = appMediaOrigins(process.env);
@@ -14827,7 +14855,16 @@ app.whenReady().then(async () => {
         assistantAllowsMicRequest(permission, details, devOrigin, Date.now()) ||
         signalsAllowsMicrophone(permission, details.requestingUrl, details, devOrigin) ||
         allowsScannerMedia(permission, contents.getURL(), details, mediaOrigins) ||
-        labAllowsSerial(permission, labAppOrigin(contents.getURL(), process.env), details),
+        labAllowsSerial(permission, labAppOrigin(contents.getURL(), process.env), details) ||
+        allowsOwnPage(
+          {
+            permission,
+            fromMainWindow: contents === mainWindow?.webContents,
+            isMainFrame: details.isMainFrame,
+            requestingUrl: details.requestingUrl,
+          },
+          devOrigin,
+        ),
     );
   });
   session.defaultSession.setPermissionCheckHandler(

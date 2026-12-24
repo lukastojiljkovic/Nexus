@@ -338,6 +338,7 @@ export const en = {
         "This code is shown only once. Write it down and keep it somewhere other than the computer — if you ever forget your passcode, this is the only way back into your data.",
       copy: "Copy",
       copied: "Copied",
+      copyFailed: "The code was not copied. Click it to select it and copy it with the keyboard, or write it down.",
       // Gender-neutral by construction: Serbian past participles agree with the
       // speaker, and "Zapisao sam" would address only half the users.
       confirmCheckbox: "The code is written down and kept safe",
@@ -2182,13 +2183,13 @@ export const en = {
       },
     },
     /**
-     * The best-effort clipboard guard (PRIV-012): copying inside the section
-     * offers a 30-second auto-clear. Honest about its own reach — clearing
-     * needs the app focused at that moment, and another copy elsewhere
-     * replaces the content anyway.
+     * After a copy or a cut inside the section (PRIV-012): main takes that text
+     * off the clipboard after 30 seconds, and leaves anything copied since.
      */
     clipboard: {
-      notice: "Copied — the clipboard is cleared after 30 s if Nexus is in the foreground then.",
+      notice: "Copied. Nexus clears this text from the clipboard after 30 seconds.",
+      /** When main could not read the clipboard, so it cannot tell this text from another program's. */
+      noticeStays: "Copied, but Nexus cannot clear this text from the clipboard. When you no longer need it there, copy something else.",
       cancel: "Keep on the clipboard",
       dismiss: "Dismiss",
     },

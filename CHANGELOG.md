@@ -97,6 +97,14 @@ dependency updates since 3.0.0.
 - **The scanner read a picture and then showed no text and "Average confidence:
   0%", on every system.** The page now gets the lines that the engine read, each
   with its confidence.
+- **Almost every "Copy" button did nothing, on every system**, the recovery code's
+  among them. They work now, and one that fails says so in the same place. Pages
+  still cannot read the clipboard, and only Nexus's own page can write to it.
+- **Text copied out of private notes stayed on the clipboard, although the notice
+  said that it would be cleared.** Nexus now clears it after 30 seconds, also from
+  the background or while locked, and at once when it closes. Whatever you copied
+  since then stays. If Nexus could not read the clipboard, it says that the text
+  stays there.
 - **Backups that named a deleted Culture venue or a removed pantry item could
   not be restored.** A visit or plan whose venue was deleted, or a shopping line
   whose pantry item was removed, kept its link in the backup, and restoring

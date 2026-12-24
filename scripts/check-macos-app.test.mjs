@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { mainProcesses, outcome, restarted, theOnlyDmg, unwantedItems } from "./check-macos-app.mjs";
+import { mainProcesses, outcome, Program, restarted, theOnlyDmg, unwantedItems } from "./check-macos-app.mjs";
 
 describe("outcome", () => {
   it("passes only when every part ran and every part passed", () => {
@@ -55,6 +55,32 @@ describe("unwantedItems", () => {
   it("finds the reloads and the developer tools of a default menu, and nothing in a plain one", () => {
     expect(unwantedItems(["Reload", "Force Reload", "Toggle Developer Tools", "Actual Size"])).toHaveLength(3);
     expect(unwantedItems(["About Nexus", "Quit Nexus", "Copy", "Zoom In", "Toggle Full Screen", "Minimize"])).toEqual([]);
+  });
+});
+
+describe("a question to the program's page", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is answered at once when the program goes away, before it or in the middle of it", async () => {
+    const sockets = [];
+    vi.stubGlobal("fetch", async () => ({ json: async () => [{ type: "page", url: "file:///app/index.html", webSocketDebuggerUrl: "ws://127.0.0.1" }] }));
+    vi.stubGlobal(
+      "WebSocket",
+      class extends EventTarget {
+        constructor() {
+          super();
+          sockets.push(this);
+          queueMicrotask(() => this.dispatchEvent(new Event("open")));
+        }
+        send() {}
+      },
+    );
+    const program = new Program("/tmp/check/Nexus.app");
+    await program.attach();
+    const asked = program.page("return 1");
+    sockets[0].dispatchEvent(new Event("close"));
+    await expect(asked).rejects.toThrow("the program is gone");
+    await expect(program.page("return 1")).rejects.toThrow("the program is gone");
   });
 });
 

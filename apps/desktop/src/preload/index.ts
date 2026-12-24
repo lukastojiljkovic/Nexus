@@ -857,6 +857,8 @@ const api: NexusApi = {
   privReopen: (profileId, input) =>
     ipcRenderer.invoke(IpcChannel.privReopen, { profileId, ...input }),
   privLock: () => ipcRenderer.invoke(IpcChannel.privLock),
+  privClipboardCopied: () => ipcRenderer.invoke(IpcChannel.privClipboardCopied),
+  privClipboardKeep: () => ipcRenderer.invoke(IpcChannel.privClipboardKeep),
   privList: (profileId) => ipcRenderer.invoke(IpcChannel.privList, { profileId }),
   privRead: (profileId, id) => ipcRenderer.invoke(IpcChannel.privRead, { profileId, id }),
   privWrite: (profileId, id, envelope) =>

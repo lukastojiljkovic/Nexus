@@ -119,6 +119,8 @@ export const proSr = {
     copy: "Kopiraj",
     /** Replaces „Kopiraj" for a moment after a copy. Past tense: it has happened. */
     copied: "Kopirano",
+    /** In the same place when the text did not reach the clipboard. */
+    copyFailed: "Nije kopirano",
     result: "Rezultat",
     input: "Ulaz",
     output: "Izlaz",

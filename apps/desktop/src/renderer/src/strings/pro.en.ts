@@ -122,6 +122,8 @@ export const proEn = {
     copy: "Copy",
     /** Replaces „Kopiraj" for a moment after a copy. Past tense: it has happened. */
     copied: "Copied",
+    /** In the same place when the text did not reach the clipboard. */
+    copyFailed: "Not copied",
     result: "Result",
     input: "Input",
     output: "Output",

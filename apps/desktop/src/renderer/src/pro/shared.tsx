@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { copyText, type CopyState } from "../copyText.js";
 import { fill, strings } from "../strings.js";
 import { useCopySuffix } from "../toolRisk.js";
 
@@ -271,18 +272,15 @@ export function ToolSelect<T extends string>({
 /**
  * Copies `value`, and says so.
  *
- * `navigator.clipboard` is the same API `AuthGate` and „Privatno" already use in
- * this renderer, so it is known to work here. A failure is swallowed on purpose:
- * the only way it fails is a permission the user withheld, and an error toast
- * for „you said no" is scolding. The label simply does not change to „Kopirano",
- * which is the honest report that nothing was copied.
+ * A copy that failed says so in the same place: a label that merely stays the same
+ * looks like a press that did not land, and the figure pasted next is an old one.
  *
  * The timer is cleared on unmount — a surface the user navigates away from mid
  * confirmation would otherwise set state on an unmounted component.
  */
 export function CopyButton({ value, label }: { value: string; label?: string }) {
   const s = strings.pro.common;
-  const [copied, setCopied] = useState(false);
+  const [state, setState] = useState<CopyState>("idle");
   const timer = useRef<number | null>(null);
   // What the open tool's risk class adds to a copied result — empty for the
   // tools that endanger nobody, which is most of them. Read here rather than
@@ -302,23 +300,17 @@ export function CopyButton({ value, label }: { value: string; label?: string }) 
       className="tool__copy"
       disabled={value === ""}
       onClick={() => {
-        navigator.clipboard
-          .writeText(value + suffix)
-          .then(() => {
-            setCopied(true);
-            if (timer.current !== null) window.clearTimeout(timer.current);
-            timer.current = window.setTimeout(() => {
-              timer.current = null;
-              setCopied(false);
-            }, COPIED_FEEDBACK_MS);
-          })
-          .catch(() => {
-            // See the header: a refused clipboard permission is not an error to
-            // report, it is an answer.
-          });
+        void copyText(value + suffix).then((copied) => {
+          setState(copied ? "copied" : "failed");
+          if (timer.current !== null) window.clearTimeout(timer.current);
+          timer.current = window.setTimeout(() => {
+            timer.current = null;
+            setState("idle");
+          }, COPIED_FEEDBACK_MS);
+        });
       }}
     >
-      {copied ? s.copied : (label ?? s.copy)}
+      {state === "idle" ? (label ?? s.copy) : state === "copied" ? s.copied : s.copyFailed}
     </Button>
   );
 }
