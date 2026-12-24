@@ -532,7 +532,7 @@ import {
 } from "./priv.js";
 import { createPrivClipboard } from "./privClipboard.js";
 import { moveNoteToPrivate, movePrivateNoteOut, type PrivMoveDeps } from "./privMove.js";
-import { clearCopiesOfMovedNotes } from "./privMoveLeftovers.js";
+import { clearCopiesOfMovedNotes, clearWordsOfGoneNotes } from "./privMoveLeftovers.js";
 import {
   runBackupNow,
   startBackupScheduler,
@@ -7639,6 +7639,7 @@ function restoreDeps(): ImportDeps {
     moduleExports: (profileId) => moduleHost.collectExports([profileId]),
     assertImportable: (modules) => moduleHost.assertImportable(modules),
     restoreModuleData: (profileId, modules) => moduleHost.applyImports(modules, [profileId]),
+    clearWordsOfGoneNotes: () => clearWordsOfGoneNotes(requireDb().raw),
     // The module section's own blobs (ADR-108): which hashes its payloads name,
     // read by the modules that wrote them - the only things that can read those
     // payloads at all. `restore.ts` writes those bytes before any module's

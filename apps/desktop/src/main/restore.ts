@@ -411,6 +411,8 @@ export interface RestoreDeps extends ProfileDataDeps {
    * it, with no module's rows written.
    */
   restoreModuleData(profileId: string, modules: readonly ExportModuleData[]): void;
+  /** `privMoveLeftovers.ts`'s `clearWordsOfGoneNotes`, over the whole database. */
+  clearWordsOfGoneNotes(): void;
   /**
    * Every blob the archive's kit-module section names, with the module that
    * names it (ADR-108). Injected because neither this module nor `@nexus/core`
@@ -1052,7 +1054,12 @@ export async function applyRestore(
     // puts them where the archive says they belong: every adopted module runs,
     // and one the section does not name is handed `undefined` and resets its own
     // archived state to empty. A module that refuses leaves the profile untouched.
-    () => deps.restoreModuleData(profileId, ready.data.modules),
+    () => {
+      deps.restoreModuleData(profileId, ready.data.modules);
+      // A note the archive holds as private can have been an ordinary one until
+      // now, and its words must not stay where the search and the assistant look.
+      if (privateSealed !== null) deps.clearWordsOfGoneNotes();
+    },
   );
 
   // Private attachment files the archive could not supply count beside the
@@ -1160,7 +1167,11 @@ export async function undoRestore(deps: RestoreDeps, profileId: string): Promise
     // the snapshot (ADR-090): the pre-operation payload goes in with the
     // pre-operation rows, so undoing a restore - or a foreign import - puts the
     // profile's modules back exactly where they were.
-    () => deps.restoreModuleData(profileId, toUndo.snapshot.data.modules),
+    () => {
+      deps.restoreModuleData(profileId, toUndo.snapshot.data.modules);
+      // As in `applyRestore`: a note moved out since is private again.
+      if (toUndo.privateSealed !== null) deps.clearWordsOfGoneNotes();
+    },
   );
 
   let blobsRemoved = 0;

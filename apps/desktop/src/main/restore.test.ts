@@ -165,6 +165,7 @@ import {
   writtenSinceUndoPoint,
   type ImportDeps,
 } from "./restore.js";
+import { clearWordsOfGoneNotes } from "./privMoveLeftovers.js";
 import { markProfile, writtenSince, type ProfileContent } from "./writtenSince.js";
 
 /**
@@ -397,6 +398,7 @@ function makeTestDeps(
   const deps: ImportDeps = {
     ...profileDataDeps(handle, modules),
     restoreStore: (profileId) => new RestoreStore(handle.raw, profileId),
+    clearWordsOfGoneNotes: () => { clearWordsOfGoneNotes(handle.raw); },
     foreignImportStore: (profileId) => new ForeignImportStore(handle.raw, profileId),
     // The kit's section (ADR-090), over the seam above. The refusal's WORDING and
     // its CODE are duplicated from `main/moduleIpc.ts`'s `assertImportable`,

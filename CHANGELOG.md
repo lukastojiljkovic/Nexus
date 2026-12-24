@@ -179,6 +179,9 @@ dependency updates since 3.0.0.
   update does the same for the notes you moved earlier, and clears the words they
   left in the search index. Answers that already quote such a note stay in their
   conversations.
+- **The same happened when a restore, or undoing one, put a note back into
+  Private:** the assistant could still find its text, and its words stayed in the
+  search index's data. Both now clear them at once.
 - **A second double click on the icon opened a second Nexus over the same data**,
   and the two could overwrite each other's private notes and settings. The window
   that is already open now comes up instead. A portable Nexus and an installed one

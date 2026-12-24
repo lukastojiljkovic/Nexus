@@ -2,6 +2,18 @@ import type Database from "better-sqlite3-multiple-ciphers";
 import { mergeSearchIndex } from "@nexus/db";
 import { dropPassagesWithoutRecord, mergeKnowledgeIndex } from "./assistant/knowledge/store.js";
 
+/**
+ * Clears what is left of notes that have no row any more, because they went into
+ * the private section: the assistant's passages of them and of their files, and
+ * their words in the data of the two full-text indexes, which a delete alone
+ * leaves there. A note in the trash has its row and keeps both.
+ */
+export function clearWordsOfGoneNotes(db: Database.Database): void {
+  dropPassagesWithoutRecord(db);
+  mergeKnowledgeIndex(db);
+  mergeSearchIndex(db);
+}
+
 /** The `meta` key that says this has been done for the database. */
 const DONE = "moved_note_copies_cleared";
 
@@ -19,9 +31,7 @@ const DONE = "moved_note_copies_cleared";
 export function clearCopiesOfMovedNotes(db: Database.Database): void {
   if (db.prepare("SELECT 1 FROM meta WHERE key = ?").get(DONE) !== undefined) return;
   db.transaction(() => {
-    dropPassagesWithoutRecord(db);
-    mergeKnowledgeIndex(db);
-    mergeSearchIndex(db);
+    clearWordsOfGoneNotes(db);
     db.prepare("INSERT INTO meta (key, value) VALUES (?, '1')").run(DONE);
   })();
 }

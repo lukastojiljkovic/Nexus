@@ -25,6 +25,7 @@ import {
   PrivateSettingsStore,
   ProfileStore,
   RestoreStore,
+  SearchStore,
   SqliteFlagStore,
   TaskListStore,
   mergeSearchIndex,
@@ -47,8 +48,11 @@ import {
   resetPrivStateForTests,
   type PrivDeps,
 } from "./priv.js";
+import { createKnowledgeService } from "./assistant/knowledge/index.js";
 import { KnowledgeStore, mergeKnowledgeIndex } from "./assistant/knowledge/store.js";
+import { compactNow } from "./notes.js";
 import { moveNoteToPrivate, movePrivateNoteOut, type PrivMoveDeps } from "./privMove.js";
+import { clearWordsOfGoneNotes } from "./privMoveLeftovers.js";
 import { gatherProfileData, gatherProfileSettings } from "./profileData.js";
 import {
   applyApkgImport,
@@ -202,6 +206,7 @@ const importDeps = {
   foreignImportStore: (pid: string) => new ForeignImportStore(db.raw, pid),
   assertImportable: () => {},
   restoreModuleData: () => {},
+  clearWordsOfGoneNotes: () => clearWordsOfGoneNotes(db.raw),
   moduleBlobs: () => [],
   getProfile: (pid: string) => {
     const row = new ProfileStore(db.raw).get(pid)!;
@@ -591,17 +596,72 @@ describe("an undo pressed while a move is still deleting files", () => {
   });
 });
 
+/** One pass of the assistant over the notes as they are. */
+async function assistantReads(): Promise<void> {
+  const notes = new NoteStore(db.raw, profileId);
+  for (const note of notes.list()) compactNow(notes, note.id);
+  const assistant = createKnowledgeService({
+    db: db.raw,
+    profileId,
+    userData: dir,
+    packPublicKeyPem: null,
+    manualPages: [],
+    autoIndex: false,
+    embedder: () => Promise.resolve(null),
+    embedderId: () => Promise.resolve(null),
+  });
+  await assistant.sync(new AbortController().signal);
+  expect(passageTitles()).toEqual(notes.list().map((note) => note.title).sort());
+}
+
+const passageTitles = (): unknown[] =>
+  db.raw.prepare("SELECT DISTINCT title FROM knowledge_chunks WHERE kind = 'note' ORDER BY title").pluck().all();
+
+/** How many blocks of each index's own data still spell a word: a deleted row's words stay in them until the index is merged. */
+function indexesSpell(word: string): { search: number; assistant: number } {
+  const spelling = (table: string): number =>
+    db.raw.prepare(`SELECT count(*) FROM ${table} WHERE instr(block, CAST(? AS BLOB)) > 0`).pluck().get(word) as number;
+  return { search: spelling("search_fts_data"), assistant: spelling("knowledge_fts_data") };
+}
+
+/** Two notes, one in each place, and an archive of them that carries the private section. */
+async function archiveBothHalves(): Promise<void> {
+  await writePublicNote("Poverljivo");
+  await writePrivateNote("Dnevnik", OTHER_PICTURE);
+  const { data } = await privCollectForExport(privDeps, profileId, true);
+  await archiveOfThisProfile({ privateNotes: data! });
+}
+const AS_BEFORE = { inNotes: ["Poverljivo + slika.png"], inPrivate: ["Dnevnik + slika.png"] };
+
+describe("a note that is private again", () => {
+  it.each([
+    ["a restore", () => restoreArchive()],
+    ["the undo of a restore", () => undoRestore(importDeps, profileId)],
+  ])("leaves none of its words where the search and the assistant look, after %s", async (how, back) => {
+    await archiveBothHalves();
+    if (how !== "a restore") await restoreArchive();
+    await moveOut("Dnevnik");
+    await assistantReads();
+    const { search, assistant } = indexesSpell("dnevnik");
+    expect(Math.min(search, assistant)).toBeGreaterThan(0);
+
+    await back();
+
+    expect(await everyNote()).toEqual(AS_BEFORE);
+    expect(passageTitles()).not.toContain("Dnevnik");
+    expect(indexesSpell("dnevnik")).toEqual({ search: 0, assistant: 0 });
+    const found = new SearchStore(db.raw, profileId).search({ match: '"poverljivo"*' });
+    expect(found.map(({ title }) => title)).toEqual(["Poverljivo"]);
+  });
+});
+
 describe("the undo of a restore that replaced the private notes too", () => {
-  /** Two notes, one in each place, restored from an archive of themselves that carries the private section. */
+  /** The two notes, restored from the archive of themselves. */
   async function restoreBothHalves(): Promise<void> {
-    await writePublicNote("Poverljivo");
-    await writePrivateNote("Dnevnik", OTHER_PICTURE);
-    const { data } = await privCollectForExport(privDeps, profileId, true);
-    await archiveOfThisProfile({ privateNotes: data! });
+    await archiveBothHalves();
     await restoreArchive();
     expect(privateUndoPending(profileId)).toBe(true);
   }
-  const AS_BEFORE = { inNotes: ["Poverljivo + slika.png"], inPrivate: ["Dnevnik + slika.png"] };
 
   it.each([
     ["out of Private", () => moveOut("Dnevnik"), { inNotes: ["Dnevnik + slika.png", "Poverljivo + slika.png"], inPrivate: [] }],
