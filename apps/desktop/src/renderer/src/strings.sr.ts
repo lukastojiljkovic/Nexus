@@ -3539,7 +3539,7 @@ export const sr = {
       delete: "Obriši",
       /** The row's „⋯" — everything that can be DONE to an account, behind one control. */
       menuLabel: "Radnje nad računom",
-      deletedNotice: "Račun je obrisan, zajedno sa svojim transakcijama.",
+      deletedNotice: "Račun je obrisan. Njegove transakcije ostaju u knjizi.",
       /** The invitation a profile with no accounts sees — never a sample row. */
       emptyTitle: "Još nema računa",
       emptyDescription:
@@ -6391,7 +6391,7 @@ export const sr = {
     autoBackup: {
       title: "Automatska rezervna kopija",
       description:
-        "Nexus sam pravi šifrovanu arhivu celog profila u izabranoj fascikli — dnevno ili nedeljno, dok je aplikacija otključana. Propušten termin se nadoknađuje pri prvom sledećem otključavanju.",
+        "Nexus sam pravi šifrovanu arhivu profila u izabranoj fascikli — dnevno ili nedeljno, dok je aplikacija otključana. Propušten termin se nadoknađuje pri prvom sledećem otključavanju. Privatne beleške nisu u njoj: za njihovu kopiju otključaj privatnu sekciju, pa napravi ručni izvoz sa lozinkom.",
       enableLabel: "Uključi automatsku rezervnu kopiju",
       /** Shown while the toggle is disabled — names the two prerequisites instead of leaving a dead checkbox unexplained. */
       enableHint: "Pre uključivanja izaberi fasciklu i postavi lozinku.",

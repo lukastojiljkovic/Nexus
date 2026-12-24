@@ -3536,7 +3536,7 @@ export const en = {
       delete: "Delete",
       /** The row's „⋯" — everything that can be DONE to an account, behind one control. */
       menuLabel: "Account actions",
-      deletedNotice: "The account was deleted, along with its transactions.",
+      deletedNotice: "The account was deleted. Its transactions stay in the ledger.",
       /** The invitation a profile with no accounts sees — never a sample row. */
       emptyTitle: "No accounts yet",
       emptyDescription:
@@ -6362,7 +6362,7 @@ export const en = {
     autoBackup: {
       title: "Automatic backup",
       description:
-        "Nexus makes an encrypted archive of the whole profile itself, in the folder you pick — daily or weekly, while the app is unlocked. A missed slot is made up at the next unlock.",
+        "Nexus makes an encrypted archive of the profile itself, in the folder you pick — daily or weekly, while the app is unlocked. A missed slot is made up at the next unlock. Private notes are not in it: to keep a copy of those, unlock the private section and export by hand, with a password.",
       enableLabel: "Turn on automatic backup",
       /** Shown while the toggle is disabled — names the two prerequisites instead of leaving a dead checkbox unexplained. */
       enableHint: "Before turning it on, pick a folder and set a password.",

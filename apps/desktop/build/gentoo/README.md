@@ -73,19 +73,16 @@ that cannot start without `libfuse.so.2`, which Ubuntu 22.04+, Fedora 38+ and
 Gentoo no longer install — it fails with `dlopen(): error loading libfuse.so.2`
 before any application code runs.
 
-**The Chromium sandbox is left ON.** The FUSE2 toolset passes `--no-sandbox` by
-default, and `appImage.executableArgs` in `electron-builder.yml` states the empty
-list explicitly so the guarantee does not depend on which toolset is selected.
-Nexus renders documents and attachments the user supplied, which is precisely the
-case an OS-level renderer sandbox exists for; turning it off to avoid a startup
-error would be trading the wrong thing.
+**The Chromium sandbox is on where the host allows it.** It needs unprivileged
+user namespaces. The FUSE2 toolset passes `--no-sandbox` always, so
+`appImage.executableArgs` in `electron-builder.yml` states an empty list. The
+start program of the static toolset (`AppRun`, electron-builder's) still tests the
+host with `unshare -Ur true` first, and adds `--no-sandbox` by itself where that
+fails: Nexus then starts without this layer, and says nothing about it. Nexus
+shows documents and attachments the user supplied, which is what the sandbox is
+for, so it is worth allowing.
 
-The cost is that a host with unprivileged user namespaces disabled refuses to
-start rather than starting unprotected:
-
-> `The SUID sandbox helper binary was found, but is not configured correctly.`
-
-Two hosts hit this in practice:
+Two hosts refuse the namespaces in practice:
 
 * **Ubuntu 23.10+**, which restricts unprivileged `CLONE_NEWUSER` through
   AppArmor. Either install an AppArmor profile for the AppImage, or run
@@ -94,6 +91,10 @@ Two hosts hit this in practice:
   installs the SUID sandbox helper, which is the supported fallback.
 
 Gentoo's own kernels enable user namespaces, so the AppImage runs there as-is.
+The program in the `tar.gz`, started by hand, makes no such test. On those two
+hosts it stops with this line instead:
+
+> `The SUID sandbox helper binary was found, but is not configured correctly.`
 
 ---
 

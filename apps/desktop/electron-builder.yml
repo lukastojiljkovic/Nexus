@@ -401,15 +401,15 @@ toolsets:
 
 appImage:
   artifactName: "Nexus-${version}-${arch}.AppImage"
-  # Chromium's sandbox stays ON. The FUSE2 toolset defaults these to
+  # Nothing here turns Chromium's sandbox off. The FUSE2 toolset defaults these to
   # `["--no-sandbox"]`, which would be a real downgrade for this app in
   # particular: the renderer displays user-supplied documents and attachments,
   # which is exactly the case an OS sandbox exists for. The static runtime above
-  # already defaults to an empty list; stating it here keeps the guarantee
-  # independent of which toolset is selected, and an empty array IS honoured
-  # (`?? defaultArgs` only fires on undefined). The cost is a host with
-  # unprivileged user namespaces disabled — there the AppImage refuses to start
-  # instead of starting unprotected, and build/gentoo/README.md says what to do.
+  # already defaults to an empty list; stating it here keeps that independent of
+  # which toolset is selected, and an empty array IS honoured (`?? defaultArgs`
+  # only fires on undefined). It is not the whole of it: the toolset's own
+  # `AppRun` adds `--no-sandbox` on a host that refuses unprivileged user
+  # namespaces, and build/gentoo/README.md says how to allow them.
   executableArgs: []
 
 mac:

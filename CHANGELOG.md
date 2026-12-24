@@ -187,6 +187,8 @@ dependency updates since 3.0.0.
   dialog now says what failed.
 - **The source links of Cookbook recipes did nothing when clicked.** They now open
   in your browser.
+- **Two texts promised more than Nexus does.** An automatic backup has no private
+  notes in it, and the transactions of a deleted account stay in the ledger.
 
 ### Security
 

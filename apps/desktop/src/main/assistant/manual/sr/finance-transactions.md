@@ -13,7 +13,7 @@ Kako se vodi promet:
 3. Po želji izaberi „Kategoriju“ („Bez kategorije“ je pravi izbor) i dodaj „Belešku“.
 4. Klikni „Dodaj“. Knjigu čitaš kao „Lista“ ili „Kartice“, a filteri su „Filter po kategoriji“ i „Period“ („Od“ i „Do“).
 
-Račun možeš da „Izmeni“, „Arhiviraj“ (i „Vrati iz arhive“) ili „Obriši“; brisanje računa briše i njegove transakcije. Promet iz banke uvoziš dugmetom „Uvoz izvoda (.csv)…“.
+Račun možeš da „Izmeni“, „Arhiviraj“ (i „Vrati iz arhive“) ili „Obriši“; kad obrišeš račun, njegove transakcije ostaju u knjizi. Promet iz banke uvoziš dugmetom „Uvoz izvoda (.csv)…“.
 
 Ograničenja: iznos ne može biti nula, a prenos ide između dva različita računa. „Ukupno“ je zbir aktivnih računa, po valuti; prihod i rashod se odnose na prikazane stavke, a prenosi se ne računaju. Nexus nema kurs i nikada ne sabira različite valute.
 
