@@ -238,13 +238,14 @@ export const SEVERITY_CHOICES: readonly (AllergySeverity | null)[] = [null, ...A
 
 /**
  * One mutation, as the page runs it: main answers with the whole view and the
- * page is what stores it. Typed against the CONTRACT rather than against
+ * page is what stores it. It answers whether the write landed; a failure is the
+ * page's own line. Typed against the CONTRACT rather than against
  * `window.nexus`, so the same alias serves the page and the contact editor and
  * neither of them has to reach for a global to spell a type.
  */
 export type EmergencyRun = (
   action: (api: EmergencyApi) => Promise<EmergencyView>,
-) => Promise<void>;
+) => Promise<boolean>;
 
 /**
  * Whether a string is a real `YYYY-MM-DD` day.

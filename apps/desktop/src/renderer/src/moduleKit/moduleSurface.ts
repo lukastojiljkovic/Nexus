@@ -88,3 +88,9 @@ export {
   Toolbar,
   useFocusTrap,
 } from "@nexus/ui";
+
+// --- A form's write ----------------------------------------------------------
+//
+// A form keeps what was typed until main has taken it: it closes when the write
+// lands, and sends one write at a time.
+export { useFormSave } from "./useFormSave.js";

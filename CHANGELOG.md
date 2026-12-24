@@ -204,6 +204,12 @@ dependency updates since 3.0.0.
 - **After one paste of more than 256 KB nothing typed later in that note was
   saved**, even when the paste was removed as the message asks. The note now goes
   on saving once the paste is removed.
+- **In Culture, one visit or place could be saved over another.** With the form of
+  one open, "Edit" on a second kept the first one's text, and "Save" wrote it over
+  the second. Each now opens in its own form.
+- **A visit, a place, a plan or a music entry in Culture that could not be saved was
+  lost**, such as a visit without a date, because its form closed first; so was a
+  change of the emergency card's own fields. The form now stays open and says so.
 - **Two texts promised more than Nexus does.** An automatic backup has no private
   notes in it, and the transactions of a deleted account stay in the ledger.
 

@@ -94,7 +94,12 @@ export default function CookbookPage({ profileId }: ModulePageProps) {
   const [hits, setHits] = useState<readonly RecipeSummaryView[] | null>(null);
   const [searchFailed, setSearchFailed] = useState(false);
   const [query, setQuery] = useState("");
-  const [editing, setEditing] = useState<null | { id: string | null }>(null);
+  /**
+   * The recipe the editor was opened for, or `recipe: null` for a new one. The
+   * editor keeps it for as long as it is open: another recipe's read may still be
+   * on its way, and what is typed must not be saved over that one.
+   */
+  const [editing, setEditing] = useState<null | { recipe: RecipeView | null }>(null);
   const [cooking, setCooking] = useState(false);
   const [deleting, setDeleting] = useState(false);
   /** The shelf the list is filtered to, or null for every recipe. */
@@ -209,7 +214,7 @@ export default function CookbookPage({ profileId }: ModulePageProps) {
         subtitle={copy.page.subtitle}
         sigil="cookbook"
         actions={
-          <Button variant="primary" onClick={() => setEditing({ id: null })}>
+          <Button variant="primary" onClick={() => setEditing({ recipe: null })}>
             {copy.list.add}
           </Button>
         }
@@ -415,7 +420,7 @@ export default function CookbookPage({ profileId }: ModulePageProps) {
                 servings={servings}
                 onServings={setServings}
                 onCook={() => setCooking(true)}
-                onEdit={() => setEditing({ id: detail.id })}
+                onEdit={() => setEditing({ recipe: detail })}
                 onDelete={() => setDeleting(true)}
                 onClose={() => setDetail(null)}
                 collections={view.collections}
@@ -474,8 +479,9 @@ export default function CookbookPage({ profileId }: ModulePageProps) {
 
       {editing !== null && (
         <RecipeEditor
+          key={editing.recipe?.id ?? "new"}
           profileId={profileId}
-          recipe={editing.id === null ? null : detail}
+          recipe={editing.recipe}
           onClose={() => setEditing(null)}
           onSaved={(id) => {
             setEditing(null);

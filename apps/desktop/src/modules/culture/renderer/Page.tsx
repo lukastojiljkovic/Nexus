@@ -23,7 +23,7 @@ import {
   type VisitKind,
 } from "@nexus/core";
 import type { ModulePageProps } from "../../../shared/moduleApi.js";
-import { declaredText, ExternalLink } from "../../../renderer/src/moduleKit/moduleSurface.js";
+import { declaredText, ExternalLink, useFormSave } from "../../../renderer/src/moduleKit/moduleSurface.js";
 import { collator, dateTimeFormat } from "../../../renderer/src/intl.js";
 import { manifest } from "../shared/manifest.js";
 import type {
@@ -90,7 +90,8 @@ const PAGE_SIZE = 60;
 const EMPTY_REQUEST: Record<string, never> = {};
 
 type CultureApi = typeof window.nexus.modules.culture;
-type Run = (action: (culture: CultureApi) => Promise<CultureView>) => Promise<void>;
+/** Sends one write and shows what main answered; false when it was refused, which the page has then said. */
+type Run = (action: (culture: CultureApi) => Promise<CultureView>) => Promise<boolean>;
 
 export default function CulturePage({ profileId }: ModulePageProps) {
   const [view, setView] = useState<CultureView | null>(null);
@@ -102,9 +103,11 @@ export default function CulturePage({ profileId }: ModulePageProps) {
       try {
         setView(await action(window.nexus.modules.culture));
         setError(null);
+        return true;
       } catch (failure) {
         setError(copy.errors.save);
         console.error("Nexus: a culture change failed:", failure);
+        return false;
       }
     },
     [],
@@ -360,6 +363,8 @@ function VisitsSection({
 
         {editing !== null && (
           <VisitForm
+            // The form is filled once, when it opens: another visit is another form.
+            key={editing === "new" ? "new" : editing.id}
             profileId={profileId}
             visit={editing === "new" ? null : editing}
             run={run}
@@ -545,7 +550,8 @@ function VisitForm({
     currency: visit?.price?.currency ?? "RSD",
   }));
   const [problem, setProblem] = useState<"title" | "venue" | "rating" | "price" | null>(null);
-  useEscape(onClose);
+  const { busy, failed, save } = useFormSave();
+  useEscape(onClose, !busy);
 
   const set = (key: keyof typeof fields, value: string): void =>
     setFields((current) => ({ ...current, [key]: value }));
@@ -669,28 +675,55 @@ function VisitForm({
       {problem === "venue" && <p className="culture__field-error">{copy.errors.venue}</p>}
       {problem === "rating" && <p className="culture__field-error">{copy.errors.rating}</p>}
       {problem === "price" && <p className="culture__field-error">{copy.errors.price}</p>}
+      <FormFooter
+        failed={failed && problem === null}
+        busy={busy}
+        onSave={() => {
+          const value = payload();
+          if (value === null) return;
+          void save(
+            () =>
+              run((culture) =>
+                visit === null
+                  ? culture.createVisit({ profileId, ...value })
+                  : culture.updateVisit({ profileId, id: visit.id, fields: value }),
+              ),
+            onClose,
+          );
+        }}
+        onCancel={onClose}
+      />
+    </div>
+  );
+}
+
+/**
+ * What a form says when its write did not land, and its two answers. Cancel
+ * waits while the write is on its way, because it would not stop it.
+ */
+function FormFooter({
+  failed,
+  busy,
+  onSave,
+  onCancel,
+}: {
+  failed: boolean;
+  busy: boolean;
+  onSave: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <>
+      {failed && <p className="culture__field-error">{copy.errors.save}</p>}
       <div className="culture__actions">
-        <Button
-          size="sm"
-          variant="primary"
-          onClick={() => {
-            const value = payload();
-            if (value === null) return;
-            onClose();
-            void run((culture) =>
-              visit === null
-                ? culture.createVisit({ profileId, ...value })
-                : culture.updateVisit({ profileId, id: visit.id, fields: value }),
-            );
-          }}
-        >
+        <Button size="sm" variant="primary" onClick={onSave}>
           {copy.save}
         </Button>
-        <Button size="sm" variant="quiet" onClick={onClose}>
+        <Button size="sm" variant="quiet" disabled={busy} onClick={onCancel}>
           {copy.cancel}
         </Button>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -784,6 +817,7 @@ function VenuesSection({
       </div>
       {editing !== null && (
         <VenueForm
+          key={editing === "new" ? "new" : editing.id}
           profileId={profileId}
           venue={editing === "new" ? null : editing}
           run={run}
@@ -845,7 +879,8 @@ function VenueForm({
   const [kind, setKind] = useState<VisitKind>(venue?.kind ?? "museum");
   const [notes, setNotes] = useState(venue?.notes ?? "");
   const [problem, setProblem] = useState(false);
-  useEscape(onClose);
+  const { busy, failed, save } = useFormSave();
+  useEscape(onClose, !busy);
 
   return (
     <div className="culture__form">
@@ -862,37 +897,34 @@ function VenueForm({
       </div>
       <TextArea label={copy.venues.notes} value={notes} maxLength={2000} onChange={(event) => setNotes(event.target.value)} />
       {problem && <p className="culture__field-error">{copy.errors.venueName}</p>}
-      <div className="culture__actions">
-        <Button
-          size="sm"
-          variant="primary"
-          onClick={() => {
-            const trimmed = name.trim();
-            if (trimmed.length === 0) {
-              setProblem(true);
-              return;
-            }
-            setProblem(false);
-            onClose();
-            const fields = {
-              name: trimmed,
-              city: city.trim() === "" ? null : city.trim(),
-              kind,
-              notes,
-            };
-            void run((culture) =>
-              venue === null
-                ? culture.createVenue({ profileId, ...fields })
-                : culture.updateVenue({ profileId, id: venue.id, fields }),
-            );
-          }}
-        >
-          {copy.save}
-        </Button>
-        <Button size="sm" variant="quiet" onClick={onClose}>
-          {copy.cancel}
-        </Button>
-      </div>
+      <FormFooter
+        failed={failed && !problem}
+        busy={busy}
+        onSave={() => {
+          const trimmed = name.trim();
+          if (trimmed.length === 0) {
+            setProblem(true);
+            return;
+          }
+          setProblem(false);
+          const fields = {
+            name: trimmed,
+            city: city.trim() === "" ? null : city.trim(),
+            kind,
+            notes,
+          };
+          void save(
+            () =>
+              run((culture) =>
+                venue === null
+                  ? culture.createVenue({ profileId, ...fields })
+                  : culture.updateVenue({ profileId, id: venue.id, fields }),
+              ),
+            onClose,
+          );
+        }}
+        onCancel={onClose}
+      />
     </div>
   );
 }
@@ -1142,7 +1174,8 @@ function PlanForm({
   const [link, setLink] = useState("");
   const [notes, setNotes] = useState("");
   const [problem, setProblem] = useState<"title" | "venue" | "link" | null>(null);
-  useEscape(onClose);
+  const { busy, failed, save } = useFormSave();
+  useEscape(onClose, !busy);
 
   return (
     <div className="culture__form">
@@ -1165,49 +1198,46 @@ function PlanForm({
       {problem === "title" && <p className="culture__field-error">{copy.errors.title}</p>}
       {problem === "venue" && <p className="culture__field-error">{copy.errors.venue}</p>}
       {problem === "link" && <p className="culture__field-error">{copy.errors.link}</p>}
-      <div className="culture__actions">
-        <Button
-          size="sm"
-          variant="primary"
-          onClick={() => {
-            const trimmedTitle = title.trim();
-            const trimmedVenue = venue.trim();
-            const trimmedLink = link.trim();
-            if (trimmedTitle.length === 0) {
-              setProblem("title");
-              return;
-            }
-            if (trimmedVenue.length === 0) {
-              setProblem("venue");
-              return;
-            }
-            if (trimmedLink !== "" && !/^https?:\/\//.test(trimmedLink)) {
-              setProblem("link");
-              return;
-            }
-            setProblem(null);
-            onClose();
-            void run((culture) =>
-              culture.createPlan({
-                profileId,
-                kind,
-                title: trimmedTitle,
-                venue: trimmedVenue,
-                city: city.trim() === "" ? null : city.trim(),
-                date,
-                startTime: startTime.trim() === "" ? null : startTime.trim(),
-                link: trimmedLink === "" ? null : trimmedLink,
-                notes,
-              }),
-            );
-          }}
-        >
-          {copy.save}
-        </Button>
-        <Button size="sm" variant="quiet" onClick={onClose}>
-          {copy.cancel}
-        </Button>
-      </div>
+      <FormFooter
+        failed={failed && problem === null}
+        busy={busy}
+        onSave={() => {
+          const trimmedTitle = title.trim();
+          const trimmedVenue = venue.trim();
+          const trimmedLink = link.trim();
+          if (trimmedTitle.length === 0) {
+            setProblem("title");
+            return;
+          }
+          if (trimmedVenue.length === 0) {
+            setProblem("venue");
+            return;
+          }
+          if (trimmedLink !== "" && !/^https?:\/\//.test(trimmedLink)) {
+            setProblem("link");
+            return;
+          }
+          setProblem(null);
+          void save(
+            () =>
+              run((culture) =>
+                culture.createPlan({
+                  profileId,
+                  kind,
+                  title: trimmedTitle,
+                  venue: trimmedVenue,
+                  city: city.trim() === "" ? null : city.trim(),
+                  date,
+                  startTime: startTime.trim() === "" ? null : startTime.trim(),
+                  link: trimmedLink === "" ? null : trimmedLink,
+                  notes,
+                }),
+              ),
+            onClose,
+          );
+        }}
+        onCancel={onClose}
+      />
     </div>
   );
 }
@@ -2097,7 +2127,8 @@ function EntryForm({
   const [notes, setNotes] = useState("");
   const [trackId, setTrackId] = useState("");
   const [problem, setProblem] = useState<"artist" | "title" | "rating" | null>(null);
-  useEscape(onClose);
+  const { busy, failed, save } = useFormSave();
+  useEscape(onClose, !busy);
 
   return (
     <div className="culture__form">
@@ -2126,48 +2157,45 @@ function EntryForm({
       {problem === "artist" && <p className="culture__field-error">{copy.errors.entryArtist}</p>}
       {problem === "title" && <p className="culture__field-error">{copy.errors.entryTitle}</p>}
       {problem === "rating" && <p className="culture__field-error">{copy.errors.rating}</p>}
-      <div className="culture__actions">
-        <Button
-          size="sm"
-          variant="primary"
-          onClick={() => {
-            const trimmedArtist = artist.trim();
-            const trimmedTitle = title.trim();
-            if (trimmedArtist.length === 0) {
-              setProblem("artist");
-              return;
-            }
-            if (trimmedTitle.length === 0) {
-              setProblem("title");
-              return;
-            }
-            const parsedRating = parseRating(rating);
-            if (rating.trim() !== "" && parsedRating === null) {
-              setProblem("rating");
-              return;
-            }
-            setProblem(null);
-            onClose();
-            void run((culture) =>
-              culture.createEntry({
-                profileId,
-                artist: trimmedArtist,
-                title: trimmedTitle,
-                kind,
-                date,
-                rating: parsedRating,
-                notes,
-                trackId: trackId === "" ? null : trackId,
-              }),
-            );
-          }}
-        >
-          {copy.save}
-        </Button>
-        <Button size="sm" variant="quiet" onClick={onClose}>
-          {copy.cancel}
-        </Button>
-      </div>
+      <FormFooter
+        failed={failed && problem === null}
+        busy={busy}
+        onSave={() => {
+          const trimmedArtist = artist.trim();
+          const trimmedTitle = title.trim();
+          if (trimmedArtist.length === 0) {
+            setProblem("artist");
+            return;
+          }
+          if (trimmedTitle.length === 0) {
+            setProblem("title");
+            return;
+          }
+          const parsedRating = parseRating(rating);
+          if (rating.trim() !== "" && parsedRating === null) {
+            setProblem("rating");
+            return;
+          }
+          setProblem(null);
+          void save(
+            () =>
+              run((culture) =>
+                culture.createEntry({
+                  profileId,
+                  artist: trimmedArtist,
+                  title: trimmedTitle,
+                  kind,
+                  date,
+                  rating: parsedRating,
+                  notes,
+                  trackId: trackId === "" ? null : trackId,
+                }),
+              ),
+            onClose,
+          );
+        }}
+        onCancel={onClose}
+      />
     </div>
   );
 }
