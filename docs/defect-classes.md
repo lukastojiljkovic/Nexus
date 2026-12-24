@@ -1,6 +1,6 @@
 # The defect-class ledger
 
-**One hundred and fifty-three recurring failure shapes, each recorded the first
+**One hundred and fifty-five recurring failure shapes, each recorded the first
 time it was recognised.** Opened 2026-08-07 on the founder's rule that *a reported bug is a
 sample and never an incident* — so the entry here is never the bug, it is the
 **rule that was wrong**, written so the next instance is something we spot
@@ -15,7 +15,7 @@ rather than something we discover.
 >
 > **How many of them are executable is not the gate count, and the arithmetic is
 > worth stating because it does not match — and is not meant to.** There are
-> **thirty** `check:` scripts and **one hundred and fifty-three** classes
+> **thirty** `check:` scripts and **one hundred and fifty-five** classes
 > below, and neither number is the other's inverse. `check:contrast` answers no
 > class at all, because it came from a design rule rather than from an observed
 > failure; `check:controls` answers TWO, [[DC-98]]'s native control that skips
@@ -234,6 +234,8 @@ file, and the class numbers are permanent: they are never reused.
 | [DC-151](#dc-151) | a pack producer and its reader sharing a layout name while disagreeing about the runtime type or vocabulary of a field. |
 | [DC-152](#dc-152) | one shared metadata cluster rendered in two card shapes while only one container supplied the wrapping rule. |
 | [DC-153](#dc-153) | a direct dependency bumped past the range a dependant pins, so a library that must be one instance ships twice. |
+| [DC-154](#dc-154) | `file:` treated as local, although a file address can name another computer. |
+| [DC-155](#dc-155) | an extension taken off a name, and the name used without asking what it ends in now. |
 
 ---
 
@@ -6387,6 +6389,55 @@ first.
 
 *Related:* [[DC-12]] (two constants kept in step are two constants, and one
 will be bumped alone).
+
+<a name="dc-154"></a>
+
+**DC-154 — `file:` treated as local, although a file address can name another
+computer (2026-12-24).** The network filter admitted every `file:` address, and
+so did the content security policy of a page that is itself a file. On Windows
+`file://host/share/x` is a UNC path: reading it opens an SMB connection, which
+can carry the user's NTLM credentials. A canvas board loads the images its
+drawing names, so a pasted, dropped or restored drawing chose the host, in
+offline mode too (GHSA-6qfx-5jcg-2fc2).
+
+*Root cause, as the rule that was wrong:* the scheme was taken for the place. A
+scheme says how an address is read, not on which computer the thing lies.
+
+*Fix:* `isHostlessFileUrl` in `apps/desktop/src/shared/fileUrl.ts` admits only
+the canonical spelling without a host. The network filter and the scanner's
+engine paths ask it. A board keeps only `data:image/` files on every path a
+drawing takes (`foreignCanvasFiles` in `@nexus/core`).
+
+*Executable:* `net/offline.test.ts` and the scanner's `ocrConfig.test.ts` hold the
+spellings that a parser folds into a host, `canvasScene.test.ts` the images a
+board refuses.
+
+*Related:* [[DC-150]] (a local scheme treated as readable because its handler
+exists).
+
+<a name="dc-155"></a>
+
+**DC-155 — an extension taken off a name, and the name used without asking what
+it ends in now (2026-12-24).** An attachment is opened as a copy whose extension
+comes from its content. For content of an unknown type the last extension was
+removed and none was added, so `Ugovor.exe.pdf` was listed as a document and
+handed to Windows as `Ugovor.exe` (GHSA-fgcg-j6w2-8qr3).
+
+*Root cause, as the rule that was wrong:* removing the last extension was taken
+for having no extension. What decides is how the finished name ends, as Windows
+reads it, and that has to be asked of the result.
+
+*Fix:* `fileNameForType` and `cleanFileName` in
+`packages/core/src/files/fileName.ts` are the one place that names a written
+file: attachments, "Save as" and the workshop use them. A name for
+an unknown type ends without any extension, and stream names, trailing dots and
+spaces, device names and characters that change the reading order are gone.
+
+*Executable:* `packages/core/src/files/fileName.test.ts` asks the finished name,
+not the step that made it.
+
+*Related:* [[DC-154]] (a property assumed from a part of the text instead of
+read from the whole).
 
 **Still open in C, and the only part of it that is:** item 14 (Tasks' capture
 form — its four bare selects are fixed, see DC-05), item 15 (Focus's two side-by-side primaries,

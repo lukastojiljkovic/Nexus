@@ -222,8 +222,16 @@ dependency updates since 3.0.0.
 
 ### Security
 
-- **Security fixes in the desktop app.** The details will be published in a
-  security advisory once the release is out.
+- **An image on a canvas board could make Windows connect to another computer**
+  (GHSA-6qfx-5jcg-2fc2, moderate), also in offline mode, and send it the signed-in
+  user's NetNTLM credentials. The drawing had to be pasted, dropped or restored
+  from somebody else. A board now keeps only the images embedded in it, and Nexus
+  refuses every file address that names another computer, unless it runs from
+  there itself.
+- **Opening an attachment could run it as a program on Windows**
+  (GHSA-fgcg-j6w2-8qr3, high), when its name held two extensions, such as
+  `Ugovor.exe.pdf`, and Nexus did not recognise its content. The copy that is opened
+  now has no extension then, whatever the name holds.
 - **music-metadata 13.6.3**, which reads the tags of the music you import in
   Culture, replacing 12.2.2, for GHSA-6fmh-662p-w6f5 (moderate): a crafted M4A
   file could fill the app's memory and close it. Such a file is now refused as

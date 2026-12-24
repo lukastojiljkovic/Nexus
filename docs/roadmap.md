@@ -15,8 +15,7 @@ release.** Commits, migrations, modules and gates live in [STATUS.md](STATUS.md)
 ## Where we are
 
 Nexus is an offline desktop application, in daily use, and released: the current
-published release is **2.5.0**, tagged `v2.5.0`. The **3.0.0** release
-candidate is in final verification. Every release is unsigned for now
+published release is **3.0.1**, tagged `v3.0.1`. Every release is unsigned for now
 ([DEV-008](deviations.md)).
 
 Two decisions set the sequence:
