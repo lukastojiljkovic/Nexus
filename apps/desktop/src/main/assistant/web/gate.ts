@@ -6,7 +6,7 @@ import { modeAllowsDownloads, modeAllowsUpdates, type NetworkMode } from "../../
 /**
  * THE WEB SWITCH, AND WHY IT IS A CONSENT RATHER THAN A FOURTH MODE (ADR-097).
  *
- * Luka's decision is one sentence: „Web search ONLY when the user turns it on;
+ * The rule is one sentence: „Web search ONLY when the user turns it on;
  * otherwise the assistant uses local RAG only." The switch that carries it is
  * DEVICE-LEVEL and sits beside `cloud.json` and `network.json`, for the reason
  * `net/offline.ts` already records about both: the question has to be
