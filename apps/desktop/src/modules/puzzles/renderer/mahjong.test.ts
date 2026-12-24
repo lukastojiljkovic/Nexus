@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  TURTLE_LAYER_COUNTS,
-  TURTLE_SLOTS,
+  FORTRESS_LAYER_COUNTS,
+  FORTRESS_SLOTS,
+  MAHJONG_LAYOUT,
   createMahjongDeal,
   createMahjongGame,
 } from "@nexus/core";
@@ -24,34 +25,32 @@ import {
 /**
  * The mahjong board's own numbers.
  *
- * The turtle's geometry is asserted against the layer counts the engine's test
- * pins (87 + 36 + 16 + 4 + 1 = 144), the tiles that may be taken are read from a
+ * The fortress's geometry is asserted against the layer counts the engine's test
+ * pins (96 + 32 + 12 + 4 = 144), the tiles that may be taken are read from a
  * deal the engine made, and the drawing box is arithmetic this file states the
- * operands of — 30 quarters across and 16 down, at 14px a quarter.
+ * operands of — 28 quarters across and 16 down, at 14px a quarter.
  */
 describe("the mahjong geometry", () => {
   it("places a tile at its own quarters, two quarters wide and two down", () => {
-    // The first row of the base layer starts at x = 1, y = 0, and the drawn
-    // board is shifted so that the leftmost tile stands at 0.
-    expect(tileBox({ x: 1, y: 0, z: 0 }, 14)).toEqual({
+    // The first tile of the base layer stands at x = 0, y = 0.
+    expect(tileBox({ x: 0, y: 0, z: 0 }, 14)).toEqual({
       left: 0,
       top: 0,
       width: 28,
       height: 28,
     });
-    // The tail of the turtle's middle row: x = 29, one quarter from the right
-    // edge of a board 30 quarters wide.
-    expect(tileBox({ x: 29, y: 7, z: 0 }, 14)).toEqual({
-      left: 392,
-      top: 98,
+    // The outer end of a row in the right wall: x = 26, y = 6.
+    expect(tileBox({ x: 26, y: 6, z: 0 }, 14)).toEqual({
+      left: 364,
+      top: 84,
       width: 28,
       height: 28,
     });
-    // The single tile at the very top, four layers up: drawn 4 × 2px higher than
-    // the layer below it, which is presentation and not geometry.
-    expect(tileBox({ x: 14, y: 7, z: 4 }, 14)).toEqual({
-      left: 182,
-      top: 90,
+    // A tile on top of the keep, three layers up: drawn 3 × 2px higher than its
+    // row, which is presentation and not geometry.
+    expect(tileBox({ x: 14, y: 8, z: 3 }, 14)).toEqual({
+      left: 196,
+      top: 106,
       width: 28,
       height: 28,
     });
@@ -59,13 +58,13 @@ describe("the mahjong geometry", () => {
 
   it("makes the board exactly as wide as its widest tile, plus the lift", () => {
     const cell = 14;
-    // x runs 1..29 and a tile is two quarters, so 30 quarters across; y runs
-    // 0..14, so 16 down, plus 4 layers of lift at 2px each.
+    // x runs 0..26 and a tile is two quarters, so 28 quarters across; y runs
+    // 0..14, so 16 down, plus 3 layers of lift at 2px each.
     expect(boardBox(cell)).toEqual({
-      width: 30 * cell,
-      height: 16 * cell + 4 * 2,
+      width: 28 * cell,
+      height: 16 * cell + 3 * 2,
     });
-    const widest = TURTLE_SLOTS.map((slot) => tileBox(slot, cell)).reduce(
+    const widest = FORTRESS_SLOTS.map((slot) => tileBox(slot, cell)).reduce(
       (max, box) => Math.max(max, box.left + box.width),
       0,
     );
@@ -75,17 +74,17 @@ describe("the mahjong geometry", () => {
   it("draws layer by layer, so painting order is stacking order", () => {
     const order = stackOrder();
     expect(order).toHaveLength(144);
-    // The count per layer is the engine's own turtle: 87, 36, 16, 4 and 1.
-    const perLayer = [0, 0, 0, 0, 0];
+    // The count per layer is the engine's own fortress: 96, 32, 12 and 4.
+    const perLayer = [0, 0, 0, 0];
     for (const index of order) {
-      const { z } = TURTLE_SLOTS[index] as { z: number };
+      const { z } = FORTRESS_SLOTS[index] as { z: number };
       perLayer[z] = (perLayer[z] ?? 0) + 1;
     }
-    expect(perLayer).toEqual([...TURTLE_LAYER_COUNTS]);
+    expect(perLayer).toEqual([...FORTRESS_LAYER_COUNTS]);
     // And the order itself never steps back down a layer.
     let highest = 0;
     for (const index of order) {
-      const { z } = TURTLE_SLOTS[index] as { z: number };
+      const { z } = FORTRESS_SLOTS[index] as { z: number };
       expect(z).toBeGreaterThanOrEqual(highest);
       highest = z;
     }
@@ -140,7 +139,7 @@ describe("the mahjong board's rules", () => {
     expect(remainingCount(stateOf(game, 0))).toBe(144);
 
     const free = freeSlots(game);
-    // The turtle's base layer has open ends, so at least one pair of tiles is
+    // The fortress's side walls have open ends, so at least one pair of tiles is
     // takeable from the first position of a deal the engine built backwards.
     expect(free.length).toBeGreaterThan(0);
     const first = free[0] as number;
@@ -164,7 +163,12 @@ describe("the mahjong board's rules", () => {
     // person's clicks.
     const deal = createMahjongDeal(13);
     let game = gameOf(
-      { faces: deal.faces, remaining: new Array<boolean>(144).fill(true), shuffles: 0 },
+      {
+        layout: MAHJONG_LAYOUT,
+        faces: deal.faces,
+        remaining: new Array<boolean>(144).fill(true),
+        shuffles: 0,
+      },
       13,
     );
     let steps = 0;

@@ -36,7 +36,8 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { assertSinglePrebuild } from "./packaged-binary.mjs";
+import { assertSinglePrebuild, resourcesDir } from "./packaged-binary.mjs";
+import { assertPackagedNotices } from "./packaged-notices.mjs";
 import { zipDirectory } from "./portable-zip.mjs";
 
 const require = createRequire(import.meta.url);
@@ -90,7 +91,8 @@ run(process.execPath, [
 
 // The same read-back an installed build gets, before anything is added to the
 // folder: an app packaged without its SQLite binary starts, paints its unlock
-// screen and dies at the first query, and the zip would carry that silently.
+// screen and dies at the first query, and the zip would carry that silently. So
+// would a binary or a font without its notice.
 let prebuild;
 try {
   prebuild = assertSinglePrebuild({
@@ -98,6 +100,7 @@ try {
     platform: "win32",
     arch: TARGET_ARCH,
   });
+  assertPackagedNotices({ resources: resourcesDir(UNPACKED, "win32") });
 } catch (error) {
   console.error(`\n${error.message}`);
   process.exit(1);

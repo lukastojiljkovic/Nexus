@@ -26,8 +26,9 @@ import type { RgbaImage } from "./imageOps.js";
  * **Nothing here is decided by hand.** The three paths, the gzip flag, the
  * cache policy and the `workerBlobURL` choice all come from `buildOcrOptions`,
  * which is pure and tested. This file is the glue that hands them to the
- * library, and it is the one file in the module that cannot be tested here:
- * there is no DOM and no WebAssembly in this repository's test environment.
+ * library. Its test runs it against a double of the engine that answers what
+ * the real one was recorded answering: there is no DOM in this repository's
+ * test environment, so the engine itself first runs in the packaged app.
  */
 
 /** One progress report, in the engine's own terms. */
@@ -123,7 +124,9 @@ export function createScanSession(): ScanSession {
             // An abort that landed while the engine was being created has no
             // recognition left to run; the worker itself stays for the next scan.
             if (signal.aborted) throw abortError();
-            return active.recognize(canvasFromPixels(image));
+            // The lines come only when they are asked for: without the third
+            // argument the engine answers `blocks: null` and the text alone.
+            return active.recognize(canvasFromPixels(image), {}, { blocks: true });
           }),
           aborted,
         ]);

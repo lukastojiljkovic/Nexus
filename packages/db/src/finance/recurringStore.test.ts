@@ -16,6 +16,7 @@ import {
   openDatabase,
   uuidv7,
 } from "../index.js";
+import type { UpdateFinRecurringFields } from "../index.js";
 
 const NOW = "2026-02-01T10:00:00.000Z";
 
@@ -540,6 +541,97 @@ describe("FinRecurringStore — pause and resume (ADR-074)", () => {
       "2026-02-05",
       "2026-01-05",
     ]);
+  });
+
+  /** What the subscription form sends whatever was changed in it: every field, the schedule included. */
+  function saveForm(f: Fixture, id: string, changed: UpdateFinRecurringFields, now: string): void {
+    const current = f.recurring.listActive().find((row) => row.id === id);
+    if (!current) throw new Error("Test setup: the subscription is gone.");
+    const { accountId, categoryId, name, amount, note, recurrence, startDate, reminderDays } = current;
+    f.recurring.update(id, { accountId, categoryId, name, amount, note, recurrence, startDate, reminderDays, ...changed }, now);
+  }
+
+  /** Every month on the 5th, as `netflix` is charged, until `end`. */
+  const ending = (end: RecurrenceRule["end"]): RecurrenceRule => ({ ...MONTHLY_5TH, end });
+
+  const chargedDays = (f: Fixture, id: string): string[] =>
+    f.transactions.listActive().filter((row) => row.recurringId === id).map((row) => row.date).sort();
+
+  it("does not charge the paused months when the price is corrected later", () => {
+    const f = fixture();
+    const created = netflix(f);
+    f.recurring.generateDue(NOW, "2026-02-20"); // 05.01, 05.02
+    f.recurring.pause(created.id, "2026-02-21T08:00:00.000Z");
+    f.recurring.resume(created.id, "2026-06-20T08:00:00.000Z", "2026-06-20");
+    f.recurring.generateDue(NOW, "2026-07-10");
+    expect(chargedDays(f, created.id)).toEqual(["2026-01-05", "2026-02-05", "2026-07-05"]);
+
+    saveForm(f, created.id, { amount: -1299 }, "2026-07-10T09:00:00.000Z");
+    expect(f.recurring.generateDue(NOW, "2026-08-10")).toBe(1);
+    expect(chargedDays(f, created.id)).toEqual(["2026-01-05", "2026-02-05", "2026-07-05", "2026-08-05"]);
+    expect(f.transactions.listActive().find((row) => row.date === "2026-08-05")?.amount).toBe(-1299);
+  });
+
+  it("does not charge the paused months when only an end is set later", () => {
+    const f = fixture();
+    const created = netflix(f);
+    f.recurring.generateDue(NOW, "2026-02-20"); // 05.01, 05.02
+    f.recurring.pause(created.id, "2026-02-21T08:00:00.000Z");
+    f.recurring.resume(created.id, "2026-06-20T08:00:00.000Z", "2026-06-20");
+    const recurrence = ending({ kind: "until", date: "2026-08-31" });
+    saveForm(f, created.id, { recurrence }, "2026-06-21T09:00:00.000Z");
+    f.recurring.generateDue(NOW, "2026-12-10");
+    expect(chargedDays(f, created.id)).toEqual(["2026-01-05", "2026-02-05", "2026-07-05", "2026-08-05"]);
+  });
+
+  it("moves the next charge with the end, when that comes before it or after the last one", () => {
+    const f = fixture();
+    const [shortened, extended] = [netflix(f), netflix(f, { recurrence: ending({ kind: "count", total: 2 }) })];
+    f.recurring.generateDue(NOW, "2026-03-20");
+    saveForm(f, shortened.id, { recurrence: ending({ kind: "until", date: "2026-03-31" }) }, NOW);
+    saveForm(f, extended.id, { recurrence: ending({ kind: "count", total: 4 }) }, NOW);
+    f.recurring.generateDue(NOW, "2026-12-10");
+    expect(chargedDays(f, shortened.id)).toEqual(["2026-01-05", "2026-02-05", "2026-03-05"]);
+    expect(chargedDays(f, extended.id)).toEqual(["2026-01-05", "2026-02-05", "2026-03-05", "2026-04-05"]);
+  });
+
+  it("charges the same days, whatever is corrected in between that is not the schedule", () => {
+    const f = fixture();
+    // A fixed sequence, so a failure names one that can be run again.
+    let state = 7;
+    const pick = (below: number): number => (state = (state * 48_271) % 2_147_483_647) % below;
+    for (let run = 0; run < 40; run += 1) {
+      const recurrence: RecurrenceRule = {
+        freq: { kind: "monthly-date", interval: 1 + pick(2), day: 1 + pick(31) },
+        end: pick(3) === 0 ? { kind: "count", total: 1 + pick(9) } : { kind: "never" },
+      };
+      const [untouched, edited] = [netflix(f, { recurrence }), netflix(f, { recurrence })];
+      const steps: string[] = [];
+      let paused = false;
+      for (let month = 1; month <= 12; month += 1) {
+        const today = `2026-${String(month).padStart(2, "0")}-${String(1 + pick(28)).padStart(2, "0")}`;
+        const now = `${today}T08:00:00.000Z`;
+        const step = ["charge", "charge", "edit", "pause or resume"][pick(4)];
+        steps.push(`${today} ${String(step)}`);
+        if (step === "charge") f.recurring.generateDue(now, today);
+        if (step === "edit") {
+          saveForm(f, edited.id, { amount: -1 - pick(9_999), name: `N${String(month)}` }, now);
+          // An end that comes after the year names the same days in it.
+          const end = { kind: "until", date: `203${String(pick(9))}-12-31` } as const;
+          if (recurrence.end.kind === "never") saveForm(f, edited.id, { recurrence: { ...recurrence, end } }, now);
+        }
+        if (step === "pause or resume") {
+          for (const { id } of [untouched, edited]) {
+            if (paused) f.recurring.resume(id, now, today);
+            else f.recurring.pause(id, now);
+          }
+          paused = !paused;
+        }
+      }
+      f.recurring.generateDue(NOW, "2027-01-31");
+      expect(chargedDays(f, edited.id), steps.join(", ")).toEqual(chargedDays(f, untouched.id));
+    }
+    expect(f.transactions.listActive().length).toBeGreaterThan(200);
   });
 
   it("charges the day itself when the rule names it — resuming means „naplaćuj me od sada“", () => {

@@ -467,6 +467,7 @@ export const electronicsSr = {
     open: "Kod",
     copy: "Kopiraj",
     copied: "Kopirano.",
+    copyFailed: "Nije kopirano",
     /** The ellipsis is the OS convention for „this opens a dialog". */
     saveAs: "Sačuvaj kao…",
     close: "Zatvori",

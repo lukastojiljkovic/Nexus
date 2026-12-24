@@ -17,7 +17,10 @@
  * out when the page failed to open. The elements themselves are NOT walked:
  * validating them here would be re-implementing Excalidraw's own `restore`,
  * which already runs on the way in and repairs what it can. This is a gate on
- * the shape of the file, never a second opinion about a rectangle.
+ * the shape of the file, never a second opinion about a rectangle. The one rule
+ * inside the containers is about `files`, and it is not about the drawing: an
+ * image the scene does not carry inside itself is dropped
+ * (`foreignCanvasFiles`), because the editor would fetch it.
  *
  * **`appState` is already narrow when it arrives.** `serializeAsJSON` runs its
  * own `cleanAppStateForExport` first, so scroll position, zoom, selection and
@@ -51,7 +54,9 @@ export const CANVAS_SCENE_TYPE = "excalidraw";
  *
  * Refused rather than truncated, and refused with a named error the page turns
  * into a sentence: silently dropping the images out of somebody's diagram to
- * make it fit is the one repair a canvas must never make.
+ * make it fit is the one repair a canvas must never make. (An image that is not
+ * embedded is dropped, for another reason and never silently: the surfaces that
+ * meet one say so — `foreignCanvasFiles`.)
  */
 export const MAX_CANVAS_SCENE_LENGTH = 8 * 1024 * 1024;
 
@@ -83,6 +88,35 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
+ * An image the scene carries inside itself: a `data:image/…` URL, spelled
+ * exactly so. Excalidraw hands `files[id].dataURL` to an image element as it
+ * stands, so anything else names a place to fetch the image FROM — and on a
+ * page served from `file:`, `file://host/…`, `//host/…` and `\\host\…` all name
+ * another machine, which Windows reaches over SMB. Anchored on the raw text, no
+ * trimming: a URL parser drops leading spaces and inner tabs, this test does
+ * not, so nothing that passes it can parse as another scheme.
+ */
+const EMBEDDED_IMAGE = /^data:image\/[a-z0-9.+-]+[;,]/i;
+
+function isEmbeddedImage(file: unknown): boolean {
+  return isRecord(file) && typeof file.dataURL === "string" && EMBEDDED_IMAGE.test(file.dataURL);
+}
+
+/**
+ * The ids of the files in a scene's `files` whose image is NOT embedded in it —
+ * what `validateCanvasScene` drops. Exported so a surface that refuses one can
+ * say so; the rule itself lives only here.
+ */
+export function foreignCanvasFiles(files: Record<string, unknown>): string[] {
+  return Object.keys(files).filter((id) => !isEmbeddedImage(files[id]));
+}
+
+/** `files` with only the embedded images left in it. */
+function embeddedFilesOnly(files: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(files).filter(([, file]) => isEmbeddedImage(file)));
+}
+
+/**
  * Structural validation of a scene from an untrusted caller, returning the
  * CANONICAL form or null.
  *
@@ -91,6 +125,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * own with the field they were asked about, and the ones that are merely asking
  * (the renderer, deciding whether a stored board can be opened) get an answer
  * they can branch on without a try/catch.
+ *
+ * **The one thing it removes: a file whose image is not embedded**
+ * (`foreignCanvasFiles`). The canonical form keeps only `data:image/…` files, so
+ * every path that goes through here — the store's write and read, main's IPC
+ * check, the archive reader — carries no URL an image could be fetched from. A
+ * board stored before the rule comes back without that file, and the editor
+ * draws its usual placeholder where the image was.
  */
 export function validateCanvasScene(value: unknown): CanvasScene | null {
   if (!isRecord(value)) return null;
@@ -106,7 +147,7 @@ export function validateCanvasScene(value: unknown): CanvasScene | null {
     source: value.source,
     elements: [...value.elements],
     appState: { ...value.appState },
-    files: { ...value.files },
+    files: embeddedFilesOnly(value.files),
   };
 }
 

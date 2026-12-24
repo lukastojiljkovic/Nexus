@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -25,6 +25,7 @@ const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
  */
 const GATE = "apps/desktop/scripts/generate-licences.mjs";
 const NOTICES = "apps/desktop/src/renderer/src/data/licences.json";
+const LICENCES = "apps/desktop/build/licences";
 const REPO_NOTICES = join(REPO_ROOT, NOTICES);
 
 /**
@@ -121,6 +122,14 @@ const SKELETON = [
   // held the entry point and not this file fails at IMPORT, before it can ask
   // anything about the notices it was built to compare.
   "apps/desktop/scripts/package-notice.mjs",
+  // The notices no package carries, and what they are read from.
+  "apps/desktop/scripts/third-party.mjs",
+  ...readdirSync(join(REPO_ROOT, "apps/desktop/build"))
+    .filter((name) => name.endsWith("-sources.json"))
+    .map((name) => `apps/desktop/build/${name}`),
+  ...readdirSync(join(REPO_ROOT, LICENCES), { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(REPO_ROOT, join(entry.parentPath, entry.name))),
 ];
 
 /** Every `node_modules` of the real tree that the scratch tree links back to. */
@@ -213,7 +222,7 @@ describe("the committed notices", () => {
     // assertion that says the comparison happened.
     expect(result.stdout).toContain(`check-licences: ${NOTICES} is what this tree produces`);
 
-    const counts = /\((\d+) packages, (\d+) font families\)/.exec(result.stdout);
+    const counts = /\((\d+) packages, (\d+) font families, (\d+) data sets\)/.exec(result.stdout);
     expect(counts, `the acceptance sentence carried no counts: ${result.stdout}`).not.toBeNull();
     // FLOORS, not the counts themselves. What they separate is „the gate walked
     // the dependency graph" from „the gate walked nothing" — pinning 286 and 7
@@ -221,6 +230,7 @@ describe("the committed notices", () => {
     // gate's business to notice and not this suite's to duplicate.
     expect(Number(counts[1])).toBeGreaterThan(100);
     expect(Number(counts[2])).toBeGreaterThan(3);
+    expect(Number(counts[3])).toBeGreaterThan(3);
   });
 
   /**
@@ -294,7 +304,7 @@ describe("the same notices, in a scratch tree", () => {
 
     expect(result.status, result.stderr).toBe(0);
     expect(result.stdout).toContain(`check-licences: ${NOTICES} is what this tree produces`);
-    expect(result.stdout).toMatch(/\(\d+ packages, \d+ font families\)/);
+    expect(result.stdout).toMatch(/\(\d+ packages, \d+ font families, \d+ data sets\)/);
   });
 
   it("are rejected when they credit a version the tree has moved past", () => {
@@ -333,6 +343,17 @@ describe("the same notices, in a scratch tree", () => {
     expect(result.status, result.stderr).toBe(1);
     expect(result.stderr).toContain(`${NOTICES} does not describe this tree`);
     expect(result.stderr).toContain(`  ${PHANTOM.name}: removed`);
+  });
+
+  /** The third of the committed outputs: the list of sources that ships beside the licence texts. */
+  it("are rejected when the list of sources beside the licence texts is not what the pins produce", () => {
+    writeScratch(JSON.parse(COMMITTED.toString("utf8")));
+    writeFileSync(join(scratch, LICENCES, "SOURCES.txt"), "the sources of another release\n");
+
+    const result = check(GATE, scratch);
+
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toContain(`${LICENCES}/SOURCES.txt`);
   });
 });
 

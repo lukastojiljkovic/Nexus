@@ -6,21 +6,225 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [3.0.1] - 2026-12-24
+
+A security release: every Nexus 3.0.0 user should update. It also carries the
+dependency updates since 3.0.0.
+
 ### Changed
 
 - **Electron 44.12.1**, from 44.9.3.
+- **The assistant's language model runs on Vulkan on every graphics card.** On a
+  computer with NVIDIA's CUDA installed it used CUDA until now. The CUDA libraries
+  are no longer in the package, which makes the installed app about 520 MB smaller
+  on Windows.
+- **Mahjong has a new board, Fortress**, with 144 tiles in four layers. A game
+  saved in an earlier version opens with the same tiles left, its time and its
+  shuffles, laid out on the new board.
+- **Every licence notice is in one place.** Settings → Licences also lists the
+  parts inside the native libraries and the installers, every font and the data
+  tables, each with its full text, and the texts are in the installed app under
+  `resources/licences`. The sources of libvips, of the LGPL and MPL libraries
+  built into it, of the AppImage's start program and of two of the Windows
+  installer's plug-ins are attached to the release.
+- **The AppImage no longer brings six system libraries of its own** (the tray
+  icon's and notifications' among them). Nexus uses the ones the desktop has, as
+  the tar.gz does.
+- **The texts about the network are exact.** The privacy page, the README, the
+  manual and Settings say what each network mode contacts, what a web search
+  sends and how a download is checked. The sentence beside the assistant's web
+  search switch now also names the pages it opens, each after you confirm it; it
+  used to say that nothing but your query leaves the computer. ONNX Runtime, the
+  library behind voice and translation, can send usage events on Linux and macOS;
+  Nexus itself now switches that off. On Windows it has no such switch and sends
+  nothing itself, but it writes trace events to Windows, as the privacy page explains.
+- **The translator and the assistant say when Windows lacks what they need.** Both
+  use Microsoft Visual C++ Redistributable (x64), which Nexus does not include.
+  Where it is missing or out of date, the page now names it and has a button that
+  opens Microsoft's download page in your browser.
 - **Updated libraries:** the Tiptap editor 3.35.1, MapLibre GL 6.21.0,
   dxf-viewer 1.0.51, mathjs 15.3.0, KaTeX 0.19.1, Transformers.js 4.3.2,
   sharp 0.35.6, hash-wasm 4.13.0 (the Argon2id behind the passcode and the
-  Recovery Kit) and pbf 5.2.1. three.js stays on 0.186, the line dxf-viewer
-  accepts, so the app ships one copy of it. The third-party notices list the
-  new versions.
+  Recovery Kit), pbf 5.2.1 and music-metadata 13.6.3. three.js stays on 0.186,
+  the line dxf-viewer accepts, so the app ships one copy of it. The third-party
+  notices list the new versions.
 - **Build tools:** electron-builder 26.18.0, Vite 7.3.8, Vitest 5.1.2 and
   Turborepo 2.11.13.
 
+### Fixed
+
+- **Nexus did not open on a Mac, in 3.0.0 or earlier.** The app in the macOS
+  package was changed after it was signed, so macOS called it damaged or closed it
+  at once. It is now signed last, and every release checks the finished package on a Mac before it is
+  published. The first start needs **Open Anyway** in System Settings → Privacy &
+  Security; the README has the steps.
+- **Private notes refused their own password after the account was opened with
+  its recovery kit on another computer, and the recovery code, which was meant to
+  open them too, was asked for nowhere.** The Private lock screen now takes the
+  recovery code and lets you set a new password; after a move to a new computer it
+  asks for the code at once. If you made a new recovery code while private notes
+  were locked, use their password: that code does not open them.
+- **Private notes that open with the account passcode kept the old one after you
+  changed it.** They now change with the account. If yours still open only with the
+  previous passcode, enter the present one, then the previous one in the field that
+  appears, and they are set right.
+- **A new recovery code made while private notes were locked took their recovery
+  away without a word.** Nexus now says so first. Enter the present code there, and
+  the new one opens the private notes of every profile. Setting up private notes in
+  a second profile asks the same.
+- **A new recovery code could vanish from the screen before it was written down,**
+  as soon as the window lost and got back the focus, or when its page was left while
+  the code was being made. The code from before opened nothing any more by then.
+  Nexus now shows the new one above every page until you press "Continue". If this has
+  happened to you, make another new code in Settings.
+- **A lock that came while private notes were being unlocked could leave them
+  open:** at once after their own lock or a minimised window, and after a lock of
+  Nexus at its next unlock, without their own password. They now stay locked.
+- **A new passcode and a new recovery code made at the same moment could undo each
+  other,** so that the one Nexus had just shown did not open the account. Settings now
+  finishes one before it starts the other.
+- **An open PDF preview kept Nexus running after its main window was closed, with
+  the account still open.** Closing the main window now closes the previews too
+  and ends the program.
+- **On a Mac, Nexus stayed open without a window after it was closed, and the
+  Dock brought it back without asking for the passcode.** Closing the window now
+  ends the program, ⌘Q quits it, and a restart from the settings no longer leaves
+  a second copy running.
+- **On a Mac, ⌘R reloaded the page and ⌥⌘I opened the developer tools.** The menu
+  bar no longer has them.
+- **On a Mac, refusing or closing the Keychain question made the account look
+  like data from another computer**, with only the recovery kit and deleting the
+  account as ways on. Nexus now says that the Keychain did not answer and offers
+  to open again, which brings the question back. The recovery kit still opens the
+  account without the Keychain; its key then lies in a file only you can read, and
+  goes back into the Keychain once that answers.
+- **On a Mac the assistant said that there was not enough memory for any local
+  model.** It counted only the memory that macOS keeps empty, which is close to
+  nothing on every Mac. It now also counts what macOS frees as soon as a program
+  asks for it.
+- **The scanner read a picture and then showed no text and "Average confidence:
+  0%", on every system.** The page now gets the lines that the engine read, each
+  with its confidence.
+- **Almost every "Copy" button did nothing, on every system**, the recovery code's
+  among them. They work now, and one that fails says so in the same place. Pages
+  still cannot read the clipboard, and only Nexus's own page can write to it.
+- **The full-screen button on a recorded video did nothing, on every system.** The
+  video now fills the screen.
+- **Text copied out of private notes stayed on the clipboard, although the notice
+  said that it would be cleared.** Nexus now clears it after 30 seconds, also from
+  the background or while locked, and at once when it closes. Whatever you copied
+  since then stays. If Nexus could not read the clipboard, it says that the text
+  stays there.
+- **Backups that named a deleted Culture venue or a removed pantry item could
+  not be restored.** A visit or plan whose venue was deleted, or a shopping line
+  whose pantry item was removed, kept its link in the backup, and restoring
+  refused the whole profile. Such backups, including the ones 3.0.0 wrote, now
+  restore; the row keeps the venue's or the item's name.
+- **The same happened after many other ordinary deletions**: a deck or a card
+  that was already practised, a subject, an exam, an account, a subscription, or
+  a task with subtasks. Such backups, including the ones 3.0.0 wrote, now
+  restore. The preview lists by name the records that come back on their own and
+  the few that cannot, such as a card without its deck, before you confirm. A
+  deleted account that still has transactions comes back as archived, so the
+  balances stay right, and so does a deleted subject that still has a deck or an
+  exam, with its cards.
+- **A backup with a recording or a music file over 50 MB could not be opened.**
+  The limit is now the largest file Nexus itself accepts, 512 MB.
+- **A backup could also be refused** because of an Anki card with an empty
+  side, a payee or a note cut in the middle by a bank CSV import, a transfer
+  between two accounts of which one later changed its currency, more than ten
+  thousand changes in Pantry, or two odometer readings on one day in Car.
+- **An export is now read back before it is written.** If a restore would refuse
+  it, for its content or its size, nothing is written, the older file stays, and
+  the message names the module and the record. An export that fails for any reason
+  no longer destroys the file it was saved over.
+- **An automatic backup that could not find some attached files counted as
+  successful**, and older copies were deleted after it. It now says that files are
+  missing. The copy is kept without them, and no older copy is deleted.
+- **An automatic backup could delete the backups of another computer or another
+  profile** with the same name in the same folder. The file name now says which
+  profile on which computer wrote it, and only those files are cleaned up.
+  Backups made by earlier versions stay until you delete them yourself.
+- **Undoing an import or a restore also deleted everything written after it,
+  without a word.** If newer work would be lost, Nexus now lists it and asks
+  first; keeping it is the default. The profile's name, picture and settings count
+  as well, and what Nexus writes by itself, such as a due subscription, does not.
+  The practice history of deleted cards is not in a backup: a restore removes it,
+  and so does undoing an import or a restore.
+- **An undo also deleted what no backup carries**, even the undo of a small
+  import: the loans in Library, the tickets in Culture, which recipes are in a
+  Cookbook collection, the reading history in Reference, and the assistant's
+  chosen model and its options. It now keeps them. A restore still deletes them,
+  the preview says so, and its undo brings them back.
+- **A restore and an import forgot the target retention of a single subject or
+  deck.** The backups had it, those of 3.0.0 as well, and now it is read.
+- **A restore or its undo that failed halfway could leave the profile without
+  part of its data.** Both now change everything or nothing, modules included,
+  and work for a study plan with several topics on one day.
+- **A note moved in or out of Private could be lost, or show up in Notes again,
+  when a restore or an import was undone afterwards.** Such a move now ends the
+  option to undo, and both dialogs say so before you confirm. After a restore
+  that also brought back private notes, undoing still works and takes the move
+  back too.
+- **A private note with a file larger than 50 MB could not be moved to Notes,
+  and every try left an empty note there with some of its files.** The dialog now
+  says that the file is too large, and a move that fails, or that a lock
+  interrupts, leaves nothing of the note in Notes. An empty note from an earlier
+  try is still there and can be deleted.
+- **Words of a note you moved into Private could stay in the search index's
+  data, inside the encrypted database.** Search no longer found them. A move into
+  Private now clears them, and any that earlier moves left there.
+- **A move into Private was reported as failed, although the note had moved,
+  when one of the note's files could not be deleted from the disk.** The move now
+  finishes and is reported as done; such a file stays on the disk, encrypted.
+- **The assistant could still find and quote a note after you moved it into
+  Private, and the text of its files, if it had read them before.** A move into
+  Private now takes them away from the assistant. The first unlock after this
+  update does the same for the notes you moved earlier, and clears the words they
+  left in the search index. Answers that already quote such a note stay in their
+  conversations.
+- **The same happened when a restore, or undoing one, put a note back into
+  Private:** the assistant could still find its text, and its words stayed in the
+  search index's data. Both now clear them at once.
+- **A second double click on the icon opened a second Nexus over the same data**,
+  and the two could overwrite each other's private notes and settings. The window
+  that is already open now comes up instead. A portable Nexus and an installed one
+  still run side by side.
+- **A start that failed said nothing**, so Nexus seemed not to open at all. A
+  dialog now says what failed.
+- **The source links of Cookbook recipes did nothing when clicked.** They now open
+  in your browser.
+- **Correcting a subscription could charge the months it had been paused.** After
+  a pause, a change of its price, name or note wrote a payment for every month in
+  between. Now only a change of its start date or of the days it falls on moves
+  the next payment.
+- **A recording longer than the automatic lock was lost**, and so was one that
+  was running when Nexus was locked or closed. While the Recorder records, Nexus
+  does not lock itself; locking or closing it ends the recording and saves it
+  first. One that reached the largest size or length Nexus can store, or whose
+  microphone or camera was unplugged, was lost too; it now ends there and is
+  saved. One that cannot be saved, for example because the disk is full, is kept
+  until Nexus closes, and a message offers to try again.
+- **Changes made to an attached file in another program were lost** when Nexus
+  locked, because the file it opens is a copy. The copy is now read-only, so the
+  other program asks where to save, and the button says "Open a copy".
+- **After one paste of more than 256 KB nothing typed later in that note was
+  saved**, even when the paste was removed as the message asks. The note now goes
+  on saving once the paste is removed.
+- **In Culture, one visit or place could be saved over another.** With the form of
+  one open, "Edit" on a second kept the first one's text, and "Save" wrote it over
+  the second. Each now opens in its own form.
+- **A visit, a place, a plan or a music entry in Culture that could not be saved was
+  lost**, such as a visit without a date, because its form closed first; so was a
+  change of the emergency card's own fields. The form now stays open and says so.
+- **Two texts promised more than Nexus does.** An automatic backup has no private
+  notes in it, and the transactions of a deleted account stay in the ledger.
+
 ### Security
 
-- **music-metadata 13.0.5**, which reads the tags of the music you import in
+- **Security fixes in the desktop app.** The details will be published in a
+  security advisory once the release is out.
+- **music-metadata 13.6.3**, which reads the tags of the music you import in
   Culture, replacing 12.2.2, for GHSA-6fmh-662p-w6f5 (moderate): a crafted M4A
   file could fill the app's memory and close it. Such a file is now refused as
   unreadable.
@@ -29,6 +233,9 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   GHSA-qm7q-q8h9-jg8q (moderate): in its SAFE_FOR_TEMPLATES mode, which is
   off in Mermaid's defaults, sanitised output could put a template expression
   back together when it was parsed again.
+- **es-toolkit 1.54.0**, replacing 1.50.0, for GHSA-mc5p-3gj7-h877 (high): its
+  `template` function could run options from outside as code. It comes with
+  Mermaid, which draws the canvas's diagrams and never calls that function.
 - **cross-spawn 7.1.2**, replacing 7.0.6, for GHSA-ghv9-86vm-4v8m (critical)
   and GHSA-w3gc-668g-rf8f (high): on Windows, an argument passed to a batch file
   could break out of its quoting and run a command. The shipped copy comes

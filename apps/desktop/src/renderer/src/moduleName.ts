@@ -22,6 +22,12 @@ export function moduleName(id: string): string {
   return lookup(strings.modules, id) ?? moduleCopyText(id, "name") ?? id;
 }
 
+/** What the backup and restore texts call one part of a profile: a module of the archive, a module of its own, or the profile's own name, picture and settings (`"profile"`). */
+export function archiveModuleName(id: string): string {
+  const s = strings.settings.restore;
+  return id === "profile" ? s.profileItself : (lookup(s.modules, id) ?? moduleName(id));
+}
+
 /**
  * A module's one-line description - the settings gallery's caption under its
  * name, and the keywords its gallery row answers to in the settings filter.

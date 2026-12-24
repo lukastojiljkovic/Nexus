@@ -138,6 +138,7 @@ const DERIVED_BALANCE = `
 export class FinAccountStore {
   private readonly insert: Database.Statement;
   private readonly selectActive: Database.Statement;
+  private readonly selectForExport: Database.Statement;
   private readonly selectActiveById: Database.Statement;
   private readonly updateFields: Database.Statement;
   private readonly markDeleted: Database.Statement;
@@ -158,6 +159,18 @@ export class FinAccountStore {
     this.selectActive = db.prepare(
       `SELECT ${COLUMNS} FROM fin_accounts
        WHERE profile_id = ? AND deleted_at IS NULL`,
+    );
+    this.selectForExport = db.prepare(
+      `SELECT id, profile_id, name, kind, currency, opening_balance,
+              CASE WHEN deleted_at IS NULL THEN archived ELSE 1 END AS archived,
+              created_at, updated_at
+         FROM fin_accounts a
+        WHERE a.profile_id = ?
+          AND (a.deleted_at IS NULL
+               OR EXISTS (SELECT 1 FROM fin_transactions t
+                           WHERE t.deleted_at IS NULL AND a.id IN (t.account_id, t.counter_account_id))
+               OR EXISTS (SELECT 1 FROM fin_recurring r
+                           WHERE r.deleted_at IS NULL AND r.account_id = a.id))`,
     );
     this.selectActiveById = db.prepare(
       `SELECT ${COLUMNS} FROM fin_accounts
@@ -199,6 +212,19 @@ export class FinAccountStore {
   /** This profile's live accounts, sr-Latn alphabetical by name (soft-deleted excluded; archived included and flagged). */
   listActive(): FinAccount[] {
     const rows = this.selectActive.all(this.profileId) as FinAccountRow[];
+    return rows
+      .map(toFinAccount)
+      .sort((a, b) => FIN_COLLATOR.compare(a.name, b.name) || a.id.localeCompare(b.id));
+  }
+
+  /**
+   * The accounts an export carries: the live ones, and every deleted one a live
+   * transaction or subscription still names, as archived. Deleting an account
+   * leaves its transactions in the ledger, on screen and in every total, and an
+   * archive can only carry a transaction together with its account.
+   */
+  listForExport(): FinAccount[] {
+    const rows = this.selectForExport.all(this.profileId) as FinAccountRow[];
     return rows
       .map(toFinAccount)
       .sort((a, b) => FIN_COLLATOR.compare(a.name, b.name) || a.id.localeCompare(b.id));

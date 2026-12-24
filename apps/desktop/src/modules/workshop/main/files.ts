@@ -2,8 +2,7 @@ import { writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { OpenDialogOptions } from "electron";
 import { BrowserWindow, dialog } from "electron";
-import { extensionForMime, sniffMime } from "@nexus/core";
-import { sanitizeFileName } from "../../../main/attachments.js";
+import { fileNameForType, sniffMime } from "@nexus/core";
 import { readFileBounded } from "../../../main/boundedRead.js";
 import { shellStrings } from "../../../main/shellStrings.js";
 import {
@@ -30,12 +29,11 @@ import { asBatchFiles, asBytes, asFileKind, asSuggestedName, numberedFileName } 
  * and the renderer sees a file's name and its bytes and nothing else.
  *
  * **Every write is named by main.** The renderer proposes a name and main
- * derives the real one: `sanitizeFileName` (the app's existing rule — no
- * separators, no control characters, never empty, capped) and then the
+ * derives the real one with `fileNameForType`, the rule an attachment is opened
+ * by: only what Windows keeps as written, never empty, capped, and with the
  * extension the bytes' own magic earns, so a PDF saved as `photo.png` is
  * written as `photo.pdf` rather than as a PNG the OS would hand to an image
- * viewer. That is `safeOpenName`'s rule from `attachments.ts`, applied to the
- * recording side instead of the opening side.
+ * viewer, and bytes of no known type are written with no extension.
  *
  * **Nothing here overwrites.** A single save is the native dialog's own
  * question — the OS asks before replacing a file, which is the right authority
@@ -70,22 +68,9 @@ function pickOptions(kind: "pdf" | "image"): OpenDialogOptions {
   };
 }
 
-/**
- * The name a written file gets: the proposed name, sanitized, with the
- * extension its own bytes earn.
- *
- * The base keeps whatever the user called it — a name is how they will find
- * the file again — and only the LAST extension is main's, which is
- * `safeOpenName`'s rule and its reason: on Windows the extension is what the
- * shell executes.
- */
+/** The name a written file gets: the proposed one, so that the user finds it again, with the extension its bytes earn. */
 function writtenName(suggested: string, bytes: Uint8Array): string {
-  const sanitized = sanitizeFileName(suggested);
-  const claimed = sanitized.lastIndexOf(".");
-  const base = claimed > 0 ? sanitized.slice(0, claimed) : sanitized;
-  const trimmed = base.trim();
-  const extension = extensionForMime(sniffMime(bytes));
-  return `${trimmed.length === 0 ? "workshop" : trimmed}${extension}`;
+  return fileNameForType(suggested, sniffMime(bytes), "workshop");
 }
 
 /** How many numbered siblings a batch will try before giving up on a name. */

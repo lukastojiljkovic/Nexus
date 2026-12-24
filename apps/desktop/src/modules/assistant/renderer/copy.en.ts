@@ -420,7 +420,7 @@ export const en: typeof sr = {
   },
   web: {
     sentence:
-      "With web search on, the assistant sends your query to the provider the tool names. Nothing else leaves this machine.",
+      "With web search on, the assistant asks before each search and each page. A query you confirm goes to the provider shown in the question; a page you confirm opens from its own site, or from the one that site redirects to.",
     modeBlocked:
       "The network mode allows no connection right now, so web search cannot act.",
   },

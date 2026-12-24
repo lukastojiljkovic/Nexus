@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { LICENCE_FONTS, LICENCE_PACKAGES, type LicenceEntry } from "./licences.js";
+import { LICENCE_DATA, LICENCE_FONTS, LICENCE_PACKAGES, type LicenceEntry } from "./licences.js";
 
 /**
  * THE gate on `data/licences.json`.
@@ -26,15 +26,16 @@ import { LICENCE_FONTS, LICENCE_PACKAGES, type LicenceEntry } from "./licences.j
  * existed to close.
  */
 
-const ALL: readonly LicenceEntry[] = [...LICENCE_PACKAGES, ...LICENCE_FONTS];
+const ALL: readonly LicenceEntry[] = [...LICENCE_PACKAGES, ...LICENCE_FONTS, ...LICENCE_DATA];
 
 /** The operative grant of the SIL OFL — present iff a notice really carries the licence rather than a pointer to it. */
 const OFL_GRANT = "Permission is hereby granted, free of charge, to any person obtaining";
 
 describe("the shipped third-party notices", () => {
-  it("carries both groups, non-empty", () => {
+  it("carries all three groups, non-empty", () => {
     expect(LICENCE_PACKAGES.length).toBeGreaterThan(0);
     expect(LICENCE_FONTS.length).toBeGreaterThan(0);
+    expect(LICENCE_DATA.length).toBeGreaterThan(0);
   });
 
   it("names every entry — an entry with no name, version or licence id is not a notice", () => {
@@ -52,7 +53,7 @@ describe("the shipped third-party notices", () => {
     expect(ALL.filter((entry) => entry.source.trim().length === 0).map((e) => e.id)).toEqual([]);
   });
 
-  it("carries no duplicate id — one key, one notice, across both groups", () => {
+  it("carries no duplicate id — one key, one notice, across the groups", () => {
     const seen = new Set<string>();
     const duplicates: string[] = [];
     for (const entry of ALL) {
@@ -62,21 +63,23 @@ describe("the shipped third-party notices", () => {
     expect(duplicates).toEqual([]);
   });
 
-  it("namespaces its two groups, so a font and a package can never collide", () => {
-    expect(LICENCE_PACKAGES.filter((entry) => !entry.id.startsWith("npm:"))).toEqual([]);
+  it("namespaces its groups, so a font, a table and a package can never collide", () => {
+    // `part:` is what a native binary contains and its npm package does not name.
+    expect(LICENCE_PACKAGES.filter((entry) => !/^(npm|part):/.test(entry.id))).toEqual([]);
     expect(LICENCE_FONTS.filter((entry) => !entry.id.startsWith("font:"))).toEqual([]);
+    expect(LICENCE_DATA.filter((entry) => !entry.id.startsWith("data:"))).toEqual([]);
   });
 
-  it("is sorted by id in both groups — the generator's determinism, checked from the outside", () => {
-    for (const group of [LICENCE_PACKAGES, LICENCE_FONTS]) {
+  it("is sorted by id in every group — the generator's determinism, checked from the outside", () => {
+    for (const group of [LICENCE_PACKAGES, LICENCE_FONTS, LICENCE_DATA]) {
       const ids = group.map((entry) => entry.id);
       expect(ids).toEqual([...ids].sort());
     }
   });
 
-  it("uses only the three declared statuses", () => {
+  it("uses only the declared statuses", () => {
     const unknown = ALL.map((entry) => entry.status).filter(
-      (status) => !["file", "declared-only", "unknown"].includes(status),
+      (status) => !["file", "upstream", "declared-only", "unknown"].includes(status),
     );
     expect(unknown).toEqual([]);
   });
@@ -109,7 +112,42 @@ describe("the shipped third-party notices", () => {
     expect(bad).toEqual([]);
   });
 
-  it("covers every font family the build copies, and no other", () => {
+  it("ships nothing without its licence and its notice", () => {
+    // The two gaps the format can state are for a dependency that has just
+    // arrived: its text goes into `build/licences/` before the change ships.
+    const gaps = ALL.filter(
+      (entry) => entry.status === "declared-only" || entry.licence === "UNKNOWN",
+    ).map((entry) => `${entry.id} (${entry.status}, ${entry.licence})`);
+    expect(gaps).toEqual([]);
+  });
+
+  it("credits the data the app is built on, by name and licence", () => {
+    expect(LICENCE_DATA.map((entry) => `${entry.id} ${entry.licence}`)).toEqual([
+      "data:bright-star-catalogue Credit asked",
+      "data:constellation-names-sr CC-BY-SA-4.0",
+      "data:fooddata-central CC0-1.0",
+      "data:geonames CC-BY-4.0",
+      "data:iau CC-BY-4.0",
+      "data:natural-earth Public domain",
+      "data:nllb-languages CC-BY-SA-4.0",
+      "data:pubchem Public domain",
+      "data:tz Public domain",
+    ]);
+  });
+
+  it("names what the native binaries contain", () => {
+    expect(LICENCE_PACKAGES.filter((entry) => entry.id.startsWith("part:")).map((entry) => entry.id)).toEqual([
+      "part:appimage-runtime",
+      "part:libvips",
+      "part:llama.cpp",
+      "part:onnxruntime",
+      "part:sqlite3mc",
+      "part:tesseract",
+      "part:windows-installer",
+    ]);
+  });
+
+  it("covers every font family the app carries, and no other", () => {
     // The families are `electron.vite.config.ts`'s to decide; the generator
     // reads that file's own DROPPED_FAMILIES so the two cannot drift. Two are
     // left out and must stay out — Xiaolai (a CJK fallback, 12.4 MB) and
@@ -121,7 +159,10 @@ describe("the shipped third-party notices", () => {
       "font:Cascadia",
       "font:ComicShanns",
       "font:Excalifont",
+      // KaTeX's formula fonts, and the one embedded for drawings.
+      "font:KaTeX",
       "font:Lilita",
+      "font:NotoSans",
       "font:Nunito",
       "font:Virgil",
     ]);
@@ -138,7 +179,7 @@ describe("the shipped third-party notices", () => {
    */
   it("ships no font whose licence could not be established", () => {
     const unestablished = LICENCE_FONTS.filter(
-      (entry) => entry.status !== "file" || entry.licence === "UNKNOWN",
+      (entry) => !/^(file|upstream)$/.test(entry.status) || entry.licence === "UNKNOWN",
     ).map((entry) => `${entry.id} (${entry.licence})`);
     expect(unestablished).toEqual([]);
   });
@@ -155,11 +196,8 @@ describe("the shipped third-party notices", () => {
   });
 
   it("keeps every font notice attributed — a licence without its copyright line is half a notice", () => {
-    // Every shipped family is `file` now, so this covers all of them. The
-    // `status` filter stays anyway: it is what keeps this test honest if a
-    // family ever arrives that the test above has to be argued with.
     const anonymous = LICENCE_FONTS.filter(
-      (entry) => entry.status === "file" && !/copyright|©/i.test(entry.notice),
+      (entry) => !/copyright|©/i.test(entry.notice),
     ).map((entry) => entry.id);
     expect(anonymous).toEqual([]);
   });

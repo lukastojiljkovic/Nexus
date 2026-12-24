@@ -42,6 +42,7 @@ import {
   privRead,
   privReadAttachmentForExport,
   privReadVersion,
+  privRenewCode,
   privResealForRestore,
   privSearch,
   privSessionBlobKey,
@@ -53,7 +54,6 @@ import {
   privUnlockedFor,
   privWrite,
   resetPrivStateForTests,
-  rewrapPrivKitsForNewCode,
   shouldCaptureVersion,
   type PrivDeps,
 } from "./priv.js";
@@ -83,6 +83,14 @@ function createProfile(name: string): string {
   return id;
 }
 
+/** The account's half of a new recovery code, which these tests have no account for. */
+function minting(code: string): PrivDeps["regenerateRecoveryKit"] {
+  return async (companion) => {
+    (await companion(code))(() => undefined);
+    return code;
+  };
+}
+
 function makeDeps(overrides: Partial<PrivDeps> = {}): PrivDeps {
   return {
     privateNotes: (pid) => new PrivateNoteStore(db.raw, pid),
@@ -90,9 +98,12 @@ function makeDeps(overrides: Partial<PrivDeps> = {}): PrivDeps {
     listProfileIds: () =>
       (db.raw.prepare("SELECT id FROM profiles").all() as { id: string }[]).map((row) => row.id),
     deviceSecret: () => DEVICE_SECRET,
+    earlierDeviceSecrets: () => [],
     kdfParams: () => FAST_KDF_PARAMS,
     verifyAccountPasscode: async () => ({ ok: true }),
-    regenerateRecoveryKit: async () => generateRecoveryCode(),
+    accountHasPasscode: () => true,
+    isAccountRecoveryCode: async () => false,
+    regenerateRecoveryKit: minting(generateRecoveryCode()),
     runInTransaction: (write) => db.raw.transaction(write)(),
     privBlobs: {
       write: async (id, sealed) => {
@@ -186,6 +197,8 @@ describe("privStatus", () => {
       unlocked: false,
       usesAccountPasscode: false,
       hasRecoveryKit: false,
+      needsRecoveryCode: false,
+      keychainRefused: false,
       autoLockMinutes: 5,
       lockOnMinimize: true,
     });
@@ -208,6 +221,8 @@ describe("privSetup", () => {
         unlocked: true,
         usesAccountPasscode: false,
         hasRecoveryKit: false,
+        needsRecoveryCode: false,
+        keychainRefused: false,
         autoLockMinutes: 5,
         lockOnMinimize: true,
       },
@@ -255,7 +270,7 @@ describe("privSetup", () => {
 
   it("regenerateKit mints ONE code that opens the PRIV DEK too — wrapPrivDekWithKit under the row's own salt", async () => {
     const code = generateRecoveryCode();
-    const deps = makeDeps({ regenerateRecoveryKit: vi.fn(async () => code) });
+    const deps = makeDeps({ regenerateRecoveryKit: minting(code) });
     const result = await privSetup(deps, profileId, {
       credential: PASSPHRASE,
       usesAccountPasscode: false,
@@ -623,12 +638,12 @@ describe("privSetLockPrefs / privHandleMinimize", () => {
   });
 });
 
-describe("rewrapPrivKitsForNewCode", () => {
+describe("privRenewCode", () => {
   it("re-wraps an UNLOCKED profile's kit under the new code and drops a LOCKED profile's stale kit to null", async () => {
     const deps = makeDeps();
     const otherProfile = createProfile("B");
 
-    // Profile B: set up with a kit, then lock — its DEK is unreachable.
+    // Profile B: set up with a kit, then locked by A's setup below — its DEK is unreachable.
     const otherSetup = await privSetup(deps, otherProfile, {
       credential: PASSPHRASE,
       usesAccountPasscode: false,
@@ -645,7 +660,8 @@ describe("rewrapPrivKitsForNewCode", () => {
     expect(setup.ok).toBe(true);
 
     const newCode = generateRecoveryCode();
-    await rewrapPrivKitsForNewCode(deps, newCode);
+    const renewing = makeDeps({ regenerateRecoveryKit: minting(newCode) });
+    expect(await privRenewCode(renewing, "accept")).toEqual({ ok: true, recoveryCode: newCode });
 
     // A (unlocked): the new code opens the new wrap.
     const settingsA = new PrivateSettingsStore(db.raw, profileId).get();

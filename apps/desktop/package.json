@@ -1,7 +1,7 @@
 {
   "name": "@nexus/desktop",
   "productName": "Nexus",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "private": true,
   "description": "Nexus desktop shell â€” Electron main/preload/renderer with the real SQLite database in the main process behind a typed, allowlisted IPC bridge (ADR-001, SEC-EL).",
   "main": "./out/main/index.js",
@@ -55,7 +55,7 @@
     "gerber-to-svg": "^4.2.8",
     "katex": "^0.19.1",
     "maplibre-gl": "^6.21.0",
-    "music-metadata": "^13.0.5",
+    "music-metadata": "^13.6.2",
     "node-llama-cpp": "^3.22.1",
     "pbf": "5.2.1",
     "pdf-lib": "^1.17.1",

@@ -8,10 +8,10 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
-  rmSync,
   writeSync,
 } from "node:fs";
 import { join } from "node:path";
+import { eraseTree } from "./eraseTree.js";
 import { shellStrings } from "./shellStrings.js";
 
 /**
@@ -221,29 +221,13 @@ function accountDirNames(userData: string): string[] {
     .sort();
 }
 
-/**
- * Erases a tombstone, forgiving a failure. On Windows a file another process
- * still holds open cannot be removed, and `rmSync`'s `force` only forgives a
- * missing path, not a busy one — but by the time this runs the account is
- * already gone from every scan and from the registry, so a directory that
- * outlives one attempt is residue, not a failed deletion. The boot sweep tries
- * again.
- */
-function purgeTombstone(path: string): void {
-  try {
-    rmSync(path, { recursive: true, force: true });
-  } catch {
-    // Left for `sweepDeletedAccountDirs` on a later launch.
-  }
-}
-
 /** Erases every tombstone a previous run could not finish erasing. Runs once at startup, beside the `tmp-open` sweep, and for the same reason: the process that made the residue is not around to clean it up. */
 export function sweepDeletedAccountDirs(userData: string): void {
   const root = accountsRoot(userData);
   if (!existsSync(root)) return;
   for (const entry of readdirSync(root, { withFileTypes: true })) {
     if (entry.isDirectory() && entry.name.endsWith(DELETING_DIR_SUFFIX)) {
-      purgeTombstone(join(root, entry.name));
+      eraseTree(join(root, entry.name));
     }
   }
 }
@@ -407,7 +391,9 @@ export function deleteAccount(userData: string, accountId: string): AccountRegis
   };
   writeRegistry(userData, next);
 
-  purgeTombstone(tombstone);
+  // The account is already gone from every scan and from the registry, so what
+  // outlives this is residue for `sweepDeletedAccountDirs`, not a failed deletion.
+  eraseTree(tombstone);
   return next;
 }
 

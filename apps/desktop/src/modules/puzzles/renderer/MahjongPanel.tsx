@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { MAHJONG_LAYOUT } from "@nexus/core";
 import { Button, Card, LoadingState } from "@nexus/ui";
 import type { MahjongStateView } from "../shared/ipc.js";
 import { activeLocale } from "../../../renderer/src/moduleKit/moduleSurface.js";
@@ -37,7 +38,7 @@ import {
 import { newSeed } from "./seed.js";
 
 /**
- * MAHJONG SOLITAIRE (ADR-090): the turtle, the free-tile rule, and a shuffle for
+ * MAHJONG SOLITAIRE (ADR-090): the fortress, the free-tile rule, and a shuffle for
  * a board that has run out.
  *
  * **Only free tiles are selectable, and the engine says which those are.** A
@@ -117,6 +118,7 @@ export function MahjongPanel({
   useEffect(() => {
     if (faces === null || board !== null) return;
     const fresh: MahjongStateView = {
+      layout: MAHJONG_LAYOUT,
       faces,
       remaining: new Array<boolean>(faces.length).fill(true),
       shuffles: 0,
@@ -277,9 +279,9 @@ export function MahjongPanel({
         <Readout label={copy.common.time} value={formatClock(clock.seconds)} />
       </div>
 
-      <div className="pz-turtle__scroll">
+      <div className="pz-fortress__scroll">
         <div
-          className="pz-turtle"
+          className="pz-fortress"
           style={{ width: `${box.width}px`, height: `${box.height}px` }}
           role="group"
           aria-label={variantLabel("mahjong", "turtle")}
@@ -289,12 +291,12 @@ export function MahjongPanel({
             const face = board.faces[index] ?? "";
             const parts = tileFace(face);
             const spot = tileBox(slotAt(index), cell);
-            const classes = ["pz-turtle__tile"];
-            if (selected === index) classes.push("pz-turtle__tile--selected");
+            const classes = ["pz-fortress__tile"];
+            if (selected === index) classes.push("pz-fortress__tile--selected");
             if (hintPair !== null && (hintPair[0] === index || hintPair[1] === index)) {
-              classes.push("pz-turtle__tile--hint");
+              classes.push("pz-fortress__tile--hint");
             }
-            if (!free.has(index)) classes.push("pz-turtle__tile--blocked");
+            if (!free.has(index)) classes.push("pz-fortress__tile--blocked");
             return (
               <button
                 key={index}

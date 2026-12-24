@@ -7,6 +7,7 @@ import { ZipFile } from "yazl";
 
 import { createArchiveWriter, DATA_FILES, type ArchiveKdfParams } from "@nexus/core";
 import { deriveArchiveKey, generateSalt } from "@nexus/core/auth";
+import * as stores from "@nexus/db";
 
 import {
   ArchiveReadError,
@@ -16,6 +17,7 @@ import {
   type ArchiveLimits,
   type ArchiveReadErrorCode,
 } from "./archiveReader.js";
+import { MAX_PROFILE_PICTURE_BYTES, NOTE_ATTACHMENT_MAX_BYTES } from "../shared/ipc.js";
 
 /**
  * Cheap Argon2id parameters — the minimum `validateKdfParams`
@@ -519,6 +521,32 @@ describe("archiveReader", () => {
       await expectArchiveError(() => openArchive(filePath, null, limits), "too-large");
 
       const archive = await openArchive(filePath, null);
+      await archive.close();
+    });
+
+    it("accepts by default the largest file any store accepts, and none larger", () => {
+      const caps = Object.entries(stores as Record<string, unknown>).filter(
+        (entry): entry is [string, number] => /^MAX_\w+_BYTES$/.test(entry[0]) && typeof entry[1] === "number",
+      );
+      expect(caps.map(([name]) => name)).toEqual(
+        expect.arrayContaining(["MAX_RECORDING_BYTES", "MAX_CULTURE_TRACK_BYTES", "MAX_NOTE_ATTACHMENT_BYTES"]),
+      );
+      expect(Math.max(...caps.map(([, bytes]) => bytes))).toBe(DEFAULT_ARCHIVE_LIMITS.maxBlobBytes);
+      expect(Math.max(MAX_PROFILE_PICTURE_BYTES, NOTE_ATTACHMENT_MAX_BYTES)).toBeLessThanOrEqual(
+        DEFAULT_ARCHIVE_LIMITS.maxBlobBytes,
+      );
+    });
+
+    it("bounds a file by the blob limit, not by the limit of one text entry", async () => {
+      const blobContent = Buffer.alloc(100, 0x44);
+      const zipBytes = await buildZip([
+        { path: "manifest.json", content: textEntry("{}") },
+        { path: `blobs/${sha256Hex(blobContent)}`, content: blobContent },
+      ]);
+      const filePath = fixturePath("archive.nexus.zip");
+      await writeFile(filePath, zipBytes);
+
+      const archive = await openArchive(filePath, null, { ...DEFAULT_ARCHIVE_LIMITS, maxEntryBytes: 50 });
       await archive.close();
     });
   });

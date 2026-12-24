@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
+import fs from "node:fs";
+import { mkdtemp, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,8 +24,12 @@ import {
 } from "@nexus/core";
 import { deriveArchiveKey, generateSalt } from "@nexus/core/auth";
 import {
+  BackupSettingsStore,
   CalendarSettingsStore,
   CardStore,
+  CollectionStore,
+  ConversationStore,
+  CultureStore,
   DashboardSetStore,
   DashboardSettingsStore,
   DashboardWidgetStore,
@@ -50,6 +55,7 @@ import {
   FitTargetStore,
   FitWorkoutStore,
   HabitStore,
+  LibraryStore,
   NexusDatabase,
   NoteAttachmentStore,
   NoteOrgStore,
@@ -61,6 +67,7 @@ import {
   TopicStore,
   PrivateNoteStore,
   ProfileStore,
+  RecipeStore,
   RestoreStore,
   SearchHistoryStore,
   SqliteFlagStore,
@@ -96,13 +103,24 @@ import type {
   TaskTag,
 } from "@nexus/db";
 
+const { showSaveDialog } = vi.hoisted(() => ({ showSaveDialog: vi.fn() }));
+vi.mock("electron", () => ({ app: { getVersion: () => "0.1.0-test" }, dialog: { showSaveDialog } }));
+
+/** Starting the translator's worker needs an Electron process; nothing here translates. */
+vi.mock("../modules/translator/main/nllb/workerEntry.js", () => ({ NLLB_WORKER_ENTRY: "" }));
+
 import * as apkgReaderModule from "./apkgReader.js";
+import { ArchiveUnreadableError, assertArchiveReadable } from "./archiveCheck.js";
+import { backupFileName, backupOwner, runBackupNow, type BackupRunnerDeps } from "./backup.js";
+import { recordTables, seedEveryTable } from "./everyTable.js";
+import { handleExport, type ImexExportDeps } from "./imex.js";
 import { shellStrings } from "./shellStrings.js";
 import * as archiveReaderModule from "./archiveReader.js";
 import * as csvReaderModule from "./csvReader.js";
 import * as icsReaderModule from "./icsReader.js";
+import { createModuleHost } from "./moduleHost.js";
 import { ModuleImportError, type ModuleImportBlob } from "./moduleIpc.js";
-import { deriveRestoredNotes, gatherProfileData, gatherProfileSettings } from "./profileData.js";
+import { deriveRestoredNotes, gatherProfileData, gatherProfileSettings, gatherStoredRows } from "./profileData.js";
 import type { ProfileDataDeps } from "./profileData.js";
 import {
   applyApkgImport,
@@ -143,8 +161,12 @@ import {
   replanLlmImport,
   restoreStatus,
   undoRestore,
+  requestUndo,
+  writtenSinceUndoPoint,
   type ImportDeps,
 } from "./restore.js";
+import { clearWordsOfGoneNotes } from "./privMoveLeftovers.js";
+import { markProfile, writtenSince, type ProfileContent } from "./writtenSince.js";
 
 /**
  * `restore.ts` holds two pieces of state at MODULE scope (`pending`/`undo`),
@@ -376,6 +398,7 @@ function makeTestDeps(
   const deps: ImportDeps = {
     ...profileDataDeps(handle, modules),
     restoreStore: (profileId) => new RestoreStore(handle.raw, profileId),
+    clearWordsOfGoneNotes: () => { clearWordsOfGoneNotes(handle.raw); },
     foreignImportStore: (profileId) => new ForeignImportStore(handle.raw, profileId),
     // The kit's section (ADR-090), over the seam above. The refusal's WORDING and
     // its CODE are duplicated from `main/moduleIpc.ts`'s `assertImportable`,
@@ -389,6 +412,7 @@ function makeTestDeps(
         if (!modules.knownIds.has(moduleId)) {
           throw new ModuleImportError(
             "unknown-module",
+            moduleId,
             `This archive carries data for module "${moduleId}", which this build does not know.`,
           );
         }
@@ -401,6 +425,7 @@ function makeTestDeps(
         } catch (error) {
           throw new ModuleImportError(
             "invalid-module-data",
+            moduleId,
             `This archive carries data for module "${moduleId}" that this build cannot read: ${
               error instanceof Error ? error.message : String(error)
             }`,
@@ -945,7 +970,7 @@ function seedProfile(handle: NexusDatabase, profileId: string, label: string): S
     { name: `${label} person`, kind: "birthday", month: 2, day: 29, year: 1992, note: "Beleška" },
     t0,
   );
-  const subject = subjectStore.create({ name: `${label} subject` });
+  const subject = subjectStore.create({ name: `${label} subject`, targetRetention: 0.85 });
   // A real material on that subject (migration 035), with bytes of its own so
   // the zip round trip carries a THIRD blob no other table references — the
   // member of `blobRefCount`'s union this lane added.
@@ -962,7 +987,7 @@ function seedProfile(handle: NexusDatabase, profileId: string, label: string): S
     "2026-01-01T00:02:00.000Z",
   );
   const exam = examStore.create({ subjectId: subject.id, examType: "pismeni", examDate: "2030-01-01" });
-  const deck = deckStore.create({ subjectId: subject.id, name: `${label} deck` });
+  const deck = deckStore.create({ subjectId: subject.id, name: `${label} deck`, targetRetention: 0.95 });
   const card = cardStore.create({ deckId: deck.id, front: "Q", back: "A" }, t0);
   const notification = notificationStore.recordDelivered(
     { source: "exam", entityId: exam.id, occurrenceKey: `${label}-occ`, title: "Podsetnik", body: "Telo poruke" },
@@ -1186,7 +1211,7 @@ function seedProfile(handle: NexusDatabase, profileId: string, label: string): S
 }
 
 function buildArchiveFor(
-  fixture: Pick<SeededFixture, "data" | "settings" | "picture">,
+  fixture: Pick<SeededFixture, "data" | "settings"> & { picture: ArchiveProfilePicture | null },
   profileId: string,
   profileName: string,
   profileKind: "personal" | "business" = "personal",
@@ -1339,6 +1364,9 @@ describe("restore", () => {
       );
       expect(new SubjectStore(dbB.raw, profileB).listActive()).toEqual(
         fixtureA.data.subjects.map((row) => ({ ...row, profileId: profileB })),
+      );
+      expect(new DeckStore(dbB.raw, profileB).listActive()).toEqual(
+        fixtureA.data.decks.map((row) => ({ ...row, profileId: profileB })),
       );
       expect(new NotificationStore(dbB.raw, profileB).listAll()).toEqual(
         fixtureA.data.notifications.map((row) => ({ ...row, profileId: profileB })),
@@ -1857,6 +1885,1129 @@ describe("restore", () => {
         name: "Target",
         pictureHash: null,
       });
+    });
+  });
+
+  describe("what was written after the operation an undo takes back", () => {
+    /** Profile B of `dbB`, with an import of profile A's archive just applied to it. */
+    async function imported(
+      before: (profileB: string, deps: ImportDeps) => void = () => undefined,
+    ): Promise<{ profileB: string; test: TestDepsHandle }> {
+      const profileA = createProfile(dbA, "A");
+      const fixtureA = seedProfile(dbA, profileA, "A");
+      const filePath = fixturePath("import.nexus.zip");
+      await writeFile(filePath, await buildArchiveZip(buildArchiveFor(fixtureA, profileA, "A"), fixtureA.blobBytes));
+      const profileB = createProfile(dbB, "B");
+      new TaskStore(dbB.raw, profileB).create({ title: "Od ranije" });
+      const test = makeTestDeps(dbB, filePath);
+      before(profileB, test.deps);
+      await pickImportFile(test.deps);
+      const preview = await previewImport(test.deps, profileB, null);
+      if (preview.status !== "ready") unreachable();
+      await applyImport(test.deps, profileB, preview.preview.token);
+      return { profileB, test };
+    }
+
+    it("is nothing right after it, and nothing for a profile without an undo", async () => {
+      const { profileB, test } = await imported();
+      expect(await writtenSinceUndoPoint(test.deps, profileB)).toEqual([]);
+      expect(await writtenSinceUndoPoint(test.deps, createProfile(dbB, "C"))).toEqual([]);
+    });
+
+    it("counts the profile's own name, picture and settings, which the undo puts back too", async () => {
+      const { profileB, test } = await imported();
+      const now = "2026-03-01T10:00:00.000Z";
+      dbB.raw.prepare("UPDATE profiles SET name = ? WHERE id = ?").run("Novo ime", profileB);
+      new ProfileStore(dbB.raw).setPicture(profileB, "f".repeat(64), "image/png", 10);
+      await new SqliteFlagStore(dbB.raw, profileB).set("finance", false);
+      new NotificationStore(dbB.raw, profileB).updateSettings({ morningHour: "06:15" }, now);
+      expect(await writtenSinceUndoPoint(test.deps, profileB)).toEqual([
+        { module: "profile", count: 4, names: [] },
+      ]);
+
+      await undoRestore(test.deps, profileB);
+      expect(test.deps.getProfile(profileB)).toMatchObject({ name: "B", picture: null });
+    });
+
+    /** Adds a subject with an exam and a study plan of an hour a day from 2 March 2026. */
+    function createStudyPlan(profileId: string): string {
+      const subject = new SubjectStore(dbB.raw, profileId).create({ name: "Analiza" });
+      const exam = new ExamStore(dbB.raw, profileId).create({
+        subjectId: subject.id, examType: "pismeni", examDate: "2026-04-01",
+      });
+      return new PlanStore(dbB.raw, profileId).createPlan(
+        { examId: exam.id, dailyMinutes: 60, startDate: "2026-03-02", examWeekBoost: false },
+        "2026-03-01T10:00:00.000Z",
+        "2026-03-01",
+      ).id;
+    }
+
+    it("counts a study plan as changed when a block of it is ticked, unticked, pinned or unpinned", async () => {
+      const now = "2026-03-01T12:00:00.000Z";
+      const plans = (id: string): PlanStore => new PlanStore(dbB.raw, id);
+      const blocks = { done: "", pinned: "" };
+      const { profileB, test } = await imported((id) => {
+        const [first, second] = plans(id).listBlocks(createStudyPlan(id));
+        if (!first || !second) throw new Error("Test setup: a plan with two blocks.");
+        Object.assign(blocks, { done: first.id, pinned: second.id });
+        plans(id).setBlockStatus(first.id, "done", now);
+        plans(id).setBlockPinned(second.id, true, now);
+      });
+      const written = (): Promise<unknown> => writtenSinceUndoPoint(test.deps, profileB);
+      const changed = [{ module: "study", count: 1, names: [] }];
+      expect(await written()).toEqual([]);
+      plans(profileB).setBlockPinned(blocks.pinned, false, now);
+      expect(await written()).toEqual(changed);
+      plans(profileB).setBlockPinned(blocks.pinned, true, now);
+      expect(await written()).toEqual([]);
+      plans(profileB).setBlockStatus(blocks.done, "planned", now);
+      expect(await written()).toEqual(changed);
+      // The next check lays an open block out anew, and the unticked one with it.
+      plans(profileB).syncAll(now, "2026-03-01");
+      expect(await written()).toEqual(changed);
+    });
+
+    it("does not count what only lost something that was deleted since", async () => {
+      const now = "2026-03-06T09:00:00.000Z";
+      const { profileB, test } = await imported((id) => {
+        const subject = new SubjectStore(dbB.raw, id).create({ name: "Analiza" });
+        const deck = new DeckStore(dbB.raw, id).create({ name: "Izvodi", subjectId: subject.id });
+        const notes = new NoteStore(dbB.raw, id);
+        const note = notes.create(now);
+        notes.setCardDeck(note.id, deck.id, now);
+      });
+      const accounts = new FinAccountStore(dbB.raw, profileB);
+      const categories = new FinCategoryStore(dbB.raw, profileB);
+      const recurring = new FinRecurringStore(dbB.raw, profileB);
+      const subjects = new SubjectStore(dbB.raw, profileB);
+      const decks = new DeckStore(dbB.raw, profileB);
+      expect(recurring.generateDue(now, "2026-03-06")).toBe(1);
+
+      const listed: Record<string, unknown> = {};
+      const removals: Record<string, () => void> = {
+        subscription: () => recurring.listActive().forEach(({ id }) => { recurring.softDelete(id, now); }),
+        category: () => categories.list().forEach(({ id }) => { categories.delete(id); }),
+        account: () => accounts.listActive().forEach(({ id }) => { accounts.softDelete(id, now); }),
+        subject: () => subjects.listActive().forEach(({ id }) => { subjects.softDelete(id); }),
+        deck: () => decks.listActive().forEach(({ id }) => { decks.softDelete(id); }),
+      };
+      for (const [what, remove] of Object.entries(removals)) {
+        remove();
+        listed[what] = await writtenSinceUndoPoint(test.deps, profileB);
+      }
+      expect(listed).toEqual({ subscription: [], category: [], account: [], subject: [], deck: [] });
+      expect(new FinTransactionStore(dbB.raw, profileB).listActive().length).toBeGreaterThan(0);
+    });
+
+    it("does not count what the app writes by itself, until the user takes a hand in it", async () => {
+      const { profileB, test } = await imported(createStudyPlan);
+      const plans = new PlanStore(dbB.raw, profileB);
+      const recurring = new FinRecurringStore(dbB.raw, profileB);
+      const transactions = new FinTransactionStore(dbB.raw, profileB);
+      // Every check of the scheduler does these two: past blocks become missed,
+      // the rest are laid out anew, and what has come due is charged.
+      const checked = "2026-03-06T08:00:00.000Z";
+      plans.syncAll(checked, "2026-03-06");
+      expect(recurring.generateDue(checked, "2026-03-06")).toBe(1);
+      expect(await writtenSinceUndoPoint(test.deps, profileB)).toEqual([]);
+
+      const now = "2026-03-06T09:00:00.000Z";
+      const [plan] = plans.listActive();
+      const [subscription] = recurring.listActive();
+      const charge = transactions.listActive().find((row) => row.date === "2026-03-05");
+      if (!plan || !subscription || !charge) throw new Error("Test setup: a plan, a subscription and its charge.");
+      const planned = plans.listBlocks(plan.id).filter((block) => block.status === "planned");
+      if (!planned[0] || !planned[1]) throw new Error("Test setup: two blocks ahead.");
+      plans.setBlockStatus(planned[0].id, "done", now);
+      plans.setBlockPinned(planned[1].id, true, now);
+      expect(await writtenSinceUndoPoint(test.deps, profileB)).toEqual([
+        { module: "study", count: 1, names: [] },
+      ]);
+      transactions.update(charge.id, { payee: "Ispravljeno" }, now);
+      recurring.update(subscription.id, { name: "Skuplje" }, now);
+      expect(await writtenSinceUndoPoint(test.deps, profileB)).toEqual([
+        { module: "study", count: 1, names: [] },
+        { module: "finance", count: 2, names: expect.arrayContaining(["Ispravljeno", "Skuplje"]) as string[] },
+      ]);
+    });
+
+    /** Runs `then` when the import has written its rows, before it notes the profile. */
+    function afterWriting(deps: ImportDeps, then: () => void): void {
+      const { foreignImportStore } = deps;
+      deps.foreignImportStore = (profileId) => {
+        const store = foreignImportStore(profileId);
+        const insertPlanned = store.insertPlanned.bind(store);
+        store.insertPlanned = (...args) => {
+          const written = insertPlanned(...args);
+          then();
+          return written;
+        };
+        return store;
+      };
+    }
+
+    it.each(["after the import", "before the undo"])("keeps the undo when the profile cannot be read %s, and says that nothing could be compared", async (when) => {
+      const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      let broken = false;
+      const { profileB, test } = await imported((_profileB, deps) => {
+        const { taskStore } = deps;
+        deps.taskStore = (profileId) => {
+          if (broken) throw new Error("cannot be read");
+          return taskStore(profileId);
+        };
+        afterWriting(deps, () => (broken = when === "after the import"));
+      });
+      expect(restoreStatus(profileB).undo).toMatchObject({ kind: "import" });
+      broken = when === "before the undo";
+      expect(await writtenSinceUndoPoint(test.deps, profileB)).toBeNull();
+      broken = false;
+      expect(log).toHaveBeenCalledOnce();
+
+      await undoRestore(test.deps, profileB);
+      expect(new TaskStore(dbB.raw, profileB).listActive().map(({ title }) => title)).toEqual(["Od ranije"]);
+    });
+
+    it("undoes at once when there is nothing newer, and otherwise only what the user let go", async () => {
+      const titles = (profileId: string): string[] => new TaskStore(dbB.raw, profileId).listActive().map(({ title }) => title).sort();
+      const { profileB, test } = await imported();
+      const together = titles(profileB);
+      new TaskStore(dbB.raw, profileB).create({ title: "Novo" });
+
+      const written = [{ module: "tasks", count: 1, names: ["Novo"] }];
+      expect(await requestUndo(test.deps, profileB, false)).toEqual({ undone: false, written });
+      expect(titles(profileB)).toEqual([...together, "Novo"].sort());
+      expect(await requestUndo(test.deps, profileB, true)).toMatchObject({ undone: true });
+      expect(titles(profileB)).toEqual(["Od ranije"]);
+
+      const again = await imported();
+      expect(await requestUndo(again.test.deps, again.profileB, false)).toMatchObject({ undone: true });
+      expect(titles(again.profileB)).toEqual(["Od ranije"]);
+    });
+
+    it("undoes nothing unasked when it cannot tell what is newer", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const { profileB, test } = await imported();
+      const { taskStore } = test.deps;
+      test.deps.taskStore = () => { throw new Error("cannot be read"); };
+      expect(await requestUndo(test.deps, profileB, false)).toEqual({ undone: false, written: null });
+      expect(taskStore(profileB).listActive().length).toBeGreaterThan(1);
+      expect(await requestUndo(test.deps, profileB, true)).toMatchObject({ undone: true });
+    });
+
+    it("offers no undo when the app was locked while the import was being noted", async () => {
+      const { profileB } = await imported((_profileB, deps) => {
+        const { flagStore } = deps;
+        let written = false;
+        afterWriting(deps, () => (written = true));
+        deps.flagStore = (profileId) => {
+          const store = flagStore(profileId);
+          const get = store.get.bind(store);
+          store.get = async () => {
+            if (written) clearRestoreState();
+            return get();
+          };
+          return store;
+        };
+      });
+      expect(restoreStatus(profileB).undo).toBeNull();
+    });
+
+    it("names what was added and what was changed, and not what was deleted or delivered", async () => {
+      const { profileB, test } = await imported();
+      const tasks = new TaskStore(dbB.raw, profileB);
+      const notes = new NoteStore(dbB.raw, profileB);
+      const now = "2026-03-01T10:00:00.000Z";
+      const [earlier, other] = ["Od ranije", "A blocker"].map((title) =>
+        tasks.listActive().find((task) => task.title === title),
+      );
+      const note = notes.list().find(({ title }) => title === "A note");
+      if (!earlier || !other || !note) throw new Error("Test setup: the import left out a row.");
+      tasks.create({ title: "Novo" });
+      tasks.update(earlier.id, { title: "Izmenjeno" });
+      tasks.softDelete(other.id);
+      notes.appendUpdate(note.id, noteSnapshotWithLink(note.id, "Dopisano", "Sebi"), "A note", now);
+      new NotificationStore(dbB.raw, profileB).recordDelivered(
+        { source: "exam", entityId: uuidv7(), occurrenceKey: "k", title: "Podsetnik", body: "Telo" },
+        now,
+      );
+      test.modules.exportsByProfile.set(profileB, [
+        { moduleId: "timers", payload: { version: 1, presets: [{ name: "Čaj" }], sound: "zvono" } },
+      ]);
+
+      const written = (await writtenSinceUndoPoint(test.deps, profileB)) ?? [];
+      const byModule = new Map(written.map((group) => [group.module, group]));
+      expect(byModule.get("tasks")).toMatchObject({ count: 2 });
+      expect([...(byModule.get("tasks")?.names ?? [])].sort()).toEqual(["Izmenjeno", "Novo"]);
+      expect(byModule.get("notes")).toEqual({ module: "notes", count: 1, names: ["A note"] });
+      expect(byModule.get("timers")).toEqual({ module: "timers", count: 2, names: ["Čaj"] });
+      expect(written).toHaveLength(3);
+    });
+
+    it("counts a private note written after a restore that replaced the private notes", async () => {
+      const { filePath } = await writePrivateArchive("private.nexus.zip");
+      const profileB = createProfile(dbB, "B");
+      const { deps, priv } = makeTestDeps(dbB, filePath);
+      priv.unlocked = true;
+      await pickRestoreFile(deps);
+      const preview = await previewRestore(deps, profileB, null);
+      if (preview.status !== "ready") unreachable();
+      await applyRestore(deps, profileB, preview.preview.token);
+      expect(await writtenSinceUndoPoint(deps, profileB)).toEqual([]);
+
+      new PrivateNoteStore(dbB.raw, profileB).writeSealed("nova", new Uint8Array([1, 2, 3]), "2026-03-01T10:00:00.000Z");
+      expect(await writtenSinceUndoPoint(deps, profileB)).toEqual([{ module: null, count: 1, names: [] }]);
+    });
+  });
+
+  describe("what no archive carries", () => {
+    /** `deps` with this build's own modules in place of the seam, each writing its own tables. */
+    function withRealModules(handle: NexusDatabase, deps: ImportDeps): ImportDeps {
+      const host = createModuleHost({
+        assertTrustedSender: () => undefined,
+        database: () => handle.raw,
+        notify: () => undefined,
+        schedule: () => () => undefined,
+        now: () => Date.parse("2026-05-01T00:00:00.000Z"),
+      });
+      return {
+        ...deps,
+        moduleExports: (profileId) => host.collectExports([profileId]),
+        assertImportable: (section) => { host.assertImportable(section); },
+        restoreModuleData: (profileId, section) => { host.applyImports(section, [profileId]); },
+        moduleBlobs: (section) => host.collectImportBlobs(section),
+      };
+    }
+
+    /** Every value of every column a profile's records have, in no order. */
+    function everyValue(handle: NexusDatabase): Map<string, Map<string, string[]>> {
+      return new Map(
+        recordTables(handle).map((table) => {
+          const rows = handle.raw.prepare(`SELECT * FROM "${table}"`).all() as Record<string, unknown>[];
+          const columns = Object.keys(rows[0] ?? {});
+          return [table, new Map(columns.map((name) => [name, rows.map((row) => JSON.stringify(row[name])).sort()]))];
+        }),
+      );
+    }
+
+    /** What an undo does not put back as it was. Nobody loses anything with it, and each line says why. */
+    const WRITTEN_ANEW = [
+      // A module that finds a row by what it says gives it a new id.
+      "assistant_conversations.id", "assistant_messages.conversation_id", "assistant_messages.id",
+      "calc_history.id", "lab_logs.id", "lab_samples.id", "lab_samples.log_id", "maps_pins.id",
+      "pantry_shopping.id", "reader_bookmarks.id", "timers_presets.id", "wiki_bookmarks.id",
+      // That a notice was read stays; when it was read becomes the moment of the undo.
+      "reader_acknowledged.acknowledged_at",
+      // Read again out of the attached files after every undo.
+      "note_attachments.extracted_text", "task_attachments.extracted_text",
+      // Read out of the notes themselves, whose edits are merged into one state.
+      "note_links", "note_updates",
+      // Made from messages that all come back, and made again when they no longer fit.
+      "assistant_conversations.summary", "assistant_conversations.summary_through",
+    ];
+
+    /** Profile B with a row in every table, and a file with an archive of another profile. */
+    async function everythingAndAnArchive(): Promise<{ profile: string; deps: ImportDeps }> {
+      const profile = createProfile(dbB, "B");
+      seedEveryTable(dbB, profile);
+      const profileA = createProfile(dbA, "A");
+      const fixtureA = seedProfile(dbA, profileA, "A");
+      const filePath = fixturePath("other.nexus.zip");
+      const archive = buildArchiveFor({ ...fixtureA, data: { ...fixtureA.data, modules: [] } }, profileA, "A");
+      await writeFile(filePath, await buildArchiveZip(archive, fixtureA.blobBytes));
+      return { profile, deps: withRealModules(dbB, makeTestDeps(dbB, filePath).deps) };
+    }
+
+    async function restoreOther(deps: ImportDeps, profile: string): Promise<void> {
+      await pickRestoreFile(deps);
+      const preview = await previewRestore(deps, profile, null);
+      if (preview.status !== "ready") unreachable();
+      await applyRestore(deps, profile, preview.preview.token);
+    }
+
+    async function importOther(deps: ImportDeps, profile: string): Promise<void> {
+      await pickImportFile(deps);
+      const preview = await previewImport(deps, profile, null);
+      if (preview.status !== "ready") unreachable();
+      await applyImport(deps, profile, preview.preview.token);
+    }
+
+    it.each([
+      ["an import", importOther],
+      ["a restore", restoreOther],
+    ])("is back after the undo of %s, in every table and column there is", async (_, operation) => {
+      const { profile, deps } = await everythingAndAnArchive();
+      const before = everyValue(dbB);
+      await operation(deps, profile);
+      expect(everyValue(dbB)).not.toEqual(before);
+      await undoRestore(deps, profile);
+
+      const after = everyValue(dbB);
+      const changed = [...before].flatMap(([table, columns]) => {
+        const now = after.get(table);
+        if (now?.size !== columns.size) return [table];
+        return [...columns].filter(([name, values]) => JSON.stringify(values) !== JSON.stringify(now.get(name))).map(([name]) => `${table}.${name}`);
+      });
+      expect(changed.filter((name) => !/[.](created_at|updated_at)$/.test(name)).sort()).toEqual([...WRITTEN_ANEW].sort());
+    });
+
+    /** The tables that a restore into an empty Nexus leaves empty. */
+    const IN_NO_ARCHIVE = [
+      // What the user loses with them is named on the manual's page about backups.
+      "backup_settings", "cookbook_collection_recipes", "cookbook_collections", "culture_plan_tickets", "elec_settings",
+      "library_goals", "library_loans", "search_history", "timers_countdowns", "wiki_history",
+      // Read out of the notes themselves, which arrive as one state each; these have no link in them.
+      "note_links", "note_updates",
+      // Only an archive with a password carries the private notes, and this one has none. The section's keys are in no archive.
+      "private_note_versions", "private_notes", "private_settings",
+    ];
+
+    it("is known by name: a restore into an empty Nexus brings back every other table", async () => {
+      const profileA = createProfile(dbA, "A");
+      seedEveryTable(dbA, profileA);
+      const source = withRealModules(dbA, makeTestDeps(dbA, null).deps);
+      const data = gatherProfileData(source, profileA);
+      const archive = buildArchiveFor({ data, settings: await gatherProfileSettings(source, profileA), picture: null }, profileA, "A");
+      const filePath = fixturePath("whole.nexus.zip");
+      await writeFile(filePath, await buildArchiveZip(archive, new Map(), new Set(["ab".repeat(32)])));
+
+      const profile = createProfile(dbB, "B");
+      await restoreOther(withRealModules(dbB, makeTestDeps(dbB, filePath).deps), profile);
+
+      const filled = (handle: NexusDatabase): string[] =>
+        [...everyValue(handle)].filter(([, columns]) => columns.size > 0).map(([table]) => table);
+      const arrived = new Set(filled(dbB));
+      expect(filled(dbA).filter((table) => !arrived.has(table))).toEqual(IN_NO_ARCHIVE.sort());
+    });
+
+    it("goes back in the undo's own transaction: an undo that cannot write it changes nothing, and works later", async () => {
+      const { profile, deps } = await everythingAndAnArchive();
+      const before = beside();
+      await restoreOther(deps, profile);
+      const restored = everyValue(dbB);
+      dbB.raw.exec("CREATE TRIGGER no_loans BEFORE INSERT ON library_loans BEGIN SELECT RAISE(ABORT, 'the disk is full'); END");
+      await expect(undoRestore(deps, profile)).rejects.toThrow("the disk is full");
+      expect(everyValue(dbB)).toEqual(restored);
+      expect(restoreStatus(profile).undo?.kind).toBe("restore");
+
+      dbB.raw.exec("DROP TRIGGER no_loans");
+      await undoRestore(deps, profile);
+      expect(beside()).toEqual(before);
+    });
+
+    const later = "2026-03-01T10:00:00.000Z";
+    const TICKET = { fileName: "new.pdf", mime: "application/pdf", sizeBytes: 3, sha256: "c".repeat(64) };
+
+    /** The one book, plan, recipe and shelf that the profile has. */
+    function records(profile: string) {
+      const only = (table: string): string => (dbB.raw.prepare(`SELECT id FROM ${table} WHERE profile_id = ?`).get(profile) as { id: string }).id;
+      const library = new LibraryStore(dbB.raw, profile);
+      const culture = new CultureStore(dbB.raw, profile);
+      const [book, plan, recipe, shelf] = ["library_items", "culture_plans", "cookbook_recipes", "cookbook_collections"].map(only) as [string, string, string, string];
+      return {
+        lend: () => { library.lend(book, { to: "Ana", lentOn: "2026-03-01" }, later); },
+        attach: () => { culture.addPlanTicket(plan, TICKET, later); },
+        detach: () => { for (const { id } of culture.listPlanTickets(plan)) culture.removePlanTicket(plan, id); },
+        shelve: () => { new CollectionStore(dbB.raw, profile).setMember(shelf, recipe, true, later); },
+        remove: () => {
+          library.softDeleteItem(book, later);
+          culture.softDeletePlan(plan, later);
+          new RecipeStore(dbB.raw, profile).softDelete(recipe, later);
+        },
+      };
+    }
+
+    /** What stands beside the records of the profile: the loans, the tickets, and the recipes on the shelves. */
+    const beside = (): unknown[] => [
+      ...dbB.raw.prepare("SELECT to_name AS name FROM library_loans ORDER BY name").all(),
+      ...dbB.raw.prepare("SELECT file_name AS name FROM culture_plan_tickets ORDER BY name").all(),
+      ...dbB.raw.prepare("SELECT recipe_id AS name FROM cookbook_collection_recipes ORDER BY name").all(),
+    ];
+
+    it("stays as it is through the undo of an import, which never touched it", async () => {
+      const { profile, deps } = await everythingAndAnArchive();
+      await importOther(deps, profile);
+      const { lend, detach } = records(profile);
+      lend();
+      detach();
+      dbB.raw.exec("UPDATE assistant_settings SET chat_model_id = 'new', top_k = NULL; DELETE FROM wiki_history");
+      const now = beside();
+      expect(now).toEqual([{ name: "Ana" }, { name: "x to_name" }, { name: expect.any(String) }]);
+      expect(await writtenSinceUndoPoint(deps, profile)).toEqual([]);
+
+      await undoRestore(deps, profile);
+      expect(beside()).toEqual(now);
+      expect(dbB.raw.prepare("SELECT chat_model_id AS model, top_k FROM assistant_settings").all()).toEqual([{ model: "new", top_k: null }]);
+      expect(dbB.raw.prepare("SELECT * FROM wiki_history").all()).toEqual([]);
+    });
+
+    it("comes back with a record deleted since the import, with what was added to it before that", async () => {
+      const { profile, deps } = await everythingAndAnArchive();
+      await importOther(deps, profile);
+      const { lend, attach, remove } = records(profile);
+      lend();
+      attach();
+      const now = beside();
+      expect(now).toHaveLength(5);
+      remove();
+      expect(await writtenSinceUndoPoint(deps, profile)).toEqual([]);
+
+      await undoRestore(deps, profile);
+      expect(beside()).toEqual(now);
+    });
+
+    it("is nothing to ask about when its record was deleted before the import", async () => {
+      const { profile, deps } = await everythingAndAnArchive();
+      records(profile).remove();
+      await importOther(deps, profile);
+      expect(await writtenSinceUndoPoint(deps, profile)).toEqual([]);
+    });
+
+    it("is asked about when it was written after a restore, and the undo brings back what stood before it", async () => {
+      const profile = createProfile(dbB, "B");
+      seedEveryTable(dbB, profile);
+      const filePath = fixturePath("own.nexus.zip");
+      const deps = withRealModules(dbB, makeTestDeps(dbB, filePath).deps);
+      const data = gatherProfileData(deps, profile);
+      const archive = buildArchiveFor({ data, settings: await gatherProfileSettings(deps, profile), picture: null }, profile, "B");
+      await writeFile(filePath, await buildArchiveZip(archive, new Map(), new Set(["ab".repeat(32)])));
+      // Still out, so the same book lent again after the restore cannot stand beside it.
+      dbB.raw.exec("UPDATE library_loans SET returned_on = NULL");
+      const before = beside();
+
+      await restoreOther(deps, profile);
+      expect(beside()).toEqual([]);
+      expect(await writtenSinceUndoPoint(deps, profile)).toEqual([]);
+      const { lend, attach, shelve, remove } = records(profile);
+      lend();
+      attach();
+      shelve();
+      expect(await writtenSinceUndoPoint(deps, profile)).toEqual(
+        expect.arrayContaining(["library", "culture", "cookbook"].map((module) => ({ module, count: 1, names: [] }))),
+      );
+      expect(await writtenSinceUndoPoint(deps, profile)).toHaveLength(3);
+      remove();
+      expect(await writtenSinceUndoPoint(deps, profile)).toEqual([]);
+
+      await undoRestore(deps, profile);
+      expect(beside()).toEqual(before);
+    });
+
+    it("leaves the settings chosen after a restore, and puts back the ones not chosen again", async () => {
+      const { profile, deps } = await everythingAndAnArchive();
+      const { top_k: before } = dbB.raw.prepare("SELECT top_k FROM assistant_settings").get() as { top_k: number };
+      await restoreOther(deps, profile);
+      new ConversationStore(dbB.raw, profile).setChatModel("new", later);
+      await undoRestore(deps, profile);
+      expect(dbB.raw.prepare("SELECT chat_model_id AS model, top_k FROM assistant_settings").all()).toEqual([{ model: "new", top_k: before }]);
+    });
+
+    it("treats the retention of a deck as the deck's other fields: asked about when changed since, and put back", async () => {
+      const { profile, deps } = await everythingAndAnArchive();
+      const decks = new DeckStore(dbB.raw, profile);
+      const [deck] = decks.listActive();
+      await importOther(deps, profile);
+      decks.update(deck!.id, { targetRetention: 0.95 });
+      expect(await writtenSinceUndoPoint(deps, profile)).toEqual([{ module: "study", count: 1, names: [deck!.name] }]);
+
+      await undoRestore(deps, profile);
+      expect(decks.listActive().map(({ targetRetention }) => targetRetention)).toEqual([deck!.targetRetention]);
+    });
+  });
+
+  describe("a profile in which rows were deleted", () => {
+    const deletedAt = "2026-02-01T00:00:00.000Z";
+
+    /** `deps` with one instance of each store, so its statements are prepared once and not once per deleted row. */
+    function withStandingStores(deps: ImportDeps): ImportDeps {
+      const standing = new Map<string, unknown>();
+      const members = Object.entries(deps as unknown as Record<string, (profileId: string) => unknown>);
+      return Object.fromEntries(
+        members.map(([name, member]) => {
+          if (!name.endsWith("Store")) return [name, member];
+          return [
+            name,
+            (profileId: string) => {
+              const key = `${name} ${profileId}`;
+              if (!standing.has(key)) standing.set(key, member(profileId));
+              return standing.get(key);
+            },
+          ];
+        }),
+      ) as unknown as ImportDeps;
+    }
+
+    /** `seedProfile` leaves out what no other test here needs: the rows that hang off its rows. */
+    function seedChildren(handle: NexusDatabase, profileId: string, ids: SeededFixture["ids"]): void {
+      const t0 = "2026-01-01T00:00:00.000Z";
+      new TaskStore(handle.raw, profileId).create({ title: "Podzadatak", parentId: ids.task.id });
+      new NoteOrgStore(handle.raw, profileId).createFolder({ parentId: ids.folder.id, name: "Unutra", color: null }, t0);
+      new CardStore(handle.raw, profileId).syncFromNote(
+        ids.note.id,
+        ids.deck.id,
+        [{ key: "k1", front: "Iz beleške", back: "Da", kind: "basic", clozeText: null, clozeOrdinal: null }],
+        t0,
+      );
+      new TopicStore(handle.raw, profileId).create({ examId: ids.exam.id, name: "Tema", deckId: ids.deck.id }, t0);
+      new PlanStore(handle.raw, profileId).createPlan(
+        { examId: ids.exam.id, dailyMinutes: 60, startDate: "2029-12-20", examWeekBoost: false },
+        t0,
+        "2029-12-01",
+      );
+      new FocusStore(handle.raw, profileId).create(
+        {
+          startedAt: "2026-01-02T10:00:00.000Z",
+          endedAt: "2026-01-02T10:25:00.000Z",
+          subjectId: ids.subject.id,
+          taskId: ids.task.id,
+        },
+        t0,
+      );
+      const documents = new DocumentStore(handle.raw, profileId);
+      const passport = documents.create({ docType: "pasos", label: "Pasoš", expiryDate: "2030-01-01" });
+      documents.renew(passport.id, "2040-01-01");
+    }
+
+    /** What a profile holds, with no meaning given to the order rows of equal rank come back in. */
+    function contentOf(data: ProfileData): Record<string, string[]> {
+      return Object.fromEntries(
+        Object.entries(data).map(([name, rows]) => [
+          name,
+          (rows as readonly unknown[]).map((row) => JSON.stringify(row)).sort(),
+        ]),
+      );
+    }
+
+    it("backs up, restores and undoes the restore whichever row was deleted", async () => {
+      const profile = createProfile(dbA, "A");
+      const fixture = seedProfile(dbA, profile, "A");
+      seedChildren(dbA, profile, fixture.ids);
+      const filePath = fixturePath("deleted-row.nexus.zip");
+      const deps = withStandingStores(makeTestDeps(dbA, filePath).deps);
+
+      const tables = dbA.raw
+        .prepare(
+          `SELECT t.name AS name FROM sqlite_master t JOIN pragma_table_info(t.name) c
+           WHERE t.type = 'table' AND c.name = 'deleted_at' ORDER BY t.name`,
+        )
+        .all() as { name: string }[];
+      const covered: string[] = [];
+      for (const { name: table } of tables) {
+        // The Inbox is the one row of all these that cannot be deleted.
+        const deletable = table === "task_lists" ? "is_inbox = 0" : "1";
+        const rows = dbA.raw
+          .prepare(`SELECT rowid AS id FROM "${table}" WHERE deleted_at IS NULL AND ${deletable}`)
+          .all() as { id: number }[];
+        if (rows.length > 0) covered.push(table);
+        for (const { id } of rows) {
+          const where = `with row ${String(id)} of ${table} deleted`;
+          dbA.raw.exec("SAVEPOINT one_deletion");
+          dbA.raw.prepare(`UPDATE "${table}" SET deleted_at = ? WHERE rowid = ?`).run(deletedAt, id);
+
+          const data = gatherProfileData(deps, profile);
+          const archive = buildArchiveFor({ ...fixture, data }, profile, "A");
+          await writeFile(filePath, await buildArchiveZip(archive, fixture.blobBytes));
+          await pickRestoreFile(deps);
+          const preview = await previewRestore(deps, profile, null);
+          expect(preview, where).toMatchObject({ status: "ready", preview: { warnings: [], settled: [] } });
+          if (preview.status !== "ready") unreachable();
+
+          await applyRestore(deps, profile, preview.preview.token);
+          expect(contentOf(gatherProfileData(deps, profile)), where).toEqual(contentOf(data));
+          await undoRestore(deps, profile);
+          expect(contentOf(gatherProfileData(deps, profile)), where).toEqual(contentOf(data));
+
+          dbA.raw.exec("ROLLBACK TO one_deletion");
+          dbA.raw.exec("RELEASE one_deletion");
+        }
+      }
+      // The rest of the tables with a `deleted_at` belong to kit modules, whose
+      // section this suite only carries.
+      expect(covered).toEqual([
+        "canvas_boards", "cards", "circuit_parts", "circuit_wires", "circuits", "decks", "events",
+        "exam_topics", "exams", "fin_accounts", "fin_recurring", "fin_transactions", "fit_exercises",
+        "fit_foods", "fit_meal_items", "fit_routines", "fit_workouts", "focus_sessions", "habits",
+        "notes", "people", "study_plans", "subjects", "task_lists", "tasks", "tracked_documents",
+      ]);
+    }, 300_000);
+
+    /** What the undo compares, of a profile that holds a row of every kind. */
+    async function comparedProfile(): Promise<{ profile: string; content: () => ProfileContent }> {
+      const profile = createProfile(dbA, "A");
+      seedChildren(dbA, profile, seedProfile(dbA, profile, "A").ids);
+      const deps = withStandingStores(makeTestDeps(dbA, null).deps);
+      const settings = await gatherProfileSettings(deps, profile);
+      const content = (): ProfileContent => ({
+        profileName: "A", profilePicture: null, settings, data: gatherStoredRows(deps, profile), privateRows: null,
+      });
+      return { profile, content };
+    }
+
+    it("finds nothing written since when any one row was deleted", async () => {
+      const { content } = await comparedProfile();
+      const mark = markProfile(content());
+      const tables = dbA.raw
+        .prepare(
+          `SELECT t.name AS name, MAX(c.name = 'deleted_at') AS soft
+           FROM sqlite_master t JOIN pragma_table_info(t.name) c
+           WHERE t.type = 'table' AND t.name <> 'profiles' AND t.name NOT LIKE '%fts%'
+           GROUP BY t.name HAVING MAX(c.name = 'id') = 1 ORDER BY t.name`,
+        )
+        .all() as { name: string; soft: number }[];
+      const listed: Record<string, unknown> = {};
+      const covered: string[] = [];
+      const refused = new Set<string>();
+      for (const { name: table, soft } of tables) {
+        const deletable = table === "task_lists" ? "is_inbox = 0" : "1";
+        const rows = dbA.raw.prepare(`SELECT rowid AS id FROM "${table}" WHERE ${deletable}`).all() as { id: number }[];
+        if (rows.length > 0) covered.push(table);
+        for (const { id } of rows) {
+          dbA.raw.exec("SAVEPOINT one_deletion");
+          try {
+            if (soft === 1) dbA.raw.prepare(`UPDATE "${table}" SET deleted_at = ? WHERE rowid = ?`).run(deletedAt, id);
+            else dbA.raw.prepare(`DELETE FROM "${table}" WHERE rowid = ?`).run(id);
+          } catch {
+            refused.add(table);
+          }
+          const written = writtenSince(mark, content(), []);
+          if (written.length > 0) listed[`row ${String(id)} of ${table}`] = written;
+          dbA.raw.exec("ROLLBACK TO one_deletion");
+          dbA.raw.exec("RELEASE one_deletion");
+        }
+      }
+      expect(listed).toEqual({});
+      // A section still holding tasks: its store takes them out of it first.
+      expect([...refused]).toEqual(["task_sections"]);
+      expect(covered).toEqual(expect.arrayContaining(["fin_categories", "fin_recurring", "note_folders", "decks", "subjects"]));
+    }, 300_000);
+
+    it("finds a change of any one field, but for what the app writes by itself", async () => {
+      const { content } = await comparedProfile();
+      const before = content();
+      const mark = markProfile(before);
+      const missed = new Set<string>();
+      let changes = 0;
+      for (const [collection, rows] of Object.entries(before.data) as [string, readonly Record<string, unknown>[]][]) {
+        rows.forEach((row, index) => {
+          // A charge nobody has edited; every edit of one also moves its `updatedAt`.
+          if (collection === "finTransactions" && row.recurringId !== null) return;
+          for (const [field, value] of Object.entries(row)) {
+            const changed = { ...row, [field]: typeof value === "number" ? value + 1 : typeof value === "boolean" ? !value : "changed" };
+            const data = { ...before.data, [collection]: rows.with(index, changed) };
+            changes += 1;
+            if (writtenSince(mark, { ...before, data }, []).length === 0) missed.add(`${collection}.${field}`);
+          }
+        });
+      }
+      expect(changes).toBeGreaterThan(500);
+      const byTheApp = /^(blocks|noteVersions|notifications)[.]/;
+      expect([...missed].filter((name) => !byTheApp.test(name)).sort()).toEqual([
+        "finRecurring.nextRun", "finRecurring.updatedAt", "finTransactions.recurringId", "notes.snapshot",
+      ]);
+    }, 300_000);
+
+    it("brings back a transfer whose account was given another currency later", async () => {
+      const profile = createProfile(dbA, "A");
+      const fixture = seedProfile(dbA, profile, "A");
+      const savings = fixture.data.finAccounts.find((account) => account.kind === "savings");
+      if (!savings) throw new Error("Test setup: a savings account.");
+      new FinAccountStore(dbA.raw, profile).update(savings.id, { currency: "EUR" }, "2026-02-01T00:00:00.000Z");
+      const filePath = fixturePath("currency.nexus.zip");
+      const { deps } = makeTestDeps(dbA, filePath);
+      const data = gatherProfileData(deps, profile);
+      expect(data.finTransactions.map((row) => row.counterAccountId)).toContain(savings.id);
+      await writeFile(filePath, await buildArchiveZip(buildArchiveFor({ ...fixture, data }, profile, "A"), fixture.blobBytes));
+
+      await pickRestoreFile(deps);
+      const preview = await previewRestore(deps, profile, null);
+      expect(preview).toMatchObject({ status: "ready", preview: { warnings: [], settled: [] } });
+      if (preview.status !== "ready") unreachable();
+      await applyRestore(deps, profile, preview.preview.token);
+      expect(contentOf(gatherProfileData(deps, profile))).toEqual(contentOf(data));
+    });
+
+    it("opens an archive whose records outlived their parents, and says what it does with each", async () => {
+      const profileA = createProfile(dbA, "A");
+      const fixtureA = seedProfile(dbA, profileA, "A");
+      // What an archive holds when the subject and the savings account were
+      // deleted and the records under them were not.
+      const data: ProfileData = {
+        ...fixtureA.data,
+        subjects: [],
+        finAccounts: fixtureA.data.finAccounts.filter((account) => account.kind !== "savings"),
+      };
+      const filePath = fixturePath("orphans.nexus.zip");
+      const archive = buildArchiveFor({ ...fixtureA, data }, profileA, "A");
+      await writeFile(filePath, await buildArchiveZip(archive, fixtureA.blobBytes));
+
+      const profileB = createProfile(dbB, "B");
+      const { deps } = makeTestDeps(dbB, filePath);
+      await pickRestoreFile(deps);
+      const preview = await previewRestore(deps, profileB, null);
+      if (preview.status !== "ready") unreachable();
+      expect(preview.preview.warnings).toEqual([]);
+      expect(preview.preview.settled.filter((group) => !group.kept)).toEqual([]);
+      const study = preview.preview.settled.find((group) => group.module === "study");
+      expect(study?.names).toContain("A deck");
+      expect(preview.preview.settled).toContainEqual(
+        expect.objectContaining({ module: "finance", kept: true, count: 1 }),
+      );
+
+      await applyRestore(deps, profileB, preview.preview.token);
+      // The transfer into the deleted account stays an outflow of the one left.
+      expect(
+        new FinTransactionStore(dbB.raw, profileB).listActive().map((row) => [row.amount, row.counterAccountId]),
+      ).toEqual(expect.arrayContaining([[-300_00, null]]));
+      // The deck keeps its cards under the subject's own id, out of the way.
+      expect(new SubjectStore(dbB.raw, profileB).listActive()).toMatchObject([
+        { id: fixtureA.ids.subject.id, name: "A deck", archived: true },
+      ]);
+      const restored = gatherProfileData(deps, profileB);
+      for (const rows of ["decks", "exams", "cards", "reviewLog"] as const) {
+        expect(restored[rows].map((row) => row.id)).toEqual(fixtureA.data[rows].map((row) => row.id));
+      }
+    });
+
+    it("leaves the profile as it was when a module refuses its own section", async () => {
+      const profileA = createProfile(dbA, "A");
+      const fixtureA = seedProfile(dbA, profileA, "A");
+      const filePath = fixturePath("refusing-module.nexus.zip");
+      await writeFile(
+        filePath,
+        await buildArchiveZip(buildArchiveFor(fixtureA, profileA, "A"), fixtureA.blobBytes),
+      );
+
+      const profileB = createProfile(dbB, "B");
+      new TaskStore(dbB.raw, profileB).create({ title: "Ostaje" });
+      const modules = moduleSeam();
+      const { deps } = makeTestDeps(dbB, filePath, null, null, null, null, modules);
+      const before = gatherProfileData(deps, profileB);
+      await pickRestoreFile(deps);
+      const preview = await previewRestore(deps, profileB, null);
+      if (preview.status !== "ready") unreachable();
+
+      modules.atApply = () => {
+        throw new Error("the module refuses");
+      };
+      await expect(applyRestore(deps, profileB, preview.preview.token)).rejects.toThrow("the module refuses");
+      expect(gatherProfileData(deps, profileB)).toEqual(before);
+      expect(restoreStatus(profileB).undo).toBeNull();
+
+      // Nor does an undo stop half way: it stays on offer, over a profile nothing touched.
+      const refuses = modules.atApply;
+      modules.atApply = null;
+      await applyRestore(deps, profileB, preview.preview.token);
+      const restored = gatherProfileData(deps, profileB);
+      modules.atApply = refuses;
+      await expect(undoRestore(deps, profileB)).rejects.toThrow("the module refuses");
+      expect(gatherProfileData(deps, profileB)).toEqual(restored);
+      expect(restoreStatus(profileB).undo).not.toBeNull();
+    });
+  });
+
+  describe("an export reads itself back before it is written", () => {
+    const profile = (id: string) => ({ id, name: "A", kind: "personal" as const, picture: null });
+
+    /** The deps of the manual export over the same database and the same blob store as `test`. */
+    function exportDeps(test: TestDepsHandle, blobBytes: ReadonlyMap<string, Uint8Array>): ImexExportDeps {
+      return {
+        ...test.deps,
+        moduleBlobs: () => [],
+        readBlob: async (sha256) => blobBytes.get(sha256) ?? null,
+        readPrivateBlob: async () => null,
+        getMainWindow: () => null,
+        collectPrivateNotes: async () => ({ data: null, skipped: null }),
+      };
+    }
+
+    it("writes a file that a restore opens", async () => {
+      const profileA = createProfile(dbA, "A");
+      const fixtureA = seedProfile(dbA, profileA, "A");
+      const filePath = fixturePath("export.nexus.zip");
+      const test = makeTestDeps(dbA, filePath);
+      showSaveDialog.mockResolvedValue({ canceled: false, filePath });
+
+      const result = await handleExport(exportDeps(test, fixtureA.blobBytes), profile(profileA), null);
+      expect(result).toMatchObject({ refused: false, path: filePath, missingAttachments: 0 });
+
+      await pickRestoreFile(test.deps);
+      expect(await previewRestore(test.deps, profileA, null)).toMatchObject({
+        status: "ready",
+        preview: { warnings: [], settled: [] },
+      });
+    });
+
+    it("names the record a restore would refuse, and leaves the file it would have replaced", async () => {
+      const profileA = createProfile(dbA, "A");
+      const fixtureA = seedProfile(dbA, profileA, "A");
+      // No store writes this; the ledger's own reader refuses it.
+      dbA.raw.prepare("UPDATE fin_transactions SET payee = ' Pijaca' WHERE payee = 'Maxi'").run();
+      const filePath = fixturePath("export.nexus.zip");
+      await writeFile(filePath, "the backup from last week");
+      showSaveDialog.mockResolvedValue({ canceled: false, filePath });
+      vi.spyOn(console, "error").mockImplementation(() => {});
+
+      const before = await readdir(dir);
+      const result = await handleExport(
+        exportDeps(makeTestDeps(dbA, null), fixtureA.blobBytes),
+        profile(profileA),
+        null,
+      );
+      expect(result).toEqual({
+        canceled: false,
+        refused: true,
+        tooLarge: false,
+        module: "finance",
+        recordName: " Pijaca",
+      });
+      expect(await readFile(filePath, "utf8")).toBe("the backup from last week");
+      expect(await readdir(dir)).toEqual(before);
+    });
+
+    it("leaves nothing of a file it could not finish, and the older one as it was", async () => {
+      const profileA = createProfile(dbA, "A");
+      const fixtureA = seedProfile(dbA, profileA, "A");
+      const filePath = fixturePath("export.nexus.zip");
+      await writeFile(filePath, "the backup from last week");
+      showSaveDialog.mockResolvedValue({ canceled: false, filePath });
+      const before = await readdir(dir);
+      const deps = exportDeps(makeTestDeps(dbA, null), fixtureA.blobBytes);
+      deps.readBlob = async () => {
+        await vi.waitFor(async () => { expect(await readdir(dir)).toContain("export.nexus.zip.partial"); }, 10_000);
+        throw new Error("the file is damaged");
+      };
+
+      await expect(handleExport(deps, profile(profileA), null)).rejects.toThrow("the file is damaged");
+      expect(await readFile(filePath, "utf8")).toBe("the backup from last week");
+      expect(await readdir(dir)).toEqual(before);
+    });
+
+    it("ends quietly when it fails in the middle of a write, and only once the file is closed", async () => {
+      const profileA = createProfile(dbA, "A");
+      const fixtureA = seedProfile(dbA, profileA, "A");
+      showSaveDialog.mockResolvedValue({ canceled: false, filePath: fixturePath("export.nexus.zip") });
+      const deps = exportDeps(makeTestDeps(dbA, null), fixtureA.blobBytes);
+      // Every write stays on its way to the disk for a while, and the read of an attachment fails during the first.
+      let begin = (): void => undefined;
+      const started = new Promise<void>((resolve) => { begin = resolve; });
+      let writes = 0;
+      const held = (["write", "writev"] as const).map((call) => {
+        const send = fs[call] as (...args: unknown[]) => void;
+        return vi.spyOn(fs, call).mockImplementation(((...args: unknown[]) => {
+          writes += 1;
+          begin();
+          setTimeout(() => {
+            writes -= 1;
+            send(...args);
+          }, 50);
+        }) as never);
+      });
+      deps.readBlob = async () => {
+        await started;
+        throw new Error("the file is damaged");
+      };
+      const unheard: unknown[] = [];
+      const hear = (reason: unknown): void => { unheard.push(reason); };
+      process.on("unhandledRejection", hear);
+      try {
+        await expect(handleExport(deps, profile(profileA), null)).rejects.toThrow("the file is damaged");
+        expect(writes).toBe(0);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(unheard).toEqual([]);
+      } finally {
+        process.off("unhandledRejection", hear);
+        for (const spy of held) spy.mockRestore();
+      }
+    });
+
+    it("refuses a module's section that its own module would refuse, and names the module", async () => {
+      const profileA = createProfile(dbA, "A");
+      const modules = moduleSeam();
+      modules.exportsByProfile.set(profileA, [{ moduleId: "timers", payload: { presets: "nijedan" } }]);
+      modules.parsers.set("timers", () => {
+        throw new Error("presets");
+      });
+      const test = makeTestDeps(dbA, null, null, null, null, null, modules);
+      const filePath = fixturePath("export.nexus.zip");
+      showSaveDialog.mockResolvedValue({ canceled: false, filePath });
+      vi.spyOn(console, "error").mockImplementation(() => {});
+
+      expect(await handleExport(exportDeps(test, new Map()), profile(profileA), null)).toEqual({
+        canceled: false,
+        refused: true,
+        tooLarge: false,
+        module: "timers",
+        recordName: null,
+      });
+      await expect(readFile(filePath)).rejects.toThrow("ENOENT");
+    });
+
+    it("refuses a file larger than a restore opens, before any of it is written", async () => {
+      const profileA = createProfile(dbA, "A");
+      const filePath = fixturePath("export.nexus.zip");
+      showSaveDialog.mockResolvedValue({ canceled: false, filePath });
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const deps = exportDeps(makeTestDeps(dbA, null), new Map());
+      const sizeBytes = archiveReaderModule.DEFAULT_ARCHIVE_LIMITS.maxBlobBytes + 1;
+      deps.moduleBlobs = () => [{ sha256: "a".repeat(64), sizeBytes }];
+
+      expect(await handleExport(deps, profile(profileA), null)).toEqual({
+        canceled: false,
+        refused: true,
+        tooLarge: true,
+        module: null,
+        recordName: null,
+      });
+      await expect(readFile(filePath)).rejects.toThrow("ENOENT");
+    });
+
+    it("refuses at the very size the reader refuses, for each of its limits", async () => {
+      const profileA = createProfile(dbA, "A");
+      const fixtureA = seedProfile(dbA, profileA, "A");
+      const archive = buildArchiveFor(fixtureA, profileA, "A", "personal", archivePrivateNotes());
+      const blobBytes = new Map(fixtureA.blobBytes);
+      blobBytes.set(ARCHIVE_PRIVATE_ATT, ARCHIVE_PRIVATE_ATT_BYTES);
+      blobBytes.set(ARCHIVE_PRIVATE_ATT_MISSING, new Uint8Array(5));
+      const filePath = fixturePath("limits.nexus.zip");
+      await writeFile(filePath, await buildArchiveZip(archive, blobBytes));
+
+      const { DEFAULT_ARCHIVE_LIMITS, openArchive } = archiveReaderModule;
+      const accepted = (limits: archiveReaderModule.ArchiveLimits): boolean => {
+        try {
+          assertArchiveReadable(archive, () => {}, limits);
+          return true;
+        } catch (error) {
+          expect(error).toMatchObject({ name: "ArchiveUnreadableError", at: { tooLarge: true } });
+          return false;
+        }
+      };
+      const sizes = (kind: string): number[] =>
+        archive.binaries.flatMap((entry) => (entry.kind === kind && entry.kind !== "bytes" ? [entry.sizeBytes] : []));
+      const exact: Partial<archiveReaderModule.ArchiveLimits> = {
+        maxEntries: archive.files.size + archive.binaries.length,
+        maxBlobBytes: Math.max(...sizes("attachment")),
+        maxPrivateBlobBytes: Math.max(...sizes("private-blob")),
+      };
+      for (const limit of Object.keys(DEFAULT_ARCHIVE_LIMITS) as (keyof archiveReaderModule.ArchiveLimits)[]) {
+        // The smallest value under which the export writes this archive.
+        let [refused, smallest] = [0, DEFAULT_ARCHIVE_LIMITS[limit]];
+        while (smallest - refused > 1) {
+          const middle = Math.floor((refused + smallest) / 2);
+          if (accepted({ ...DEFAULT_ARCHIVE_LIMITS, [limit]: middle })) smallest = middle;
+          else refused = middle;
+        }
+        expect(smallest, limit).toBeLessThan(DEFAULT_ARCHIVE_LIMITS[limit]);
+        if (exact[limit] !== undefined) expect(smallest, limit).toBe(exact[limit]);
+        await (await openArchive(filePath, null, { ...DEFAULT_ARCHIVE_LIMITS, [limit]: smallest })).close();
+        await expect(
+          openArchive(filePath, null, { ...DEFAULT_ARCHIVE_LIMITS, [limit]: smallest - 1 }),
+          limit,
+        ).rejects.toMatchObject({ code: "too-large" });
+      }
+    });
+
+    it.each([
+      ["data/finance.ndjson", "finance"],
+      ["data/notes/n1.ydoc", "notes"],
+      ["data/note-versions/n1/2.ydoc", "notes"],
+      ["data/modules.ndjson", null],
+      ["manifest.json", null],
+    ])("names the module whose part is too large: %s", (path, module) => {
+      const bytes = new Uint8Array(20);
+      const archive = path.endsWith(".ydoc")
+        ? { files: new Map(), binaries: [{ kind: "bytes" as const, path, bytes }] }
+        : { files: new Map([[path, "š".repeat(10)]]), binaries: [] };
+      const limits = { ...archiveReaderModule.DEFAULT_ARCHIVE_LIMITS, maxEntryBytes: 19 };
+      expect(() => assertArchiveReadable(archive, () => {}, limits)).toThrow(
+        expect.objectContaining({ at: { tooLarge: true, module, recordName: null } }),
+      );
+    });
+
+    it.each<[string, string, string[], BackupRunnerDeps["writeArchive"]]>([
+      [
+        "could not be restored", "archive-unreadable", [],
+        async () => {
+          throw new ArchiveUnreadableError(
+            { tooLarge: false, module: "finance", recordName: "Struja" },
+            "invalid-record",
+          );
+        },
+      ],
+      [
+        "breaks off half way", "write-failed", [],
+        async (_profile, _passphrase, filePath) => {
+          await writeFile(filePath, "half");
+          throw new Error("the disk is full");
+        },
+      ],
+      [
+        "has no longer every attached file", "files-missing", ["new"],
+        async (_profile, _passphrase, filePath) => {
+          await writeFile(filePath, "new");
+          return { missingAttachments: 1 };
+        },
+      ],
+    ])("fails a scheduled backup that %s, and keeps every older one", async (_, code, written, writeArchive) => {
+      const profileA = createProfile(dbA, "A");
+      const settings = new BackupSettingsStore(dbA.raw, profileA);
+      const at = "2026-01-01T00:00:00.000Z";
+      settings.setFolderPath(dir, at);
+      settings.setPassphraseWrapped("wrapped", at);
+      settings.setSchedule({ enabled: true, cadence: "daily", keepLast: 2 }, at);
+      const older = [1, 2, 3].map((day) => backupFileName("A", backupOwner(profileA), new Date(2026, 0, day)));
+      for (const name of older) await writeFile(fixturePath(name), "older");
+      const deps: BackupRunnerDeps = {
+        listProfileIds: () => [profileA],
+        backupSettings: () => settings,
+        archiveProfile: profile,
+        unwrapPassphrase: async () => "lozinka",
+        writeArchive,
+        stillThisSession: () => true,
+        now: () => new Date("2026-02-01T08:00:00.000Z"),
+      };
+
+      await runBackupNow(deps, profileA);
+      expect(settings.get()).toMatchObject({ lastStatus: "failed", lastError: code });
+      const left = (await readdir(dir)).filter((name) => name.startsWith("nexus-auto-"));
+      const contents = await Promise.all(left.map((name) => readFile(fixturePath(name), "utf8")));
+      expect(contents).toEqual(["older", "older", "older", ...written]);
+    });
+  });
+
+  describe("scheduled backups of two profiles in one folder", () => {
+    it("keeps the last ones of each, though both profiles have the same name", async () => {
+      const folder = await mkdtemp(join(tmpdir(), "nexus-backups-"));
+      const before = "nexus-auto-luka-20250101-080000.nexus"; // written by an earlier version: nobody's for sure
+      await writeFile(join(folder, before), "0");
+      const profiles = [createProfile(dbA, "Luka"), createProfile(dbA, "Luka")];
+      const at = "2026-01-01T00:00:00.000Z";
+      for (const id of profiles) {
+        const settings = new BackupSettingsStore(dbA.raw, id);
+        settings.setFolderPath(folder, at);
+        settings.setPassphraseWrapped("wrapped", at);
+        settings.setSchedule({ enabled: true, cadence: "daily", keepLast: 2 }, at);
+      }
+      for (const day of [1, 2, 3]) {
+        for (const [index, id] of profiles.entries()) {
+          await runBackupNow(
+            {
+              listProfileIds: () => profiles,
+              backupSettings: (profileId) => new BackupSettingsStore(dbA.raw, profileId),
+              archiveProfile: (profileId) => ({ id: profileId, name: "Luka", kind: "personal", picture: null }),
+              unwrapPassphrase: async () => "lozinka",
+              writeArchive: async (_profile, _passphrase, filePath) => {
+                await writeFile(filePath, `${String(index)} on day ${String(day)}`);
+                return { missingAttachments: 0 };
+              },
+              stillThisSession: () => true,
+              now: () => new Date(2026, 1, day, 8, index),
+            },
+            id,
+          );
+        }
+      }
+      const left = await Promise.all((await readdir(folder)).map((name) => readFile(join(folder, name), "utf8")));
+      expect(left.sort()).toEqual(["0", "0 on day 2", "0 on day 3", "1 on day 2", "1 on day 3"]);
+      await rm(folder, { recursive: true, force: true });
     });
   });
 

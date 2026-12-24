@@ -20,6 +20,7 @@ import {
   networkChoiceRecorded,
   networkModePath,
   networkModeRequiresRestart,
+  ownFileRootOf,
   readCloudSwitch,
   readNetworkChoice,
   readNetworkMode,
@@ -56,6 +57,106 @@ describe("the request allowlist", () => {
       "about:blank",
     ]) {
       expect(isRequestAllowed(url, [], null)).toBe(true);
+    }
+  });
+
+  it("admits a file URL on this machine in the one spelling Chromium hands the filter", () => {
+    // `details.url` is Chromium's canonical URL: a local file is `file:///` and
+    // then its path. Only that spelling is admitted.
+    for (const url of [
+      "file:///C:/Users/a/Documents/x.png",
+      "FILE:///C:/x.png",
+      // An empty segment after a drive letter is still a path on that drive.
+      "file:///C:/a//b.png",
+      // An escaped separator is not a separator to the filter: no host is named.
+      "file:///C:/%5C%5Chost/x.png",
+    ]) {
+      expect(isRequestAllowed(url, [], null), url).toBe(true);
+    }
+  });
+
+  it("cancels a file URL with any authority, because Windows opens it over SMB", () => {
+    // `file://host/share` is a UNC path to Windows: Chromium's file loader opens
+    // `\\host\share`, which is a network connection (and an NTLM handshake) that
+    // no proxy, resolver rule or allowlist on this page ever sees. An offline
+    // mode that admits it promises no network and leaves one open.
+    for (const url of [
+      "file://host/share/x.png",
+      "file://%68ost/share/x.png",
+      "file://127.0.0.1/c$/x.png",
+      "file://[::1]/c$/x.png",
+      // WHATWG folds `localhost` to no host; the filter must not lean on that.
+      "file://localhost/C:/x.png",
+      "file://LOCALHOST/C:/x.png",
+      String.raw`file:\\host\share\x.png`,
+      // An empty authority with a path that starts `/` or `\` is the same UNC
+      // path one parser later: WHATWG reads these with no host, Windows does not.
+      "file:////host/share/x.png",
+      "file://///host/share/x.png",
+      String.raw`file:///\\host\share\x.png`,
+    ]) {
+      expect(isRequestAllowed(url, [], null), url).toBe(false);
+    }
+  });
+
+  it("cancels a file URL in any spelling but the canonical one", () => {
+    // Chromium never reports these, and a URL the filter cannot place is refused.
+    for (const url of ["file:/C:/x.png", "file:C:/x.png", "file:///"]) {
+      expect(isRequestAllowed(url, [], null), url).toBe(false);
+    }
+  });
+
+  it("cancels a file URL carrying a character a URL parser deletes or trims", () => {
+    // Both parsers drop tabs and line breaks and trim spaces and controls, so
+    // `file:///<TAB>/host/…` is `file:////host/…` by the time it is fetched.
+    for (const url of [
+      "file:///\t/host/share/x.png",
+      "file:///\n/host/share/x.png",
+      "file:///\r//host/share/x.png",
+      " file:///C:/x.png",
+      "file:///C:/x.png\u0000",
+      "file:///C:/a b.png",
+    ]) {
+      expect(isRequestAllowed(url, [], null), JSON.stringify(url)).toBe(false);
+    }
+  });
+
+  it("admits the app's own files when it runs from another machine, and nothing else there", () => {
+    // An install on a UNC path loads its own page as `file://host/…`: the app
+    // is already reached over SMB, and refusing its own files leaves a blank
+    // window. Only the install's own folder is admitted, by prefix.
+    const root = ownFileRootOf("file://nas/apps/Nexus/resources");
+    expect(root).toBe("file://nas/apps/Nexus/resources/");
+    expect(
+      isRequestAllowed("file://nas/apps/Nexus/resources/app.asar/out/renderer/index.html", [], null, root),
+    ).toBe(true);
+    expect(isRequestAllowed("file://NAS/apps/nexus/resources/app.asar/x.js", [], null, root)).toBe(true);
+    for (const url of [
+      "file://nas/apps/Nexus/resources-other/x.png",
+      "file://nas/apps/Other/x.png",
+      "file://evil/apps/Nexus/resources/x.png",
+      "file://nas/apps/Nexus/resources/\tx.png",
+    ]) {
+      expect(isRequestAllowed(url, [], null, root), JSON.stringify(url)).toBe(false);
+    }
+    // An install on this machine has no such root: nothing with a host is admitted.
+    expect(ownFileRootOf("file:///C:/Program%20Files/Nexus/resources")).toBeNull();
+  });
+
+  it("finds no own root in anything but a folder below a host's root, so a bad one admits nothing", () => {
+    for (const href of ["", "file:", "file:/", "file://", "file://nas", "file://nas/", "https://nas/apps/"]) {
+      expect(ownFileRootOf(href), JSON.stringify(href)).toBeNull();
+    }
+  });
+
+  it("cancels a file URL whose dot segments climb to an empty authority", () => {
+    // Resolved, each of these is `file:////host/…`: a UNC path one parser later.
+    for (const url of [
+      "file:///../..//host/share/x.png",
+      "file:///%2e%2e/%2e%2e//host/share/x.png",
+      "file:///./..//host/x.png",
+    ]) {
+      expect(isRequestAllowed(url, [], null), url).toBe(false);
     }
   });
 

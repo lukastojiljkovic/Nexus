@@ -37,6 +37,7 @@ import type {
   DocAttachmentModule,
   FlagState,
   Profile,
+  RestoreRecordGroup,
   RestoreUndoKind,
   SearchResult,
 } from "../../shared/ipc.js";
@@ -99,15 +100,22 @@ import {
   TasksPage,
   ToolsPage,
 } from "./routes.js";
-import { answerEditorFlushRequests, flushOpenEditors } from "./openEditors.js";
-import { PRIV_LOCKED_EVENT } from "./privEvents.js";
+import {
+  answerEditorFlushRequests,
+  flushBeforeExit,
+  flushOpenEditors,
+  recordingRuns,
+} from "./openEditors.js";
+import { PRIV_LOCKED_EVENT, PRIV_MOVED_EVENT } from "./privEvents.js";
 import { formatArchiveInstant } from "./timeFormat.js";
 import { NotificationCenter } from "./NotificationCenter.js";
 import { NotificationAppetiteDialog } from "./NotificationAppetiteDialog.js";
 import { SearchPalette } from "./SearchPalette.js";
 import { ShortcutsDialog } from "./ShortcutsDialog.js";
+import { UndoWrittenDialog } from "./UndoWrittenDialog.js";
 import { UnsavedExitBanners } from "./UnsavedExitBanners.js";
 import { NetworkModeGate } from "./NetworkModeGate.js";
+import { NewRecoveryCodeDialog, useNewRecoveryCode } from "./newRecoveryCode.js";
 import { UpdateNotice } from "./UpdateNotice.js";
 import { publishNetworkMode, useNetworkMode } from "./updates.js";
 import { buildSearchCommands } from "./searchCommands.js";
@@ -445,6 +453,7 @@ export function App() {
   // The local account's lock state (ADR-018). `null` only until the very
   // first `getAuthStatus` round trip resolves.
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
+  const newRecoveryCode = useNewRecoveryCode(authStatus?.selectedAccountId ?? null);
   // ADR-089: the device-level network mode. Read BEFORE the auth status
   // matters, because the choice screen is shown before the unlock screen.
   const networkMode = useNetworkMode();
@@ -481,6 +490,8 @@ export function App() {
   const [restoreUndo, setRestoreUndo] = useState<{
     kind: RestoreUndoKind;
     appliedAt: string;
+    /** What the undo would also take away, while the question about it is open. It lists the user's own records, so it lives and goes with the offer. */
+    question: { written: readonly RestoreRecordGroup[] | null } | null;
   } | null>(null);
   // Dismissal is presentational and session-only: it hides the banner, it does
   // NOT cancel the undo — main keeps that until the app is locked or closed,
@@ -581,8 +592,9 @@ export function App() {
 
   /** The sidebar's manual Zaključaj action, and the idle auto-lock's own trigger. */
   async function handleLock(): Promise<void> {
-    // DC-149: the lock closes the database the open editors write through.
-    await flushOpenEditors();
+    // DC-149: the lock closes the database the open editors write through, and
+    // the one a recording is saved into.
+    await flushBeforeExit();
     try {
       await window.nexus.lock();
     } catch (error) {
@@ -601,9 +613,11 @@ export function App() {
       state: "locked",
       lockedForMs: 0,
       keystoreAvailable: previous?.keystoreAvailable ?? true,
+      keychainSilent: previous?.keychainSilent ?? false,
       deviceProtection: previous?.deviceProtection ?? "system-vault",
       requiresPasscode: previous?.requiresPasscode ?? true,
       requiresRecovery: false,
+      keychainRefused: false,
       // Carried over rather than re-fetched: locking changes neither the
       // account list nor which one is selected (ADR-044), and AuthGate needs
       // both to decide whether to open on the picker or the passcode form.
@@ -625,7 +639,12 @@ export function App() {
     let throttleTimeout: ReturnType<typeof setTimeout> | undefined;
 
     function scheduleLock(): void {
-      lockTimeout = setTimeout(() => void handleLock(), autoLockMinutes * 60_000);
+      lockTimeout = setTimeout(() => {
+        // A lecture is recorded with nobody at the keyboard: the lock waits for
+        // the next round, and comes once the recording is over or paused.
+        if (recordingRuns()) scheduleLock();
+        else void handleLock();
+      }, autoLockMinutes * 60_000);
     }
 
     function resetTimer(): void {
@@ -934,33 +953,53 @@ export function App() {
 
   // Asked once per unlocked session, and only after profiles are known: main
   // holds the undo in memory, so a locked or freshly launched app has nothing
-  // to report and the banner never appears.
+  // to report and the banner never appears. Asked again after a note crossed the
+  // private line, which ends most undos: the button would only fail then.
   useEffect(() => {
     if (authStatus?.state !== "unlocked" || activeProfileId === null) return;
     let active = true;
-    void (async () => {
+    const ask = async (): Promise<void> => {
       try {
         const status = await window.nexus.restoreStatus(activeProfileId);
         if (active) {
           const undo = status.undo;
-          setRestoreUndo(undo === null ? null : { kind: undo.kind, appliedAt: undo.appliedAt });
+          setRestoreUndo(undo === null ? null : { kind: undo.kind, appliedAt: undo.appliedAt, question: null });
         }
       } catch (error) {
         console.error("Nexus: failed to read the restore status:", error);
       }
-    })();
+    };
+    const askAgain = (): void => void ask();
+    askAgain();
+    window.addEventListener(PRIV_MOVED_EVENT, askAgain);
     return () => {
+      // A lock or a profile switch ends the offer: the next one to unlock may be
+      // a different account, and must not see the records it asks about.
+      setRestoreUndo(null);
       active = false;
+      window.removeEventListener(PRIV_MOVED_EVENT, askAgain);
     };
   }, [authStatus?.state, activeProfileId]);
 
-  /** The banner's "Opozovi": puts the profile back exactly as it was before the restore — or before the import, which undoes through the same slot. */
-  async function undoRestore(): Promise<void> {
-    if (activeProfileId === null || undoingRestore) return;
+  /** The banner's "Opozovi": puts the profile back exactly as it was before the restore — or before the import, which undoes through the same slot. What was written since would go with it, so main answers with that instead until `discardWritten` says it may. */
+  async function undoRestore(discardWritten: boolean): Promise<void> {
+    if (activeProfileId === null || restoreUndo === null || undoingRestore) return;
     setUndoingRestore(true);
     setRestoreUndoError(null);
+    const offer = { ...restoreUndo, question: null };
+    setRestoreUndo(offer);
     try {
-      await window.nexus.undoRestore(activeProfileId);
+      // An open editor still holds the last words typed into it, and they count.
+      await flushOpenEditors();
+      const answer = await window.nexus.undoRestore(activeProfileId, discardWritten);
+      if (!answer.undone) {
+        // Only onto the offer it was asked about: the answer may land after a lock.
+        setRestoreUndo((current) =>
+          current === offer ? { ...offer, question: { written: answer.written } } : current,
+        );
+        setUndoingRestore(false);
+        return;
+      }
       // Main reloads this renderer moments after the reply lands (ADR-023).
       // Nothing is cleared here on purpose — the reloaded app asks
       // `restoreStatus` again and finds no undo left — and `undoingRestore`
@@ -2125,7 +2164,7 @@ export function App() {
                 size="sm"
                 variant="primary"
                 disabled={undoingRestore}
-                onClick={() => void undoRestore()}
+                onClick={() => void undoRestore(false)}
               >
                 {strings.settings.restore.undoButton}
               </Button>
@@ -2138,6 +2177,13 @@ export function App() {
                 <Icon name="close" size={14} />
               </Button>
             </div>
+          )}
+          {restoreUndo?.question != null && (
+            <UndoWrittenDialog
+              written={restoreUndo.question.written}
+              onConfirm={() => void undoRestore(true)}
+              onCancel={() => setRestoreUndo({ ...restoreUndo, question: null })}
+            />
           )}
           {/* ADR-089: an app-wide word that a newer version exists. It only
               ever offers — nothing downloads until the user presses Install. */}
@@ -2194,7 +2240,7 @@ export function App() {
                   onIntentHandled={clearIntent}
                 />
               ) : shownId === "priv" && activeProfile ? (
-                <PrivPage key={pageKey} profileId={activeProfile.id} />
+                <PrivPage key={pageKey} profileId={activeProfile.id} onNewRecoveryCode={newRecoveryCode.hold} />
               ) : shownId === "files" && activeProfile ? (
                 <FilesPage
                   key={pageKey}
@@ -2352,6 +2398,7 @@ export function App() {
                   registry={registry}
                   autoLockMinutes={autoLockMinutes}
                   onAutoLockChange={changeAutoLock}
+                  onNewRecoveryCode={newRecoveryCode.hold}
                   shortcutOverrides={shortcutOverrides}
                   onShortcutOverridesChange={changeShortcutOverrides}
                   globalShortcutTaken={globalCaptureTaken}
@@ -2457,6 +2504,8 @@ export function App() {
           onClose={() => setLauncherOpen(false)}
         />
       )}
+
+      <NewRecoveryCodeDialog code={newRecoveryCode} />
     </div>
   );
 }

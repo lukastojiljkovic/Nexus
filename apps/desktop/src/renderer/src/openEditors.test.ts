@@ -4,11 +4,14 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { EDITOR_FLUSH_GRACE_MS } from "../../shared/ipc.js";
+import { EDITOR_FLUSH_GRACE_MS, RECORDING_SAVE_GRACE_MS } from "../../shared/ipc.js";
 import {
   answerEditorFlushRequests,
+  flushBeforeExit,
   flushOpenEditors,
+  recordingRuns,
   registerOpenEditor,
+  registerOpenRecording,
 } from "./openEditors.js";
 
 /**
@@ -114,9 +117,89 @@ describe("flushOpenEditors", () => {
   });
 });
 
+/**
+ * A recording is the one thing an exit has to END before it can be kept, so only
+ * an exit that closes the database may ask for it: locking the private notes
+ * goes through `flushOpenEditors` too, and the recording runs on through that.
+ */
+describe("an open recording", () => {
+  let unregister: (() => void)[];
+
+  /** Registers a recording for the length of one test; `keep` counts its calls. */
+  const record = (running: boolean, stored: Promise<void> = Promise.resolve()) => {
+    const keep = vi.fn(() => stored);
+    unregister.push(registerOpenRecording({ running: () => running, keep }));
+    return keep;
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    unregister = [];
+  });
+
+  afterEach(() => {
+    unregister.forEach((remove) => remove());
+    vi.useRealTimers();
+  });
+
+  it("is ended and kept before the app locks or closes", async () => {
+    const stored = deferred();
+    const keep = record(true, stored.promise);
+    const exit = watch(flushBeforeExit());
+    // A long recording takes longer to store than an editor's last edit.
+    await vi.advanceTimersByTimeAsync(EDITOR_FLUSH_GRACE_MS * 2);
+    expect(keep).toHaveBeenCalledOnce();
+    expect(exit.settled()).toBe(false);
+    stored.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(exit.settled()).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("is stored before the editors are asked, so what is typed meanwhile is written too", async () => {
+    const stored = deferred();
+    record(true, stored.promise);
+    let typed = "before";
+    const written: string[] = [];
+    unregister.push(registerOpenEditor(async () => void written.push(typed)));
+    const exit = watch(flushBeforeExit());
+    await vi.advanceTimersByTimeAsync(EDITOR_FLUSH_GRACE_MS * 2);
+    typed = "while it was stored";
+    stored.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(written.at(-1)).toBe("while it was stored");
+    expect(exit.settled()).toBe(true);
+  });
+
+  it("runs on when only the private notes lock", async () => {
+    const keep = record(true);
+    await flushOpenEditors();
+    expect(keep).not.toHaveBeenCalled();
+  });
+
+  it("does not hold a lock back for ever when it cannot be stored", async () => {
+    record(true, new Promise<void>(() => undefined));
+    const exit = watch(flushBeforeExit());
+    await vi.advanceTimersByTimeAsync(RECORDING_SAVE_GRACE_MS - 1);
+    expect(exit.settled()).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(exit.settled()).toBe(true);
+  });
+
+  it("counts as activity while it runs, and not while it is paused or over", () => {
+    expect(recordingRuns()).toBe(false);
+    record(false);
+    expect(recordingRuns()).toBe(false);
+    record(true);
+    expect(recordingRuns()).toBe(true);
+    unregister.pop()?.();
+    expect(recordingRuns()).toBe(false);
+  });
+});
+
 describe("answerEditorFlushRequests", () => {
-  let request: (requestId: number) => void;
-  let answered: number[];
+  let request: (requestId: number, closing: boolean) => void;
+  let answered: (number | string)[];
   let unsubscribed: boolean;
 
   beforeEach(() => {
@@ -125,14 +208,14 @@ describe("answerEditorFlushRequests", () => {
     unsubscribed = false;
     vi.stubGlobal("window", {
       nexus: {
-        onEditorsFlushRequested: (listener: (requestId: number) => void) => {
+        onEditorsFlushRequested: (listener: (requestId: number, closing: boolean) => void) => {
           request = listener;
           return () => {
             unsubscribed = true;
           };
         },
-        editorsFlushed: async (requestId: number) => {
-          answered.push(requestId);
+        editorsFlushed: async (requestId: number, saving: boolean) => {
+          answered.push(saving ? `${requestId} is still being saved` : requestId);
         },
       },
     });
@@ -147,13 +230,44 @@ describe("answerEditorFlushRequests", () => {
     const write = deferred();
     const remove = registerOpenEditor(() => write.promise);
     answerEditorFlushRequests();
-    request(7);
+    request(7, false);
     await vi.advanceTimersByTimeAsync(0);
     expect(answered).toEqual([]);
     write.resolve();
     await vi.advanceTimersByTimeAsync(0);
     expect(answered).toEqual([7]);
     remove();
+  });
+
+  it("asks a closing window to wait for a recording, and says when it is stored", async () => {
+    const stored = deferred();
+    const remove = registerOpenRecording({ running: () => false, keep: () => stored.promise });
+    answerEditorFlushRequests();
+    request(8, true);
+    await vi.advanceTimersByTimeAsync(EDITOR_FLUSH_GRACE_MS);
+    expect(answered).toEqual(["8 is still being saved"]);
+    stored.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answered).toEqual(["8 is still being saved", 8]);
+    remove();
+  });
+
+  it("lets a recording run when the window stays open", async () => {
+    const keep = vi.fn(async () => undefined);
+    const remove = registerOpenRecording({ running: () => true, keep });
+    answerEditorFlushRequests();
+    request(9, false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answered).toEqual([9]);
+    expect(keep).not.toHaveBeenCalled();
+    remove();
+  });
+
+  it("does not ask a closing window to wait when there is no recording", async () => {
+    answerEditorFlushRequests();
+    request(10, true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(answered).toEqual([10]);
   });
 
   it("hands back the unsubscribe", () => {
@@ -168,20 +282,32 @@ describe("answerEditorFlushRequests", () => {
  * last edit an exit loses — with nothing red anywhere, because the editor works,
  * typechecks and passes its own tests. So the rule is stated where it can be
  * checked: a module that constructs a write-behind — `OwedWrites` or
- * `CanvasAutosave` — must also register what it owes.
+ * `CanvasAutosave` — must also register what it owes, and one that constructs a
+ * `MediaRecorder`, whose sound is only in the page's memory until it is saved,
+ * must register the recording.
  */
 describe("write-behind editors", () => {
-  const SOURCES = dirname(fileURLToPath(import.meta.url));
-  const WRITE_BEHIND = new Set(["OwedWrites", "CanvasAutosave"]);
+  const SOURCES = join(dirname(fileURLToPath(import.meta.url)), "../..");
+  const REGISTERED_BY = new Map([
+    ["OwedWrites", "registerOpenEditor"],
+    ["CanvasAutosave", "registerOpenEditor"],
+    ["MediaRecorder", "registerOpenRecording"],
+  ]);
 
   /**
-   * Every renderer source that is not a test, read as an AST so that a comment
-   * naming either class is not taken for a construction.
+   * Every source of the renderer and of the modules that is not a test, read as
+   * an AST so that a comment naming one of the classes is not taken for a
+   * construction.
    */
   function scan(): { constructs: { file: string; write: string }[]; registers: Set<string> } {
     const constructs: { file: string; write: string }[] = [];
     const registers = new Set<string>();
-    const files = readdirSync(SOURCES, { recursive: true, encoding: "utf8" })
+    const files = ["renderer", "modules"]
+      .flatMap((root) =>
+        readdirSync(join(SOURCES, root), { recursive: true, encoding: "utf8" }).map((name) =>
+          join(root, name),
+        ),
+      )
       .filter((name) => /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name))
       .sort();
     for (const name of files) {
@@ -197,16 +323,16 @@ describe("write-behind editors", () => {
         if (
           ts.isNewExpression(node) &&
           ts.isIdentifier(node.expression) &&
-          WRITE_BEHIND.has(node.expression.text)
+          REGISTERED_BY.has(node.expression.text)
         ) {
           constructs.push({ file: name, write: node.expression.text });
         }
         if (
           ts.isCallExpression(node) &&
           ts.isIdentifier(node.expression) &&
-          node.expression.text === "registerOpenEditor"
+          [...REGISTERED_BY.values()].includes(node.expression.text)
         ) {
-          registers.add(name);
+          registers.add(`${name} ${node.expression.text}`);
         }
         ts.forEachChild(node, visit);
       };
@@ -216,15 +342,17 @@ describe("write-behind editors", () => {
   }
 
   it("finds the editors it is written about", () => {
-    // „Found nothing" must not be able to pass: the three editors that exist
-    // today are NoteEditor, PrivNoteEditor and CanvasPage.
-    expect(scan().constructs.length).toBeGreaterThanOrEqual(3);
+    // „Found nothing" must not be able to pass: the editors that exist today are
+    // NoteEditor, PrivNoteEditor and CanvasPage, and the recorder is one module.
+    const found = scan().constructs.map(({ write }) => write);
+    expect(found.filter((write) => write !== "MediaRecorder").length).toBeGreaterThanOrEqual(3);
+    expect(found).toContain("MediaRecorder");
   });
 
   it("registers every one it finds with the open-editor registry", () => {
     const { constructs, registers } = scan();
     const unregistered = constructs
-      .filter(({ file }) => !registers.has(file))
+      .filter(({ file, write }) => !registers.has(`${file} ${REGISTERED_BY.get(write)}`))
       .map(({ file, write }) => `${file} constructs ${write} and never registers`);
     expect(unregistered).toEqual([]);
   });

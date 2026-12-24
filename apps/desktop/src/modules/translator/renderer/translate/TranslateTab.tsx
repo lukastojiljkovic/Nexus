@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Card, EmptyState, Icon, LoadingState, Segmented, TextArea } from "@nexus/ui";
 
+import { copyText, type CopyState } from "../../../../renderer/src/copyText.js";
 import { activeLocale } from "../../../../renderer/src/moduleKit/moduleSurface.js";
 import { fill, intlTags } from "../../../../renderer/src/strings.js";
+import { EngineFailure } from "../../../../renderer/src/moduleKit/EngineFailure.js";
 import {
   NLLB_PACK_IDS,
   TRANSLATOR_TEXT_MAX_CHARS,
@@ -76,7 +78,7 @@ export function TranslateTab({ request, onRequestApplied }: TranslateTabProps) {
   const [script, setScript] = useState<SerbianScript>(() => readStoredSerbianScript());
   const [open, setOpen] = useState<LanguageSide | null>(null);
   const [view, setView] = useState<SessionView>({ kind: "idle" });
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<CopyState>("idle");
   const [runtime, setRuntime] = useState<TranslatorRuntimeView | null>(null);
   const [session] = useState(() => new TranslationSession(window.nexus.modules.translator, setView));
   const sourceButton = useRef<HTMLButtonElement>(null);
@@ -114,8 +116,8 @@ export function TranslateTab({ request, onRequestApplied }: TranslateTabProps) {
   }, [request, onRequestApplied]);
 
   useEffect(() => {
-    if (!copied) return;
-    const handle = window.setTimeout(() => setCopied(false), COPIED_MS);
+    if (copied === "idle") return;
+    const handle = window.setTimeout(() => setCopied("idle"), COPIED_MS);
     return () => window.clearTimeout(handle);
   }, [copied]);
 
@@ -199,12 +201,7 @@ export function TranslateTab({ request, onRequestApplied }: TranslateTabProps) {
   }
 
   async function copyOutput(): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(shown);
-      setCopied(true);
-    } catch (failure) {
-      console.error("Nexus: the translation could not be copied:", failure);
-    }
+    setCopied((await copyText(shown)) ? "copied" : "failed");
   }
 
   async function loadModel(): Promise<void> {
@@ -295,9 +292,14 @@ export function TranslateTab({ request, onRequestApplied }: TranslateTabProps) {
         {runtime !== null && (
           <div className="translator__memory" role="status">
             <span className="nx-hint">
-              {runtime.state === "resident" && runtime.model !== null
-                ? fill(copy.translate.memoryResident, { model: MODEL_LABEL[runtime.model] })
-                : lookupRuntimeState(runtime.state)}
+              {/* A failed translation says why in its own pane, so this line does not repeat it. */}
+              {runtime.state === "error" && view.kind !== "failed" ? (
+                <EngineFailure engine="onnxruntime" message={copy.translate.memoryError} />
+              ) : runtime.state === "resident" && runtime.model !== null ? (
+                fill(copy.translate.memoryResident, { model: MODEL_LABEL[runtime.model] })
+              ) : (
+                lookupRuntimeState(runtime.state)
+              )}
             </span>
             <Button
               size="sm"
@@ -379,7 +381,7 @@ export function TranslateTab({ request, onRequestApplied }: TranslateTabProps) {
             {message !== null &&
               (view.kind === "failed" ? (
                 <p className="translator__error" role="alert">
-                  {message}
+                  <EngineFailure engine="onnxruntime" message={message} />
                 </p>
               ) : (
                 <p className="nx-hint">{message}</p>
@@ -395,7 +397,11 @@ export function TranslateTab({ request, onRequestApplied }: TranslateTabProps) {
               </p>
             )}
             <Button size="sm" variant="quiet" disabled={shown === ""} onClick={() => void copyOutput()}>
-              {copied ? copy.translate.copied : copy.translate.copy}
+              {copied === "idle"
+                ? copy.translate.copy
+                : copied === "copied"
+                  ? copy.translate.copied
+                  : copy.translate.copyFailed}
             </Button>
           </div>
         </section>

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  FORTRESS,
+  FORTRESS_LAYER_COUNTS,
+  FORTRESS_SLOTS,
   MAHJONG_FACES,
   MAHJONG_SOLVER_NODE_BUDGET,
-  TURTLE,
-  TURTLE_LAYER_COUNTS,
-  TURTLE_SLOTS,
   createMahjongDeal,
   createMahjongGame,
   isMahjongFree,
@@ -19,6 +19,7 @@ import {
   mahjongShuffle,
   mahjongUndo,
   mahjongWon,
+  relayMahjong,
   solveMahjong,
 } from "./mahjong.js";
 
@@ -64,21 +65,33 @@ describe("the set of tiles", () => {
   });
 });
 
-describe("the turtle layout", () => {
-  it("holds 144 tiles in the traditional layers", () => {
-    expect(TURTLE_SLOTS).toHaveLength(144);
-    const counts = TURTLE_LAYER_COUNTS.map(
-      (_, layer) => TURTLE_SLOTS.filter((slot) => slot.z === layer).length,
+describe("the fortress layout", () => {
+  it("holds the whole set: walls, towers and a keep", () => {
+    // The walls and the courtyard's middle: four rows of fourteen and four of ten.
+    // Then four towers of four and a keep of sixteen; the keep's second storey of
+    // eight and a roof on each tower; and the keep's last four.
+    expect(FORTRESS_LAYER_COUNTS).toEqual([4 * 14 + 4 * 10, 4 * 4 + 16, 8 + 4, 4]);
+    expect(FORTRESS_SLOTS).toHaveLength(144);
+    const counts = FORTRESS_LAYER_COUNTS.map(
+      (_, layer) => FORTRESS_SLOTS.filter((slot) => slot.z === layer).length,
     );
-    expect(counts).toEqual([...TURTLE_LAYER_COUNTS]);
-    expect(counts.reduce((total, count) => total + count, 0)).toBe(144);
+    expect(counts).toEqual([...FORTRESS_LAYER_COUNTS]);
+  });
+
+  it("is the same from the left and the right, and from the top and the bottom", () => {
+    const key = (x: number, y: number, z: number): string => `${x}:${y}:${z}`;
+    const slots = new Set(FORTRESS_SLOTS.map(({ x, y, z }) => key(x, y, z)));
+    for (const { x, y, z } of FORTRESS_SLOTS) {
+      expect(slots.has(key(26 - x, y, z))).toBe(true);
+      expect(slots.has(key(x, 14 - y, z))).toBe(true);
+    }
   });
 
   it("keeps every layer's tiles a whole tile apart", () => {
-    for (let first = 0; first < TURTLE_SLOTS.length; first += 1) {
-      for (let second = first + 1; second < TURTLE_SLOTS.length; second += 1) {
-        const a = TURTLE_SLOTS[first] as { x: number; y: number; z: number };
-        const b = TURTLE_SLOTS[second] as { x: number; y: number; z: number };
+    for (let first = 0; first < FORTRESS_SLOTS.length; first += 1) {
+      for (let second = first + 1; second < FORTRESS_SLOTS.length; second += 1) {
+        const a = FORTRESS_SLOTS[first] as { x: number; y: number; z: number };
+        const b = FORTRESS_SLOTS[second] as { x: number; y: number; z: number };
         if (a.z !== b.z) continue;
         const overlapping = Math.abs(a.x - b.x) < 2 && Math.abs(a.y - b.y) < 2;
         expect(overlapping).toBe(false);
@@ -86,26 +99,74 @@ describe("the turtle layout", () => {
     }
   });
 
-  it("rests every raised tile on the layer below it", () => {
-    for (const slot of TURTLE_SLOTS) {
+  it("rests every raised tile on the layer below it, all four of its quarters", () => {
+    for (const slot of FORTRESS_SLOTS) {
       if (slot.z === 0) continue;
-      const supported = TURTLE_SLOTS.some(
-        (below) =>
-          below.z === slot.z - 1 &&
-          Math.abs(below.x - slot.x) <= 1 &&
-          Math.abs(below.y - slot.y) <= 1,
-      );
-      expect(supported).toBe(true);
+      for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]] as const) {
+        const held = FORTRESS_SLOTS.some(
+          (below) =>
+            below.z === slot.z - 1 &&
+            slot.x + dx - below.x >= 0 &&
+            slot.x + dx - below.x <= 1 &&
+            slot.y + dy - below.y >= 0 &&
+            slot.y + dy - below.y <= 1,
+        );
+        expect(held).toBe(true);
+      }
     }
   });
 
   it("starts with the perimeter of every layer free", () => {
-    const free = mahjongFreeSlots(TURTLE, new Array<boolean>(144).fill(true));
-    // Every free tile at the start is at the end of a row of its own layer with
-    // nothing on top of it; the top tile of the pile is one of them.
+    const free = mahjongFreeSlots(FORTRESS, new Array<boolean>(144).fill(true));
+    // The keep: its four top tiles, the first and the last row of the storey below
+    // them, and both ends of the four rows of the storey below that. Then the roofs
+    // of the four towers and both ends of the eight short rows of the side walls.
+    // The long rows of the wall end under a tower.
+    expect(free).toHaveLength(4 + 2 * 2 + 4 * 2 + 4 + 8 * 2);
     expect(free).toContain(143);
-    expect(free.length).toBeGreaterThan(20);
-    expect(free.length).toBeLessThan(50);
+  });
+});
+
+describe("relayMahjong", () => {
+  /** A board some other layout left behind: which slots are empty means nothing here. */
+  function leftOver(seed: number, pairsTaken: number): { faces: string[]; remaining: boolean[] } {
+    const { faces, witness } = createMahjongDeal(seed);
+    const remaining = new Array<boolean>(144).fill(true);
+    // Every second pair of the order, so the holes are no position of this layout.
+    const scattered = [...witness.filter((_, index) => index % 2 === 1), ...witness.filter((_, index) => index % 2 === 0)];
+    for (const [a, b] of scattered.slice(0, pairsTaken)) {
+      remaining[a] = false;
+      remaining[b] = false;
+    }
+    return { faces: [...faces], remaining };
+  }
+  const held = (faces: readonly string[], remaining: readonly boolean[]): string[] =>
+    faces.filter((_, index) => remaining[index] === true).sort();
+
+  it("keeps the tiles that are left and lays them out so they can all be taken", () => {
+    for (const taken of [0, 1, 20, 35, 50, 71, 72]) {
+      const before = leftOver(taken + 1, taken);
+      const after = relayMahjong(before.faces, before.remaining, 7);
+      expect(held(after.faces, after.remaining)).toEqual(held(before.faces, before.remaining));
+      expect([...after.faces].sort()).toEqual([...MAHJONG_FACES].sort());
+      const game = mahjongGameFrom({ slots: FORTRESS_SLOTS, faces: after.faces, remaining: after.remaining });
+      const solution = solveMahjong(game);
+      expect(solution.solved).toBe(true);
+      expect(solution.order).toHaveLength(72 - taken);
+    }
+  });
+
+  it("gives the same board every time it is asked with one seed", () => {
+    const { faces, remaining } = leftOver(3, 20);
+    expect(relayMahjong(faces, remaining, 7)).toEqual(relayMahjong(faces, remaining, 7));
+    expect(relayMahjong(faces, remaining, 7).faces).not.toEqual(relayMahjong(faces, remaining, 8).faces);
+  });
+
+  it("refuses tiles that do not pair up", () => {
+    const { faces, remaining } = leftOver(3, 0);
+    remaining[0] = false;
+    remaining[faces.findIndex((face) => !mahjongFacesMatch(face, faces[0] as string))] = false;
+    expect(() => relayMahjong(faces, remaining, 7)).toThrow(/do not pair up/);
   });
 });
 
@@ -170,8 +231,8 @@ describe("createMahjongDeal", () => {
       const deal = createMahjongDeal(seed);
       const remaining = new Array<boolean>(144).fill(true);
       for (const [a, b] of deal.witness) {
-        expect(isMahjongFree(TURTLE, remaining, a)).toBe(true);
-        expect(isMahjongFree(TURTLE, remaining, b)).toBe(true);
+        expect(isMahjongFree(FORTRESS, remaining, a)).toBe(true);
+        expect(isMahjongFree(FORTRESS, remaining, b)).toBe(true);
         expect(mahjongFacesMatch(deal.faces[a] as string, deal.faces[b] as string)).toBe(true);
         remaining[a] = false;
         remaining[b] = false;

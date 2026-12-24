@@ -5,7 +5,9 @@ import { buildExportArchive, type ExportArchive, type ExportArchiveInput, type P
 import {
   INTERCHANGE_SCHEMA_VERSION,
   parseImportArchive,
+  settleProfileReferences,
   type ImportArchiveInput,
+  type ImportArchiveResult,
   type ImportMode,
 } from "./importArchive.js";
 import { FIRST_RANK, isRank, rankForInteger, rankSequence } from "../order/rank.js";
@@ -324,7 +326,8 @@ function richProfileData(): ProfileData {
     subjects: [
       {
         id: "subj-1", profileId: "profile1", name: "Analiza", color: "jade", semester: null,
-        archived: false, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+        archived: false, targetRetention: null,
+        createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
       },
     ],
     // One material and one linked note (STUDY-001): the material's bytes join
@@ -349,7 +352,7 @@ function richProfileData(): ProfileData {
     ],
     decks: [
       {
-        id: "deck-1", profileId: "profile1", subjectId: "subj-1", name: "Glava 1",
+        id: "deck-1", profileId: "profile1", subjectId: "subj-1", name: "Glava 1", targetRetention: 0.95,
         createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
       },
     ],
@@ -942,6 +945,11 @@ function richProfileData(): ProfileData {
   };
 }
 
+/** What a restore did with the rows whose parent the archive does not have. */
+function settledOf(result: ImportArchiveResult): [string, "kept" | "left out", string | null][] {
+  return result.settled.map(({ type, kept, name }) => [type, kept ? "kept" : "left out", name]);
+}
+
 describe("parseImportArchive — round trip", () => {
   it("parses buildExportArchive's own output back to the exact ProfileData it was given", () => {
     const input: ExportArchiveInput = { ...emptyExportInput(), data: richProfileData() };
@@ -1395,14 +1403,15 @@ describe("parseImportArchive — one test per problem code", () => {
     expect(result.data).toBeNull();
   });
 
-  it("unknown-reference: a foreign key pointing at a row that does not exist", () => {
+  it("a restore puts a subtask whose parent the archive lacks at the top level, and says which", () => {
     const task = { ...VALID_TASK, parentId: "ghost" };
     const files = baseFiles({ fileContents: { "data/tasks.ndjson": ndjson([task]) } });
     const result = parseImportArchive(emptyInputWith(files));
     expect(result.problems).toContainEqual({
-      severity: "error", code: "unknown-reference", path: "data/tasks.ndjson", line: 1, detail: "parentId=ghost",
+      severity: "warning", code: "unknown-reference", path: "data/tasks.ndjson", line: 1, detail: "parentId=ghost",
     });
-    expect(result.data).toBeNull();
+    expect(settledOf(result)).toEqual([["task", "kept", "A"]]);
+    expect(result.data?.tasks[0]?.parentId).toBeNull();
   });
 
   it("reference-cycle: two tasks whose parentId chain loops", () => {
@@ -1416,17 +1425,18 @@ describe("parseImportArchive — one test per problem code", () => {
     expect(result.data).toBeNull();
   });
 
-  it("unknown-reference: a card whose sourceNoteId names no restored note", () => {
+  it("a restore keeps a card whose note the archive lacks, as a card of its own", () => {
     const card = { ...VALID_CARD, sourceNoteId: "ghost", sourceBlockKey: "blok-1" };
     const files = baseFiles({
       fileContents: { "data/study.ndjson": ndjson([VALID_SUBJECT, VALID_DECK, card]) },
     });
     const result = parseImportArchive(emptyInputWith(files));
     expect(result.problems).toContainEqual({
-      severity: "error", code: "unknown-reference", path: "data/study.ndjson", line: 3,
+      severity: "warning", code: "unknown-reference", path: "data/study.ndjson", line: 3,
       detail: "sourceNoteId=ghost",
     });
-    expect(result.data).toBeNull();
+    expect(settledOf(result)).toEqual([["card", "kept", "Q"]]);
+    expect(result.data?.cards[0]).toMatchObject({ sourceNoteId: null, sourceBlockKey: null });
   });
 
   it("invalid-record: a card carrying a source note but no block key to reconcile it against", () => {
@@ -1676,22 +1686,23 @@ describe("parseImportArchive — task lists and sections (TASK-004 / ADR-029)", 
     });
   }
 
-  it("refuses a task naming a list the archive does not carry", () => {
+  it("a restore moves a task whose list the archive lacks to the default list", () => {
     const result = parseTasksFile([{ ...VALID_TASK, listId: "ghost" }]);
     expect(result.problems).toContainEqual({
-      severity: "error", code: "unknown-reference", path: "data/tasks.ndjson", line: 1,
+      severity: "warning", code: "unknown-reference", path: "data/tasks.ndjson", line: 1,
       detail: "listId=ghost",
     });
-    expect(result.data).toBeNull();
+    expect(settledOf(result)).toEqual([["task", "kept", "A"]]);
+    expect(result.data?.tasks[0]?.listId).toBeNull();
   });
 
-  it("refuses a section naming a list the archive does not carry", () => {
+  it("a restore leaves out a section whose list the archive lacks", () => {
     const result = parseTasksFile([{ ...VALID_SECTION, listId: "ghost" }]);
     expect(result.problems).toContainEqual({
-      severity: "error", code: "unknown-reference", path: "data/tasks.ndjson", line: 1,
+      severity: "warning", code: "unknown-reference", path: "data/tasks.ndjson", line: 1,
       detail: "listId=ghost",
     });
-    expect(result.data).toBeNull();
+    expect(settledOf(result)).toEqual([["task-section", "left out", "U toku"]]);
   });
 
   it("refuses a list whose parent chain loops", () => {
@@ -1706,17 +1717,18 @@ describe("parseImportArchive — task lists and sections (TASK-004 / ADR-029)", 
 
   // The reference no foreign key can express: the section exists, but under a
   // different list, so the task would land under a heading nothing renders.
-  it("refuses a task whose section belongs to another list", () => {
+  it("a restore takes a task out of a section that belongs to another list", () => {
     const otherList = { ...VALID_TASK_LIST, id: "tl2", isInbox: false, rank: "i1" };
     const section = { ...VALID_SECTION, listId: "tl2" };
     const task = { ...VALID_TASK, listId: "tl1", sectionId: "ts1" };
 
     const result = parseTasksFile([VALID_TASK_LIST, otherList, section, task]);
     expect(result.problems).toContainEqual({
-      severity: "error", code: "unknown-reference", path: "data/tasks.ndjson", line: 4,
+      severity: "warning", code: "unknown-reference", path: "data/tasks.ndjson", line: 4,
       detail: "sectionId=ts1",
     });
-    expect(result.data).toBeNull();
+    expect(settledOf(result)).toEqual([["task", "kept", "A"]]);
+    expect(result.data?.tasks[0]).toMatchObject({ listId: "tl1", sectionId: null });
   });
 
   it("accepts that very same task once its section is a section of ITS list", () => {
@@ -2020,24 +2032,24 @@ describe("parseImportArchive — task tags (migration 023)", () => {
     ]);
   });
 
-  it("refuses a link naming a task the archive does not carry", () => {
+  it("a restore leaves out a tag link whose task the archive lacks", () => {
     const result = parseTasksFile([VALID_TASK_TAG, { ...VALID_TASK_TAG_LINK, taskId: "ghost" }]);
     expect(result.problems).toContainEqual({
-      severity: "error", code: "unknown-reference", path: "data/tasks.ndjson", line: 2,
+      severity: "warning", code: "unknown-reference", path: "data/tasks.ndjson", line: 2,
       detail: "taskId=ghost",
     });
-    expect(result.data).toBeNull();
+    expect(settledOf(result)).toEqual([["task-tag-link", "left out", null]]);
   });
 
-  it("refuses a link naming a tag the archive does not carry", () => {
+  it("a restore leaves out a tag link whose tag the archive lacks", () => {
     const result = parseTasksFile([
       VALID_TASK_LIST, VALID_TASK, { ...VALID_TASK_TAG_LINK, tagId: "ghost" },
     ]);
     expect(result.problems).toContainEqual({
-      severity: "error", code: "unknown-reference", path: "data/tasks.ndjson", line: 3,
+      severity: "warning", code: "unknown-reference", path: "data/tasks.ndjson", line: 3,
       detail: "tagId=ghost",
     });
-    expect(result.data).toBeNull();
+    expect(settledOf(result)).toEqual([["task-tag-link", "left out", null]]);
   });
 
   // A task tag is not a note tag: the two live in different files, and a row in
@@ -2336,13 +2348,13 @@ describe("parseImportArchive — task attachments (migration 024)", () => {
     expect(result.data).toBeNull();
   });
 
-  it("refuses an attachment naming a task the archive does not carry", () => {
+  it("a restore leaves out an attachment whose task the archive lacks", () => {
     const result = parseTasksFile([{ ...VALID_TASK_ATTACHMENT, taskId: "ghost" }]);
     expect(result.problems).toContainEqual({
-      severity: "error", code: "unknown-reference", path: "data/tasks.ndjson", line: 1,
+      severity: "warning", code: "unknown-reference", path: "data/tasks.ndjson", line: 1,
       detail: "taskId=ghost",
     });
-    expect(result.data).toBeNull();
+    expect(settledOf(result)).toEqual([["task-attachment", "left out", "ugovor.pdf"]]);
   });
 
   // Rule 8: a lost file is a warning, never a refusal — the row still restores,
@@ -2365,6 +2377,36 @@ describe("parseImportArchive — task attachments (migration 024)", () => {
       severity: "error", code: "invalid-record", path: "data/notes.ndjson", line: 1, detail: "type",
     });
     expect(result.data).toBeNull();
+  });
+});
+
+describe("parseImportArchive — the retention of one subject or deck (migration 094)", () => {
+  const parsed = (retention: Record<string, unknown>) => {
+    const rows = [{ ...VALID_SUBJECT, ...retention }, { ...VALID_DECK, ...retention }];
+    const { data, problems } = parseImportArchive(
+      emptyInputWith(baseFiles({ fileContents: { "data/study.ndjson": ndjson(rows) } })),
+    );
+    return { problems, retentions: data && [...data.subjects, ...data.decks].map(({ targetRetention }) => targetRetention) };
+  };
+
+  it("is read where the archive has one", () => {
+    for (const targetRetention of [0.7, 0.835, 0.97]) {
+      expect(parsed({ targetRetention })).toEqual({ problems: [], retentions: [targetRetention, targetRetention] });
+    }
+  });
+
+  it("is none where the archive says none, or nothing, as an older one does", () => {
+    for (const retention of [{ targetRetention: null }, {}]) {
+      expect(parsed(retention)).toEqual({ problems: [], retentions: [null, null] });
+    }
+  });
+
+  it("is refused outside the range that the tables accept", () => {
+    for (const targetRetention of [0.69, 0.98, 0, 1, "0.9", ""]) {
+      const { problems, retentions } = parsed({ targetRetention });
+      expect(retentions).toBeNull();
+      expect(problems).toMatchObject([1, 2].map((line) => ({ code: "invalid-record", line, detail: "targetRetention" })));
+    }
   });
 });
 
@@ -2899,13 +2941,14 @@ describe("parseImportArchive — dashboard sets (migration 043 / ADR-055)", () =
     }
   });
 
-  it("refuses a widget whose setId names no set in the archive", () => {
+  it("a restore puts a widget whose board the archive lacks on the default board", () => {
     const result = parseDashboardFile([{ ...WIDGET_IN_SET, setId: "missing" }]);
     expect(result.problems).toContainEqual({
-      severity: "error", code: "unknown-reference", path: "data/dashboard.ndjson", line: 1,
+      severity: "warning", code: "unknown-reference", path: "data/dashboard.ndjson", line: 1,
       detail: "setId=missing",
     });
-    expect(result.data).toBeNull();
+    expect(settledOf(result)).toEqual([["dashboard-widget", "kept", null]]);
+    expect(result.data?.dashboardWidgets[0]?.setId).toBeNull();
   });
 
   it("import mode detaches such a widget onto the default board instead", () => {
@@ -2931,18 +2974,18 @@ describe("parseImportArchive — dashboard sets (migration 043 / ADR-055)", () =
     expect(chosen.data?.dashboardSettings[0]?.activeSetId).toBe("set1");
   });
 
-  it("refuses an activeSetId that names no set in the archive, and import mode falls back to the default board", () => {
+  it("an activeSetId that names no set in the archive falls back to the default board, in both modes", () => {
     const settings = {
       type: "dashboard-settings", profileId: "profile1", backgroundHash: null,
       backgroundMime: null, backgroundSizeBytes: null, backgroundDim: 40,
       activeSetId: "missing",
     };
-    const refused = parseDashboardFile([settings]);
-    expect(refused.problems).toContainEqual({
-      severity: "error", code: "unknown-reference", path: "data/dashboard.ndjson", line: 1,
+    const restored = parseDashboardFile([settings]);
+    expect(restored.problems).toContainEqual({
+      severity: "warning", code: "unknown-reference", path: "data/dashboard.ndjson", line: 1,
       detail: "activeSetId=missing",
     });
-    expect(refused.data).toBeNull();
+    expect(restored.data?.dashboardSettings[0]?.activeSetId).toBeNull();
 
     const salvaged = parseDashboardFile([settings], "import");
     expect(salvaged.data?.dashboardSettings[0]?.activeSetId).toBeNull();
@@ -3722,42 +3765,37 @@ describe("parseImportArchive — the finance ledger (FIN slice a / 1.28.0)", () 
     ).toEqual(["categoryId"]);
   });
 
-  it("refuses a transfer whose two sides are in different currencies, naming its line", () => {
-    // The one transfer rule the row alone cannot show: it needs both accounts,
-    // so it is the reference pass's, and there is no rate anywhere in this app
-    // that could reconcile the two sides.
-    const result = parseFinanceFile([
-      VALID_FIN_ACCOUNT,
-      EUR_ACCOUNT,
-      { ...VALID_FIN_TRANSACTION, counterAccountId: "fa3" },
-    ]);
-    expect(result.problems).toEqual([
-      {
-        severity: "error",
-        code: "unknown-reference",
-        path: "data/finance.ndjson",
-        line: 3,
-        detail: "counterAccountId=fa3",
-      },
-    ]);
-    expect(result.data).toBeNull();
+  it("a restore keeps both sides of a transfer whose accounts are in different currencies", () => {
+    // The currency of an account with transfers can be changed, and the balance of
+    // both accounts counts the transfer afterwards too. An import still refuses
+    // such a row, because there is no rate anywhere in this app.
+    const rows = [VALID_FIN_ACCOUNT, EUR_ACCOUNT, { ...VALID_FIN_TRANSACTION, counterAccountId: "fa3" }];
+    const result = parseFinanceFile(rows);
+    expect(result.problems).toEqual([]);
+    expect(result.settled).toEqual([]);
+    expect(result.data?.finTransactions[0]).toMatchObject({ accountId: "fa1", counterAccountId: "fa3" });
+    expect(settleProfileReferences(result.data ?? richProfileData())).toBe(result.data);
+
+    const files = baseFiles({ fileContents: { "data/finance.ndjson": ndjson(rows) } });
+    expect(parseImportArchive({ ...emptyInputWith(files), mode: "import" }).data?.finTransactions).toEqual([]);
   });
 
-  it("reports a dangling account, counter account, category and budget category with their lines", () => {
+  it("a restore leaves out a transaction without its account and a budget without its category, with their lines", () => {
     const result = parseFinanceFile([
       { ...VALID_FIN_TRANSACTION, accountId: "nema" },
       { ...VALID_FIN_BUDGET, categoryId: "nema" },
     ]);
     expect(result.problems).toEqual([
       {
-        severity: "error", code: "unknown-reference", path: "data/finance.ndjson", line: 1,
+        severity: "warning", code: "unknown-reference", path: "data/finance.ndjson", line: 1,
         detail: "accountId=nema",
       },
       {
-        severity: "error", code: "unknown-reference", path: "data/finance.ndjson", line: 2,
+        severity: "warning", code: "unknown-reference", path: "data/finance.ndjson", line: 2,
         detail: "categoryId=nema",
       },
     ]);
+    expect(settledOf(result)).toEqual([["fin-transaction", "left out", "Maxi"], ["fin-budget", "left out", null]]);
   });
 
   it("in salvage mode drops a transaction whose account is gone but only DETACHES its category", () => {
@@ -4172,14 +4210,15 @@ describe("parseImportArchive — HABIT (slice a / 1.32.0)", () => {
     ]);
   });
 
-  it("refuses an entry naming a habit the archive does not carry", () => {
+  it("a restore leaves out an entry whose habit the archive lacks", () => {
     const result = parseHabitsFile([{ ...ENTRY, habitId: "nema" }]);
     expect(result.problems).toEqual([
       {
-        severity: "error", code: "unknown-reference", path: "data/habits.ndjson", line: 1,
+        severity: "warning", code: "unknown-reference", path: "data/habits.ndjson", line: 1,
         detail: "habitId=nema",
       },
     ]);
+    expect(settledOf(result)).toEqual([["habit-entry", "left out", "2026-07-01"]]);
   });
 
   it("DROPS such an entry in import mode — a tick has nothing to detach into", () => {
@@ -4295,8 +4334,30 @@ describe("parseImportArchive — CANV (slice a / 1.36.0)", () => {
   it("refuses a scene past the size ceiling before a store ever sees it", () => {
     // Big enough to pass the ceiling on the SERIALISED form, which is what the
     // column will hold and what the store would otherwise refuse mid-restore.
-    const huge = { ...SCENE, files: { big: { dataURL: "A".repeat(9 * 1024 * 1024) } } };
+    // An EMBEDDED image: a file that is not one is dropped before the ceiling
+    // is measured (`foreignCanvasFiles`), so it could not test the ceiling.
+    const huge = {
+      ...SCENE,
+      files: { big: { dataURL: `data:image/png;base64,${"A".repeat(9 * 1024 * 1024)}` } },
+    };
     expect(invalidDetails(parseCanvasFile([{ ...BOARD, scene: huge }]))).toEqual(["scene"]);
+  });
+
+  it("drops a board's image that is not embedded, keeps the board, and warns naming it", () => {
+    // A board from somebody else's archive whose image names a place to fetch
+    // it from (`//host/…` is another machine on a page served from `file:`).
+    const foreign = {
+      ...SCENE,
+      files: {
+        own: { mimeType: "image/png", dataURL: "data:image/png;base64,AAA" },
+        far: { mimeType: "image/png", dataURL: "//host/share/x.png" },
+      },
+    };
+    const result = parseCanvasFile([{ ...BOARD, scene: foreign }]);
+    expect(result.problems).toEqual([
+      { severity: "warning", code: "foreign-image", path: "data/canvas.ndjson", line: 1, detail: "cb1" },
+    ]);
+    expect(result.data?.canvasBoards[0]?.scene.files).toEqual({ own: foreign.files.own });
   });
 
   it("refuses a second board carrying the same id", () => {
@@ -4520,12 +4581,13 @@ describe("parseImportArchive — ELEC circuits (ADR-085 slice E1 / 1.40.0)", () 
   });
 
   describe("real foreign keys: circuit-part.circuitId, circuit-wire.circuitId/fromPartId/toPartId", () => {
-    it("refuses a part naming a circuit the archive does not carry", () => {
+    it("a restore leaves out a part whose circuit the archive lacks", () => {
       const result = parseElectronicsFile([{ ...VALID_PART, circuitId: "ghost" }]);
       expect(result.problems).toContainEqual({
-        severity: "error", code: "unknown-reference", path: "data/electronics.ndjson", line: 1,
+        severity: "warning", code: "unknown-reference", path: "data/electronics.ndjson", line: 1,
         detail: "circuitId=ghost",
       });
+      expect(settledOf(result)).toEqual([["circuit-part", "left out", null]]);
     });
 
     it("refuses a wire naming a part the archive does not carry, from either end", () => {
@@ -4716,24 +4778,26 @@ describe("parseImportArchive — FIT training & body (ADR-081 slice b / 1.37.0)"
   });
 
   describe("real foreign keys: fit-routine-item.routineId, fit-workout-set.workoutId", () => {
-    it("refuses a routine item naming a routine the archive does not carry", () => {
+    it("a restore leaves out a routine item whose routine the archive lacks", () => {
       const result = parseFitnessFile([{ ...VALID_FIT_ROUTINE_ITEM, routineId: "ghost" }]);
       expect(result.problems).toEqual([
         {
-          severity: "error", code: "unknown-reference", path: "data/fitness.ndjson", line: 1,
+          severity: "warning", code: "unknown-reference", path: "data/fitness.ndjson", line: 1,
           detail: "routineId=ghost",
         },
       ]);
+      expect(settledOf(result)).toEqual([["fit-routine-item", "left out", "Potisak sa klupe"]]);
     });
 
-    it("refuses a logged set naming a workout the archive does not carry", () => {
+    it("a restore leaves out a logged set whose workout the archive lacks", () => {
       const result = parseFitnessFile([{ ...VALID_FIT_WORKOUT_SET, workoutId: "ghost" }]);
       expect(result.problems).toEqual([
         {
-          severity: "error", code: "unknown-reference", path: "data/fitness.ndjson", line: 1,
+          severity: "warning", code: "unknown-reference", path: "data/fitness.ndjson", line: 1,
           detail: "workoutId=ghost",
         },
       ]);
+      expect(settledOf(result)).toEqual([["fit-workout-set", "left out", "Potisak sa klupe"]]);
     });
 
     it("drops a set whose workout is dangling in import mode", () => {
@@ -4952,18 +5016,19 @@ describe("parseImportArchive — note categories (NOTE-002 / 1.27.0)", () => {
     expect(result.data?.notes[0]?.categoryId).toBe("nc1");
   });
 
-  it("REFUSES a note naming a category this archive does not carry, with its line", () => {
+  it("a restore keeps a note whose category the archive lacks, uncategorized, and names its line", () => {
     const result = parseNotesFile([VALID_NOTE_CATEGORY, { ...VALID_NOTE, categoryId: "nema-je" }]);
     expect(result.problems).toEqual([
       {
-        severity: "error",
+        severity: "warning",
         code: "unknown-reference",
         path: "data/notes.ndjson",
         line: 2,
         detail: "categoryId=nema-je",
       },
     ]);
-    expect(result.data).toBeNull();
+    expect(settledOf(result)).toEqual([["note", "kept", "Beleška"]]);
+    expect(result.data?.notes[0]?.categoryId).toBeNull();
   });
 
   it("import mode DETACHES instead: the note keeps its body, uncategorized", () => {
@@ -5575,12 +5640,12 @@ describe("parseImportArchive — task dependencies (migration 029 / ADR-037)", (
     expect(result.data).toBeNull();
   });
 
-  it("refuses an edge naming a task the archive does not carry, on either end", () => {
+  it("a restore leaves out an edge whose task the archive lacks, on either end", () => {
     const missingBlocker = parseTasksFile([
       VALID_TASK_LIST, TASK_B, { ...EDGE_AB, blockerId: "ghost" },
     ]);
     expect(missingBlocker.problems).toContainEqual({
-      severity: "error", code: "unknown-reference", path: "data/tasks.ndjson", line: 3,
+      severity: "warning", code: "unknown-reference", path: "data/tasks.ndjson", line: 3,
       detail: "blockerId=ghost",
     });
 
@@ -5588,9 +5653,10 @@ describe("parseImportArchive — task dependencies (migration 029 / ADR-037)", (
       VALID_TASK_LIST, TASK_A, { ...EDGE_AB, blockedId: "ghost" },
     ]);
     expect(missingBlocked.problems).toContainEqual({
-      severity: "error", code: "unknown-reference", path: "data/tasks.ndjson", line: 3,
+      severity: "warning", code: "unknown-reference", path: "data/tasks.ndjson", line: 3,
       detail: "blockedId=ghost",
     });
+    expect(settledOf(missingBlocked)).toEqual([["task-dependency", "left out", null]]);
   });
 
   // The store's acyclicity invariant, restated: an archive is the one way an
@@ -6106,6 +6172,140 @@ describe("parseImportArchive — import mode: Yjs state", () => {
   });
 });
 
+describe("parseImportArchive — a restore settles what outlived its parent", () => {
+  const T = "2026-07-01T00:00:00.000Z";
+  const ACCOUNT = {
+    type: "fin-account", id: "fa1", profileId: "profile1", name: "Tekući", kind: "current",
+    currency: "RSD", openingBalance: 0, archived: false, createdAt: T, updatedAt: T,
+  };
+  const TRANSFER = {
+    type: "fin-transaction", id: "ftx1", profileId: "profile1", accountId: "fa1", counterAccountId: "nema",
+    categoryId: null, date: "2026-07-02", amount: -1250, payee: null, note: null, createdAt: T, updatedAt: T,
+  };
+  const restoreOf = (path: string, rows: readonly Record<string, unknown>[]) =>
+    parseImportArchive(emptyInputWith(baseFiles({ fileContents: { [path]: ndjson(rows) } })));
+
+  // An account's balance is the sum of `amount` where it is `accountId`, less the
+  // sum where it is `counterAccountId`. Both halves have to come out the same.
+  it("keeps the balance of the account a transfer still has, from either side", () => {
+    const out = restoreOf("data/finance.ndjson", [ACCOUNT, TRANSFER]);
+    expect(out.data?.finTransactions).toMatchObject([{ accountId: "fa1", counterAccountId: null, amount: -1250 }]);
+
+    const into = restoreOf("data/finance.ndjson", [
+      ACCOUNT, { ...TRANSFER, accountId: "nema", counterAccountId: "fa1" },
+    ]);
+    expect(into.data?.finTransactions).toMatchObject([{ accountId: "fa1", counterAccountId: null, amount: 1250 }]);
+  });
+
+  // The key names a line of the deleted account's own statement, and the ledger
+  // takes one key once per account: the account that is left may hold it already.
+  it("takes the statement key off a transfer it turns round, and only off that one", () => {
+    const line = { ...TRANSFER, counterAccountId: null, importKey: "[1]" };
+    const result = restoreOf("data/finance.ndjson", [
+      ACCOUNT, line, { ...TRANSFER, id: "ftx2", accountId: "nema", counterAccountId: "fa1", importKey: "[1]" },
+    ]);
+    expect(result.data?.finTransactions.map(({ id, accountId, importKey }) => [id, accountId, importKey])).toEqual([
+      ["ftx1", "fa1", "[1]"], ["ftx2", "fa1", null],
+    ]);
+  });
+
+  it("leaves out a transfer whose two accounts are both missing, and counts it once", () => {
+    const result = restoreOf("data/finance.ndjson", [
+      ACCOUNT, { ...TRANSFER, accountId: "nema", counterAccountId: "nema-ni-ovog" },
+    ]);
+    expect(result.data?.finTransactions).toEqual([]);
+    expect(settledOf(result)).toEqual([["fin-transaction", "left out", "2026-07-02"]]);
+  });
+
+  it("follows the chain down: a card without its deck takes its reviews", () => {
+    const result = restoreOf("data/study.ndjson", [VALID_CARD, VALID_REVIEW]);
+    expect(result.problems.map(({ severity }) => severity)).toEqual(["warning", "warning"]);
+    expect(result.data).toMatchObject({ cards: [], reviewLog: [] });
+    expect(result.settled.map(({ type, kept }) => [type, kept])).toEqual([["card", false], ["review", false]]);
+  });
+
+  // The cards of a deleted subject stay in the daily review, and its exams in the
+  // calendar, so a backup that lost the subject must not lose them with it.
+  it("gives the decks and the exams of a missing subject one archived subject, named after a deck", () => {
+    const result = restoreOf("data/study.ndjson", [
+      VALID_EXAM, VALID_DECK, { ...VALID_DECK, id: "d2", name: "Drugi špil" }, VALID_CARD, VALID_REVIEW,
+    ]);
+    expect(result.data?.subjects).toEqual([
+      {
+        id: VALID_DECK.subjectId, profileId: VALID_DECK.profileId, name: VALID_DECK.name, color: "jade",
+        semester: null, archived: true, createdAt: VALID_DECK.createdAt, updatedAt: VALID_DECK.updatedAt,
+      },
+    ]);
+    expect(result.data).toMatchObject({
+      exams: [{ id: VALID_EXAM.id }], decks: [{ id: VALID_DECK.id }, { id: "d2" }],
+      cards: [{ id: VALID_CARD.id }], reviewLog: [{ id: VALID_REVIEW.id }],
+    });
+    expect(settledOf(result)).toEqual([
+      ["deck", "kept", VALID_DECK.name], ["deck", "kept", "Drugi špil"], ["exam", "kept", VALID_EXAM.examDate],
+    ]);
+
+    const exam = restoreOf("data/study.ndjson", [{ ...VALID_EXAM, scope: "Integrali" }]);
+    expect(exam.data?.subjects).toMatchObject([{ name: "Integrali", archived: true }]);
+  });
+
+  it("keeps the time of a focus session whose subject is missing", () => {
+    const result = restoreOf("data/study.ndjson", [VALID_FOCUS_SESSION]);
+    expect(result.data?.focusSessions).toMatchObject([{ subjectId: null, startedAt: VALID_FOCUS_SESSION.startedAt }]);
+  });
+
+  it("still refuses what no store ever leaves behind: a loop, a duplicate, a bad field", () => {
+    for (const rows of [
+      [{ ...VALID_TASK, id: "a", parentId: "b" }, { ...VALID_TASK, id: "b", parentId: "a" }],
+      [VALID_TASK, VALID_TASK],
+      [{ ...VALID_TASK, status: "nonsense" }],
+    ]) {
+      expect(restoreOf("data/tasks.ndjson", rows).data).toBeNull();
+    }
+  });
+
+  it("reads an empty side of a card, and a payee cut at a space, as what they are", () => {
+    for (const side of ["front", "back"] as const) {
+      const study = restoreOf("data/study.ndjson", [VALID_SUBJECT, VALID_DECK, { ...VALID_CARD, [side]: "" }]);
+      expect(study.problems).toEqual([]);
+      expect(study.data?.cards[0]?.[side]).toBe("");
+    }
+
+    const finance = restoreOf("data/finance.ndjson", [
+      ACCOUNT, { ...TRANSFER, counterAccountId: null, payee: "PRODAVNICA BROJ ", note: "racun " },
+    ]);
+    expect(finance.problems).toEqual([]);
+    expect(finance.data?.finTransactions).toMatchObject([{ payee: "PRODAVNICA BROJ", note: "racun" }]);
+  });
+});
+
+describe("settleProfileReferences", () => {
+  it("answers the very same value when every reference resolves", () => {
+    const data = richProfileData();
+    expect(settleProfileReferences(data)).toBe(data);
+  });
+
+  // Takes each parent away in turn: whatever pointed at it, the archive written
+  // from the rest reads back without a single problem, in the strict mode.
+  it("leaves nothing a restore would have to settle, whichever row is missing", () => {
+    const whole = richProfileData();
+    const collections = Object.entries(whole).filter(
+      (entry): entry is [string, { id: string; isInbox?: boolean }[]] => Array.isArray(entry[1]) && entry[1].length > 0,
+    );
+    expect(collections.length).toBeGreaterThan(20);
+    for (const [name, rows] of collections) {
+      for (let index = 0; index < rows.length; index += 1) {
+        // Every profile has its Inbox, and nothing can delete it.
+        if (rows[index]?.isInbox === true) continue;
+        const data = settleProfileReferences({ ...whole, [name]: rows.filter((_, at) => at !== index) } as ProfileData);
+        const archive = buildExportArchive({ ...emptyExportInput(), data });
+        const result = parseImportArchive(toImportInput(archive));
+        expect(result.problems.filter(({ code }) => code !== "missing-blob"), `${name}[${index}]`).toEqual([]);
+        expect(result.settled, `${name}[${index}]`).toEqual([]);
+      }
+    }
+  });
+});
+
 describe("parseImportArchive — mode is opt-in and restore is unchanged", () => {
   it("defaults to restore when no mode is given", () => {
     const files = baseFiles({
@@ -6259,17 +6459,18 @@ describe("parseImportArchive — private notes (PRIV v1, ADR-057 §6)", () => {
     ]);
   });
 
-  it("refuses a version whose note the archive does not carry (restore) and drops it (import)", () => {
+  it("leaves out a version whose note the archive does not carry, in both modes", () => {
     const files = privateFiles([VALID_PRIVATE_VERSION]);
 
     const strict = parseImportArchive(emptyInputWith(files));
     expect(strict.problems).toEqual([
       {
-        severity: "error", code: "unknown-reference", path: "data/private-notes.ndjson",
+        severity: "warning", code: "unknown-reference", path: "data/private-notes.ndjson",
         line: 1, detail: "noteId=pn-1",
       },
     ]);
-    expect(strict.privateNotes).toBeNull();
+    expect(strict.privateNotes).toEqual({ notes: [], versions: [] });
+    expect(settledOf(strict)).toEqual([["private-note-version", "left out", "Tajni plan (staro)"]]);
 
     const salvaged = parseImportArchive({ ...emptyInputWith(files), mode: "import" });
     expect(salvaged.privateNotes).toEqual({ notes: [], versions: [] });
@@ -6374,17 +6575,17 @@ describe("parseImportArchive — exam-topic records (ADR-063)", () => {
     });
   });
 
-  it("restore mode: a dangling examId, deckId or block topicId is a named unknown-reference error", () => {
-    const cases: readonly [Record<string, unknown>, string][] = [
-      [{ ...VALID_EXAM_TOPIC, examId: "missing" }, "examId=missing"],
-      [{ ...VALID_EXAM_TOPIC, deckId: "missing" }, "deckId=missing"],
+  it("restore mode: a topic without its exam is left out; a dangling deck link or block topic is cleared", () => {
+    const cases: readonly [Record<string, unknown>, string, string][] = [
+      [{ ...VALID_EXAM_TOPIC, examId: "missing" }, "examId=missing", "left out"],
+      [{ ...VALID_EXAM_TOPIC, deckId: "missing" }, "deckId=missing", "kept"],
     ];
-    for (const [row, detail] of cases) {
+    for (const [row, detail, outcome] of cases) {
       const result = parseImportArchive(emptyInputWith(topicStudyFile([row])));
       expect(result.problems, detail).toContainEqual({
-        severity: "error", code: "unknown-reference", path: "data/study.ndjson", line: 4, detail,
+        severity: "warning", code: "unknown-reference", path: "data/study.ndjson", line: 4, detail,
       });
-      expect(result.data).toBeNull();
+      expect(settledOf(result)).toEqual([["exam-topic", outcome, "Grafovi"]]);
     }
 
     const blockResult = parseImportArchive(
@@ -6393,9 +6594,10 @@ describe("parseImportArchive — exam-topic records (ADR-063)", () => {
       ),
     );
     expect(blockResult.problems).toContainEqual({
-      severity: "error", code: "unknown-reference", path: "data/study.ndjson", line: 5, detail: "topicId=missing",
+      severity: "warning", code: "unknown-reference", path: "data/study.ndjson", line: 5, detail: "topicId=missing",
     });
-    expect(blockResult.data).toBeNull();
+    expect(settledOf(blockResult)).toEqual([["block", "kept", null]]);
+    expect(blockResult.data?.blocks[0]?.topicId).toBeNull();
   });
 
   it("import mode: a dropped exam takes its topics; a dangling deck link detaches; a block's lost topic detaches to null", () => {

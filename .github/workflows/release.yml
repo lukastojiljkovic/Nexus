@@ -5,6 +5,12 @@ on:
   # by a branch push or by a pull request.
   push:
     tags: ["v*"]
+  # By hand, from any branch: the `macos` job alone, to see before a tag that the
+  # package opens on a Mac. A pull request cannot show that, because electron-builder
+  # leaves its app unsigned. Such a run publishes nothing and touches no key: every
+  # other job, and what only a tag needs in that one, asks how the run began. It keeps
+  # no package either, only what a failed check saw.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -39,6 +45,7 @@ env:
 jobs:
   windows:
     name: Windows installer
+    if: github.event_name == 'push'
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
@@ -127,6 +134,7 @@ jobs:
 
   linux:
     name: Linux artefacts
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -209,6 +217,39 @@ jobs:
           mkdir -p release-docs
           node apps/desktop/scripts/render-notices.mjs release-docs/THIRD-PARTY-NOTICES.md
 
+      # sharp's platform builds carry libvips and the LGPL and MPL libraries
+      # built into it, the AppImage starts with a program linked with libfuse
+      # (LGPL), and two plug-ins of the Windows installer are under the LGPL, so
+      # their sources go beside the installers, in one archive: each library's
+      # release, the patches a build applies, and the build recipes, pinned to the
+      # versions in use (libvips-sources, appimage-runtime and windows-installer
+      # .test.mjs in scripts/ tie the pins to them). A file that is not the pinned
+      # one, or a recipe that is not the pinned commit, stops the release.
+      - name: The sources of the copyleft libraries, checked against their pins
+        run: |
+          set -euo pipefail
+          pins=(
+            apps/desktop/build/libvips-sources.json
+            apps/desktop/build/appimage-runtime-sources.json
+            apps/desktop/build/nsis-sources.json
+          )
+          sources=$(mktemp -d)
+          out="$sources/third-party-sources"
+          mkdir "$out"
+          jq -r '.files[] | [.file, .url, .sha256] | @tsv' "${pins[@]}" | while IFS=$'\t' read -r file url sha256; do
+            curl --fail --location --proto '=https' --tlsv1.2 --retry 3 --output "$out/$file" "$url"
+            printf '%s  %s\n' "$sha256" "$out/$file" | sha256sum --check --strict
+          done
+          jq -r '.recipes[] | [.file, .repository, .commit] | @tsv' "${pins[@]}" | while IFS=$'\t' read -r file repository commit; do
+            checkout=$(mktemp -d)
+            git -C "$checkout" init --quiet
+            git -C "$checkout" fetch --quiet --depth 1 "$repository" "$commit"
+            test "$(git -C "$checkout" rev-parse FETCH_HEAD)" = "$commit"
+            git -C "$checkout" archive --format=tar.gz --prefix="${file%.tar.gz}/" --output "$out/$file" FETCH_HEAD
+            rm -rf "$checkout"
+          done
+          tar --create --file "release-docs/third-party-sources.tar" --directory "$sources" third-party-sources
+
       # pnpm's own CycloneDX generator, reading the lockfile and the store this
       # job installed. It covers the whole workspace, development dependencies
       # included, because the toolchain that built the installer is part of
@@ -235,19 +276,18 @@ jobs:
             echo
             echo "- **Windows** — x64. NSIS installer."
             echo "- **Linux** — x64 with glibc. An AppImage, and a tarball that the Gentoo ebuild installs."
-            echo "- **macOS** — Apple silicon (arm64). A dmg to drag into \`/Applications\`. There is no Intel build, and the reason is a dependency rather than an oversight: every native package here is per-architecture and a build installs only its own (see the \`mac\` block in \`apps/desktop/electron-builder.yml\`)."
+            echo "- **macOS** — macOS 13 or newer on Apple silicon (M1 or newer). A dmg to drag into \`Applications\`. There is no Intel build: every native package here is per-architecture and a build installs only its own (see the \`mac\` block in \`apps/desktop/electron-builder.yml\`)."
             echo
             echo "### Before you install"
             echo
             echo "- The interface is in **Serbian and English**. On first run it follows the system language, and Settings switches it at any time."
             echo "- **Code signing is paused for now**, so Windows SmartScreen warns on first run (More info, then Run anyway). Nexus is open source: anyone who wants to make sure the code does what it says can read all of it in this repository, and every file below was built by CI from the tagged commit, with an attestation that proves which commit and workflow produced it."
-            echo "- **macOS is unsigned and un-notarised too**, and Gatekeeper asks more of the reader than SmartScreen does: the first launch needs a right-click on the app and **Open**, or an allow in System Settings → Privacy & Security. Same reason as the Windows line above, same repository to read."
-            echo "- Nexus is **offline by default**. On first start you choose one of three modes: **Offline only**, which makes no network call at all; **Offline + update checks**, which contacts GitHub only to check for and download a new version of Nexus; or **Offline + update checks + downloads**, which adds the downloads you start yourself — content packs, Wikipedia libraries and models — only from addresses built into the app, each checked before Nexus uses it. Your notes and data never leave the computer in any mode."
+            echo "- **On a Mac, allow Nexus once.** It has no Apple Developer ID, so macOS stops the first start. Open Nexus, close the message with **Done**, then in System Settings → Privacy & Security choose **Open Anyway** next to Nexus and confirm with your Mac's password. After every update macOS asks once whether Nexus may use its own keychain entry, \"Nexus Safe Storage\": enter your Mac's password and choose **Always Allow**."
+            echo "- **Nexus 3.0.0 and earlier do not open on a Mac.** Their packages were damaged while they were built. Replace them with a newer version."
+            echo "- Nexus is **offline by default**. On first start you choose one of three modes: **Offline only**, which makes no network call at all; **Offline + update checks**, which contacts GitHub to check for and download a new version of Nexus; or **Offline + update checks + downloads**, which adds the downloads you start yourself — content packs, map regions, Wikipedia libraries and models — only from addresses built into the app. Packs, libraries and models are checked against a signature or a checksum; a cut map region is checked by size. Your notes and data are not sent anywhere; if you turn on the assistant's web search, each query you confirm goes to the provider you chose."
             echo "- Sync is **off by default and unreachable in this build**: no backend project is compiled in."
             echo "- Each installer is covered by \`SHA256SUMS.txt\` and its detached Ed25519 signature \`SHA256SUMS.txt.sig\`. Before it runs an update, Nexus checks the signature against a key compiled into the app and the installer's hash against the signed list."
-            if [ "${GITHUB_REF_NAME}" = "v3.0.0" ]; then
-              echo "- **Upgrading from 2.5.0 or earlier requires one manual download.** The 3.0.0 release rotates the release-signing key, so older installations cannot verify it as an in-app update. Download and install 3.0.0 once; later updates use the new key. See ADR-121."
-            fi
+            echo "- **Upgrading from 2.5.0 or earlier requires one manual download.** Nexus 3.0.0 changed the release-signing key, so older installations cannot verify this release as an in-app update. Download and install it once; later updates use the new key. See ADR-121."
             echo
             echo "### Toolchain"
             echo
@@ -272,7 +312,7 @@ jobs:
             echo "- [LICENSE](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/LICENSE) · [NOTICE](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/NOTICE)"
             echo "- [PRIVACY.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/PRIVACY.md) · [TERMS.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/TERMS.md)"
             echo "- [SECURITY.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/SECURITY.md) · [SUPPORT.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/SUPPORT.md)"
-            echo "- Third-party notices are attached as \`THIRD-PARTY-NOTICES.md\`, and are also shown in the application under Settings → Licences."
+            echo "- Third-party notices are attached as \`THIRD-PARTY-NOTICES.md\`, and are also shown in the application under Settings → Licences. The sources of libvips, of the LGPL and MPL libraries built into it, of the AppImage's start program and of the Windows installer's LGPL plug-ins are attached as \`third-party-sources.tar\`."
           } > release-docs/release-notes.md
 
       - id: docs
@@ -302,7 +342,7 @@ jobs:
   # on it. 15 is arm64 too, so the architecture the dmg target names is the same
   # one — this changes the image, not the output.
   #
-  # No notarisation and no certificate: the app ships unsigned on purpose, and
+  # No notarisation and no certificate, on purpose: the app is signed ad hoc, and
   # the block that decides that is the `mac` one in `electron-builder.yml`.
   macos:
     name: macOS artefacts
@@ -330,6 +370,7 @@ jobs:
           persist-credentials: false
 
       - name: The tag matches the application version
+        if: github.event_name == 'push'
         shell: bash
         run: |
           set -euo pipefail
@@ -353,13 +394,24 @@ jobs:
       - name: Build the dmg
         run: pnpm --filter @nexus/desktop dist
 
-      - name: Check the artefact exists
-        shell: bash
-        run: |
-          set -euo pipefail
-          ls -l apps/desktop/release/*.dmg
+      # The finished dmg, as a person gets it: the app's signature and its first
+      # start. A dmg that merely exists proves neither: the app in the one of 3.0.0
+      # was damaged.
+      - name: Check the app in the dmg
+        timeout-minutes: 20
+        run: node scripts/check-macos-app.mjs --dmg apps/desktop/release --report "$RUNNER_TEMP/macos-app"
+
+      - name: Keep what a failed check saw
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-check
+          path: ${{ runner.temp }}/macos-app
+          if-no-files-found: ignore
+          retention-days: 7
 
       - id: upload
+        if: github.event_name == 'push'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos
@@ -390,6 +442,7 @@ jobs:
   # so no branch, pull request or other job can read it.
   sign:
     name: Sign the checksums
+    if: github.event_name == 'push'
     needs: [windows, linux, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -500,10 +553,11 @@ jobs:
   # `contents: write` token that creates the draft, and it reaches every file
   # only through `actions/download-artifact`, by the ID the producing job
   # reported. The notices, SBOM and notes land in a directory of their own,
-  # and only the two files named below are uploaded from it, so nothing there
+  # and only the three files named below are uploaded from it, so nothing there
   # can stand in for an installer or the checksum list.
   publish:
     name: Draft the release
+    if: github.event_name == 'push'
     needs: [windows, linux, macos, sign]
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -570,6 +624,7 @@ jobs:
         with:
           subject-path: |
             release-assets/*
+            release-docs/third-party-sources.tar
             release-docs/THIRD-PARTY-NOTICES.md
             release-docs/sbom.cdx.json
 
@@ -586,5 +641,6 @@ jobs:
             --title "Nexus ${GITHUB_REF_NAME}" \
             --notes-file "$RUNNER_TEMP/release-notes.md" \
             release-assets/* \
+            release-docs/third-party-sources.tar \
             release-docs/THIRD-PARTY-NOTICES.md \
             release-docs/sbom.cdx.json

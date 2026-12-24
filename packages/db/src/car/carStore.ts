@@ -466,8 +466,11 @@ const INTERVAL_EXPORT_COLUMNS =
 const FUEL_EXPORT_COLUMNS =
   "f.id, f.vehicle_id, f.fuel_date, f.odometer, f.quantity, f.full_tank, f.price_per_unit_minor, " +
   "f.total_minor, f.currency, f.created_at, f.updated_at";
+// A fault can outlive the service entry it names, and the archive carries only
+// live entries, so a link to a deleted one leaves as none.
 const FAULT_EXPORT_COLUMNS =
-  "t.id, t.vehicle_id, t.fault_date, t.symptom, t.status, t.fix_notes, t.service_id, " +
+  "t.id, t.vehicle_id, t.fault_date, t.symptom, t.status, t.fix_notes, " +
+  "(SELECT s.id FROM service_entries s WHERE s.id = t.service_id AND s.deleted_at IS NULL) AS service_id, " +
   "t.created_at, t.updated_at";
 
 /** The tables an import wipes before it writes, children first and never leaning on `ON DELETE CASCADE` (`restoreStore.ts`'s rule). */
@@ -2229,6 +2232,11 @@ function collectIds(rows: readonly Record<string, unknown>[], field: string): Se
   return ids;
 }
 
+/** Throws, naming the field, unless `value` is one `CarStore.importData` would take whole. Writes nothing. */
+export function assertCarExport(value: unknown): void {
+  parseCarExport(value, "");
+}
+
 /**
  * Validates an untrusted archive value WHOLE and returns it as typed rows, or
  * refuses naming the field that is wrong. Nothing is written here: `importData`
@@ -2342,7 +2350,11 @@ function parseCarExport(
     else bucket.push(reading);
   }
   for (const points of byVehicleSegment.values()) {
-    const ordered = [...points].sort((left, right) => (left.date < right.date ? -1 : 1));
+    // Readings of one day constrain each other in neither direction
+    // (`checkOdometerReading`), so they are put in the order that allows them.
+    const ordered = [...points].sort((left, right) =>
+      left.date === right.date ? left.reading - right.reading : left.date < right.date ? -1 : 1,
+    );
     for (let index = 1; index < ordered.length; index += 1) {
       const previous = ordered[index - 1];
       const current = ordered[index];
@@ -2473,19 +2485,20 @@ function parseCarExport(
     });
     // A link must resolve to a service entry OF THE SAME VEHICLE — the rule the
     // live path enforces in `resolveFaultLink`, restated here because an archive
-    // arrives whole rather than one write at a time.
-    if (resolved.serviceId !== null) {
-      const service = servicesById.get(resolved.serviceId);
-      if (service === undefined || service.vehicleId !== vehicleId) {
-        throw new CarValidationError(
-          `A fault links service entry "${resolved.serviceId}", which is not one of its own vehicle's.`,
-        );
-      }
+    // arrives whole rather than one write at a time. An entry the archive does not
+    // carry is read as no link: 3.0.0 exported one whenever the entry had been
+    // deleted, and the fault is complete without it.
+    const service = resolved.serviceId === null ? undefined : servicesById.get(resolved.serviceId);
+    if (service !== undefined && service.vehicleId !== vehicleId) {
+      throw new CarValidationError(
+        `A fault links service entry "${service.id}", which is not one of its own vehicle's.`,
+      );
     }
     return {
       id: validateId(row["id"] as string, "id"),
       vehicleId,
       ...resolved,
+      serviceId: service?.id ?? null,
       createdAt: asDateTime(row["createdAt"], "createdAt"),
       updatedAt: asDateTime(row["updatedAt"], "updatedAt"),
     };

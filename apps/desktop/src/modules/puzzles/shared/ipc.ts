@@ -47,8 +47,9 @@ export interface NonogramStateView {
   readonly picture?: string;
 }
 
-/** A mahjong board as it stands: the faces, what is left of them, and how often they have been dealt out again. */
+/** A mahjong board as it stands: the layout, the faces on it, what is left of them, and how often they have been dealt out again. */
 export interface MahjongStateView {
+  readonly layout: string;
   readonly faces: readonly string[];
   readonly remaining: readonly boolean[];
   readonly shuffles: number;

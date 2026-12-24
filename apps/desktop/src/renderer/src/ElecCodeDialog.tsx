@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import type { GeneratedCode, RosPackage, Sketch } from "@nexus/core";
 import { Button } from "@nexus/ui";
 
+import { copyText, type CopyState } from "./copyText.js";
 import { strings } from "./strings.js";
 import { useFocusTrap } from "./useFocusTrap.js";
 
@@ -60,7 +61,7 @@ export function ElecCodeDialog({
 }: ElecCodeDialogProps) {
   const s = strings.electronics.code;
   const titleId = useId();
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<CopyState>("idle");
 
   const panelRef = useFocusTrap<HTMLDivElement>({ open: true });
 
@@ -79,12 +80,7 @@ export function ElecCodeDialog({
 
   async function copy(): Promise<void> {
     if (source === null) return;
-    try {
-      await navigator.clipboard.writeText(source);
-      setCopied(true);
-    } catch (error) {
-      console.error("Nexus: failed to copy the generated code:", error);
-    }
+    setCopied((await copyText(source)) ? "copied" : "failed");
   }
 
   return createPortal(
@@ -121,7 +117,7 @@ export function ElecCodeDialog({
           </Button>
           {code.kind !== "refused" && (
             <>
-              <Button onClick={() => void copy()}>{copied ? s.copied : s.copy}</Button>
+              <Button onClick={() => void copy()}>{copied === "idle" ? s.copy : copied === "copied" ? s.copied : s.copyFailed}</Button>
               <Button variant="primary" disabled={busy} onClick={onSave}>
                 {s.saveAs}
               </Button>

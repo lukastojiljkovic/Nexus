@@ -23,10 +23,9 @@ import { decodeOffThread } from "../qr.js";
  * the text is a URL, because the one thing a user may expect and will not get is
  * a link that opens itself.
  *
- * **Why the copy is a document command rather than the Clipboard API.** The same
- * permission decision above denies `navigator.clipboard`, so the copy goes
- * through the user-gesture path that needs no permission: a temporary selection
- * and `document.execCommand("copy")`. If that fails the text is still on screen
+ * **Why the copy is a document command rather than the Clipboard API.** It goes
+ * through the user-gesture path that needs no permission at all: a temporary
+ * selection and `document.execCommand("copy")`. If that fails the text is still on screen
  * and selectable, and the page says the copy did not happen rather than claiming
  * it did.
  */

@@ -394,7 +394,9 @@ choice of backend**; whatever in them is about the data model still applies.
   variable), **`check:licences`** (the committed third-party notices are what
   this dependency tree actually produces — a generated file that is committed
   goes stale silently, and `licences.test.ts` can only ask whether the file is
-  fit to ship, never whether it still describes the tree), `check:egress` (no
+  fit to ship, never whether it still describes the tree; it also fails when a
+  font, a data table or a native binary that ships has no record in
+  `apps/desktop/build/licences/third-party.json`), `check:egress` (no
   new network construct in a build that must be able to make none),
   `check:rls` (the migration SQL states every policy the wall needs) and
   **`check:address`** (Serbian has no genderless past tense, so „šta si uneo"

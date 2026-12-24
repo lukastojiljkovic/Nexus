@@ -130,6 +130,26 @@ describe("FinAccountStore — CRUD", () => {
     expect(accounts.listActive().map((row) => row.id)).toEqual([created.id]);
   });
 
+  it("exports a deleted account as archived while a live transaction names it, on either side", () => {
+    const { accounts, profileId } = fixture();
+    const transactions = new FinTransactionStore(db.raw, profileId);
+    const [live, spent, saved, unused] = ["Tekući", "Stari", "Štednja", "Prazan"].map((name) =>
+      accounts.create({ name, kind: "current", currency: "RSD" }, NOW),
+    );
+    if (!live || !spent || !saved || !unused) throw new Error("Test setup: four accounts.");
+    transactions.create({ accountId: spent.id, date: "2026-01-10", amount: -500_00 }, NOW);
+    const transfer = transactions.create(
+      { accountId: live.id, counterAccountId: saved.id, date: "2026-01-11", amount: -100_00 },
+      NOW,
+    );
+    for (const account of [spent, saved, unused]) accounts.softDelete(account.id, NOW);
+
+    const exported = (): [string, boolean][] => accounts.listForExport().map((row) => [row.name, row.archived]);
+    expect(exported()).toEqual([["Stari", true], ["Štednja", true], ["Tekući", false]]);
+    transactions.softDelete(transfer.id, NOW);
+    expect(exported()).toEqual([["Stari", true], ["Tekući", false]]);
+  });
+
   it("keeps another profile's accounts invisible", () => {
     const { accounts } = fixture();
     const created = accounts.create({ name: "Tekući", kind: "current", currency: "RSD" }, NOW);

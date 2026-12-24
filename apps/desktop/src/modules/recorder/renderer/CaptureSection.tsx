@@ -2,16 +2,21 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 import { formatRecordingDuration, isRecordingMime, type RecordingKind } from "@nexus/core";
 import { Button, Card, Select } from "@nexus/ui";
-import type { RecorderView } from "../shared/ipc.js";
+import {
+  registerOpenRecording,
+  reportUnsavedExit,
+} from "../../../renderer/src/moduleKit/moduleSurface.js";
 import { copy } from "./copy.js";
 import {
   bytesPerMs,
   captureElapsedMs,
+  captureLeftMs,
+  captureToStore,
   levelFromWaveform,
   measuredBytesPerMs,
   pickMime,
-  remainingMs,
 } from "./capture.js";
+import { storeCapture } from "./storeCapture.js";
 
 /**
  * The RECORDER's live capture: which kind, which device, and the three controls
@@ -23,12 +28,19 @@ import {
  * machine in one file is what lets the page read as a list of recordings rather
  * than as a recorder that happens to have a library.
  *
- * **Why the size cap stops the capture rather than warning about it.** The store
+ * **Why the caps stop the capture rather than warning about it.** The store
  * refuses a recording past `MAX_RECORDING_BYTES` — the blob store holds a blob
- * whole, so that number is a memory bound — and a capture that reached it would
- * be a recording the user watched and then lost. So the page stops itself at the
- * cap and SAVES what it has, which is the only end of that situation that keeps
- * the recording.
+ * whole, so that number is a memory bound — or past `MAX_RECORDING_DURATION_MS`,
+ * and a capture that went over either would be a recording the user watched and
+ * then lost. So the page stops itself just before (`captureLeftMs`) and SAVES what
+ * it has, which is the only end of that situation that keeps the recording.
+ *
+ * **Why it registers itself.** Until it is saved, a recording is only in this
+ * page's memory, and locking Nexus or closing the window closes the database it
+ * would be saved into. Both wait for `openEditors.ts`'s registry, so the capture
+ * joins it: it is ended and saved first. While it runs, the idle lock waits. One
+ * that could not be saved goes to the shell (`storeCapture.ts`), which offers it
+ * again wherever the user is.
  *
  * **Why a device list rather than a bare „default".** A laptop with a webcam and
  * a headset has three input devices, and which microphone is a question only the
@@ -61,17 +73,17 @@ function kindWord(kind: RecordingKind): string {
 export function CaptureSection({
   profileId,
   limitBytes,
+  limitMs,
   countdown,
   startRef,
-  onSaved,
 }: {
   profileId: string;
   limitBytes: number;
+  limitMs: number;
   /** The profile's own preference, from the view the page holds — see `shared/manifest.ts` on why it is a profile row. */
   countdown: boolean;
   /** The empty state's own button presses THIS one: one primary for „record something", wherever it is drawn from. */
   startRef: RefObject<HTMLButtonElement | null>;
-  onSaved: (next: RecorderView) => void;
 }) {
   const [kind, setKind] = useState<RecordingKind>("audio");
   const [deviceId, setDeviceId] = useState("");
@@ -87,7 +99,6 @@ export function CaptureSection({
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
-  const writtenRef = useRef(0);
   const startedAtRef = useRef(0);
   const pausedMsRef = useRef(0);
   const pausedAtRef = useRef<number | null>(null);
@@ -97,17 +108,17 @@ export function CaptureSection({
   const waveformRef = useRef<Uint8Array>(new Uint8Array(0));
   /** The mime `MediaRecorder` was asked for, decided when the device was acquired. */
   const mimeRef = useRef<string | null>(null);
-  const finishingRef = useRef(false);
+  /** The end of a capture in progress, shared by everyone who asks for one meanwhile. */
+  const finishingRef = useRef<Promise<void> | null>(null);
+  const finishRef = useRef<(discard: boolean) => Promise<void>>(() => Promise.resolve());
+  /** Whether the page is still there, for a device that answers after it was left. */
+  const mountedRef = useRef(false);
 
   const live = phase === "recording" || phase === "paused";
 
   /** The clock on screen: wall-clock since the start, minus the stretches spent paused. */
   const elapsedMs = live
-    ? captureElapsedMs(
-        startedAtRef.current,
-        nowMs,
-        pausedMsRef.current + (pausedAtRef.current === null ? 0 : nowMs - pausedAtRef.current),
-      )
+    ? captureElapsedMs(startedAtRef.current, nowMs, pausedMsRef.current, pausedAtRef.current)
     : 0;
 
   /** What the room left inside the cap buys: the MEASURED rate once there is one, the requested bitrate's estimate before that. */
@@ -115,7 +126,7 @@ export function CaptureSection({
     kind === "video" ? VIDEO_BITS_PER_SECOND + AUDIO_BITS_PER_SECOND : AUDIO_BITS_PER_SECOND,
   );
   const rate = measuredBytesPerMs(writtenBytes, elapsedMs) ?? estimatedRate;
-  const leftMs = Math.max(0, remainingMs(limitBytes, writtenBytes, rate) ?? 0);
+  const leftMs = captureLeftMs({ bytes: limitBytes, ms: limitMs }, writtenBytes, elapsedMs, rate);
 
   /** Releases the device and the audio graph — the one cleanup every path shares. */
   const releaseDevices = useCallback(() => {
@@ -139,10 +150,8 @@ export function CaptureSection({
    * than stored under a mime nothing here can serve.
    */
   const finish = useCallback(
-    async (discard: boolean) => {
-      if (finishingRef.current) return;
-      finishingRef.current = true;
-      try {
+    (discard: boolean): Promise<void> => {
+      const end = async (): Promise<void> => {
         const recorder = recorderRef.current;
         if (recorder === null) {
           releaseDevices();
@@ -150,20 +159,24 @@ export function CaptureSection({
           return;
         }
         const chunks = chunksRef.current;
-        const stopped = new Promise<void>((resolve) => {
-          recorder.addEventListener("stop", () => resolve(), { once: true });
-        });
-        if (recorder.state !== "inactive") recorder.stop();
-        await stopped;
+        // One that ended by itself has already said so, and says it only once.
+        if (recorder.state !== "inactive") {
+          const stopped = new Promise<void>((resolve) => {
+            recorder.addEventListener("stop", () => resolve(), { once: true });
+          });
+          recorder.stop();
+          await stopped;
+        }
         const type = recorder.mimeType;
         const bytes = new Uint8Array(await new Blob(chunks, { type }).arrayBuffer());
-        const durationMs = Math.max(
-          1,
-          Math.round(captureElapsedMs(startedAtRef.current, Date.now(), pausedMsRef.current)),
+        const ranMs = captureElapsedMs(
+          startedAtRef.current,
+          Date.now(),
+          pausedMsRef.current,
+          pausedAtRef.current,
         );
         recorderRef.current = null;
         chunksRef.current = [];
-        writtenRef.current = 0;
         setWrittenBytes(0);
         releaseDevices();
         setPhase("idle");
@@ -175,36 +188,40 @@ export function CaptureSection({
           return;
         }
         setSaving(true);
-        try {
-          onSaved(
-            await window.nexus.modules.recorder.save({
-              profileId,
-              kind,
-              mime: type,
-              durationMs,
-              bytes,
-              // The date-and-time default belongs to the page's copy, and the
-              // user names it afterwards: an empty title is what a fresh
-              // recording has (see `entries.ts`'s `entryTitle`).
-              title: "",
-              tags: [],
-              notes: "",
-              isDiary: false,
-              diaryDate: null,
-            }),
-          );
-        } catch (failure) {
-          setProblem(copy.capture.saveFailed);
-          console.error("Nexus: the recording was not saved:", failure);
-        } finally {
-          setSaving(false);
-        }
-      } finally {
-        finishingRef.current = false;
-      }
+        await storeCapture(
+          captureToStore({ profileId, kind, mime: type, bytes, ranMs, limitMs }),
+          (capture) => window.nexus.modules.recorder.save(capture),
+          reportUnsavedExit,
+        );
+        setSaving(false);
+      };
+      finishingRef.current ??= end().finally(() => {
+        finishingRef.current = null;
+      });
+      return finishingRef.current;
     },
-    [kind, onSaved, profileId, releaseDevices],
+    [kind, limitMs, profileId, releaseDevices],
   );
+
+  useEffect(() => {
+    finishRef.current = finish;
+  }, [finish]);
+
+  // What locking and closing ask of a capture, and wait for (this file's header).
+  useEffect(() => {
+    mountedRef.current = true;
+    const unregister = registerOpenRecording({
+      running: () => recorderRef.current?.state === "recording",
+      keep: () => finishRef.current(false),
+    });
+    return () => {
+      mountedRef.current = false;
+      // Leaving the page ends a capture in progress the way „Zaustavi" does: by
+      // keeping it. It stays registered until it is stored, for a lock that comes
+      // right after.
+      void finishRef.current(false).finally(unregister);
+    };
+  }, []);
 
   /** The input devices of the chosen kind, as the browser knows them. Labels are empty until a device has been granted. */
   const listDevices = useCallback(async () => {
@@ -226,8 +243,7 @@ export function CaptureSection({
 
   /**
    * The capture's one clock, while something is on: it repaints the elapsed
-   * time, reads the level meter, and stops the recording the moment the size cap
-   * is reached (see the file's header for why stopping is the honest end).
+   * time and reads the level meter.
    */
   useEffect(() => {
     if (!live) return;
@@ -239,10 +255,14 @@ export function CaptureSection({
         analyser.getByteTimeDomainData(buffer as Uint8Array<ArrayBuffer>);
         setLevel(levelFromWaveform(buffer));
       }
-      if (writtenRef.current >= limitBytes) void finish(false);
     }, TICK_MS);
     return () => clearInterval(handle);
-  }, [finish, limitBytes, live]);
+  }, [live]);
+
+  // The end that a cap puts to it: see this file's header.
+  useEffect(() => {
+    if (live && leftMs === 0) void finish(false);
+  }, [finish, leftMs, live]);
 
   /** The countdown the settings card turns on: three ticks, then the capture. */
   useEffect(() => {
@@ -287,12 +307,14 @@ export function CaptureSection({
     recorder.addEventListener("dataavailable", (event: BlobEvent) => {
       if (event.data.size === 0) return;
       chunksRef.current.push(event.data);
-      writtenRef.current += event.data.size;
-      setWrittenBytes(writtenRef.current);
+      setWrittenBytes((written) => written + event.data.size);
     });
+    // It ends by itself when the device goes, a headset switched off or a camera
+    // unplugged, and what it holds is then kept like any other recording.
+    recorder.addEventListener("stop", () => void finish(false), { once: true });
     recorderRef.current = recorder;
     recorder.start(TIMESLICE_MS);
-  }, [kind, phase, releaseDevices]);
+  }, [finish, kind, phase, releaseDevices]);
 
   /**
    * Starts a capture: asks main to open the media window, acquires the device,
@@ -338,6 +360,10 @@ export function CaptureSection({
       return;
     }
     streamRef.current = stream;
+    if (!mountedRef.current) {
+      releaseDevices();
+      return;
+    }
     mimeRef.current = mime;
     await listDevices();
     // The level meter: the stream's own audio, through an analyser. Built here,
@@ -357,7 +383,6 @@ export function CaptureSection({
     startedAtRef.current = Date.now();
     pausedMsRef.current = 0;
     pausedAtRef.current = null;
-    writtenRef.current = 0;
     chunksRef.current = [];
     setWrittenBytes(0);
     setNowMs(Date.now());
@@ -368,7 +393,7 @@ export function CaptureSection({
     } else {
       setPhase("recording");
     }
-  }, [countdown, deviceId, kind, listDevices, profileId]);
+  }, [countdown, deviceId, kind, listDevices, profileId, releaseDevices]);
 
   const pause = useCallback(() => {
     const recorder = recorderRef.current;
@@ -386,14 +411,6 @@ export function CaptureSection({
     pausedAtRef.current = null;
     setPhase("recording");
   }, []);
-
-  /** Leaving the page ends a capture in progress the way „Zaustavi" does: by keeping it. */
-  useEffect(
-    () => () => {
-      if (recorderRef.current !== null) void finish(false);
-    },
-    [finish],
-  );
 
   const secondsOf = (ms: number): string => formatRecordingDuration(ms);
   const busy = phase === "countdown" || phase === "recording" || phase === "paused" || saving;

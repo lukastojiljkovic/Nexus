@@ -78,7 +78,7 @@ pages somewhere else. These live at the root, one level above `docs/`.
 | [../README.md](../README.md) | The front door: what Nexus is, what a release contains, and how the record is laid out. |
 | [../LICENSE](../LICENSE) and [../NOTICE](../NOTICE) | Apache-2.0, and the third-party notices that travel with it. |
 | [../SECURITY.md](../SECURITY.md) | How to report a vulnerability, what is in scope, and which releases are supported. |
-| [../PRIVACY.md](../PRIVACY.md) | Exactly what is stored where, what a network mode permits, and what leaves the machine (nothing, unless a download is turned on). |
+| [../PRIVACY.md](../PRIVACY.md) | Exactly what is stored where, what a network mode permits, and what leaves the machine (nothing in the default mode). |
 | [../TERMS.md](../TERMS.md) | The terms the distributed binaries are offered under. |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | Build commands, the rules the gates enforce, and what has to pass before a pull request. |
 | [../CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) and [../SUPPORT.md](../SUPPORT.md) | How participants are expected to behave, and where to ask a question. |

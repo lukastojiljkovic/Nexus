@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { Dispatch, FormEvent, SetStateAction } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import type { ClipboardEvent, Dispatch, FormEvent, SetStateAction } from "react";
 import * as Y from "yjs";
 import {
   AsyncSurface,
@@ -8,13 +8,22 @@ import {
   Checkbox,
   EmptyState,
   Icon,
+  Notice,
   PageHeader,
   TextField,
   Toast,
   type AsyncState,
 } from "@nexus/ui";
-import type { PrivNoteListEntry, PrivStatus } from "../../shared/ipc.js";
-import { formatCountdown, passcodeMeetsPolicy, RecoveryKitPanel } from "./AuthGate.js";
+import {
+  PRIV_CLIPBOARD_CLEAR_MS,
+  type PrivCodeLossAnswer,
+  type PrivNoteListEntry,
+  type PrivStatus,
+} from "../../shared/ipc.js";
+import { authErrorMessage, formatCountdown, passcodeMeetsPolicy } from "./AuthGate.js";
+import { type PrivateCopyWatch, watchPrivateCopies } from "./privClipboard.js";
+import { answerTo, askedAfter, asksForCode, NOT_ASKED, PresentCodeField } from "./privCodeLoss.js";
+import { codeFormProblem, lockFace, reopenErrorMessage } from "./privReopenForm.js";
 import { dateTimeFormat } from "./intl.js";
 import { NotePopover } from "./notePopover.js";
 import { flushOpenEditors } from "./openEditors.js";
@@ -23,7 +32,7 @@ import { TypedConfirmDialog } from "./TypedConfirmDialog.js";
 import { strings } from "./strings.js";
 import { moduleName } from "./moduleName.js";
 import { ModuleSettingsGear } from "./moduleSettingsGear.js";
-import { PRIV_LOCKED_EVENT } from "./privEvents.js";
+import { PRIV_LOCKED_EVENT, crossPrivateLine } from "./privEvents.js";
 
 /**
  * The „Privatno" section page (PRIV v1 / ADR-057 §5): one component, three
@@ -40,9 +49,6 @@ import { PRIV_LOCKED_EVENT } from "./privEvents.js";
  * worst a race can produce is an error line and an immediate flip to the
  * lock screen.
  */
-
-/** How long the clipboard guard waits before its best-effort clear (PRIV-012) — stated in the notice copy. */
-const CLIPBOARD_CLEAR_MS = 30_000;
 
 /** Note-list date, `NotesPage`'s own compact recipe, in the active locale. */
 function formatNoteDate(iso: string): string {
@@ -89,9 +95,11 @@ function PrivGateMark() {
 
 export interface PrivPageProps {
   profileId: string;
+  /** Takes the recovery code that the set-up made: this page is not the place for it, its status can change at any moment. */
+  onNewRecoveryCode: (code: string) => void;
 }
 
-export function PrivPage({ profileId }: PrivPageProps) {
+export function PrivPage({ profileId, onNewRecoveryCode }: PrivPageProps) {
   const [status, setStatus] = useState<PrivStatus | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -146,7 +154,7 @@ export function PrivPage({ profileId }: PrivPageProps) {
     );
   }
   if (!status.setUp) {
-    return <PrivSetup profileId={profileId} onStatusChange={setStatus} />;
+    return <PrivSetup profileId={profileId} onStatusChange={setStatus} onNewRecoveryCode={onNewRecoveryCode} />;
   }
   if (!status.unlocked) {
     return <PrivLockScreen profileId={profileId} status={status} onStatusChange={setStatus} />;
@@ -156,21 +164,20 @@ export function PrivPage({ profileId }: PrivPageProps) {
 
 // --- Setup (first open) ------------------------------------------------------
 
-interface PrivSetupProps {
-  profileId: string;
+interface PrivSetupProps extends PrivPageProps {
   onStatusChange: (next: PrivStatus) => void;
 }
 
 /**
  * First-time setup: the honest two-sentence explanation, the credential
  * choice, and the Recovery Kit step — either the account regenerate flow
- * (ONE new code that opens both, shown exactly once through the same
- * `RecoveryKitPanel` the account flows use) or the informed opt-out with the
+ * (ONE new code that opens both, shown exactly once, above the page: see
+ * `newRecoveryCode.tsx`) or the informed opt-out with the
  * dead-end named and confirmed. `AuthGate`'s visual shell, so the screen
  * that guards the most sensitive data looks like the one that guards the
  * account.
  */
-function PrivSetup({ profileId, onStatusChange }: PrivSetupProps) {
+export function PrivSetup({ profileId, onStatusChange, onNewRecoveryCode }: PrivSetupProps) {
   const s = strings.priv.setup;
   const [useAccountPasscode, setUseAccountPasscode] = useState(false);
   const [credential, setCredential] = useState("");
@@ -179,15 +186,13 @@ function PrivSetup({ profileId, onStatusChange }: PrivSetupProps) {
   const [optOutConfirmed, setOptOutConfirmed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Asked when the notes of another profile would lose the present code.
+  const [codeLoss, setCodeLoss] = useState(NOT_ASKED);
   const [lockedForMs, setLockedForMs] = useState(0);
-  // The one-time code + the status that becomes current once it is confirmed
-  // as written down — held until `RecoveryKitPanel`'s continue.
-  const [pendingKit, setPendingKit] = useState<{ code: string; status: PrivStatus } | null>(null);
 
   useCountdown(lockedForMs, setLockedForMs);
 
-  async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault();
+  async function submit(answer: PrivCodeLossAnswer): Promise<void> {
     if (submitting || lockedForMs > 0) return;
     setError(null);
     if (!useAccountPasscode) {
@@ -211,13 +216,17 @@ function PrivSetup({ profileId, onStatusChange }: PrivSetupProps) {
         credential,
         useAccountPasscode,
         regenerateKit,
+        answer,
       );
       if (result.ok) {
-        if (result.recoveryCode !== null) {
-          setPendingKit({ code: result.recoveryCode, status: result.status });
-        } else {
-          onStatusChange(result.status);
-        }
+        setCodeLoss(NOT_ASKED);
+        if (result.recoveryCode !== null) onNewRecoveryCode(result.recoveryCode);
+        onStatusChange(result.status);
+        return;
+      }
+      const asked = askedAfter(codeLoss, result.reason);
+      if (asked !== null) {
+        setCodeLoss(asked);
         return;
       }
       switch (result.reason) {
@@ -250,175 +259,194 @@ function PrivSetup({ profileId, onStatusChange }: PrivSetupProps) {
         <Card className="auth__card">
           <div className="auth__shell">
             <PrivGateMark />
-            {pendingKit !== null ? (
-              <RecoveryKitPanel
-                code={pendingKit.code}
-                onContinue={() => onStatusChange(pendingKit.status)}
-              />
-            ) : (
-              <form className="auth__form" onSubmit={(event) => void submit(event)}>
-                <h1 className="auth__title">{s.title}</h1>
-                <p className="nx-hint nx-hint--prose">{s.intro}</p>
-                <p className="nx-hint nx-hint--prose">{s.introSecond}</p>
+            <form
+              className="auth__form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submit(answerTo(codeLoss));
+              }}
+            >
+              <h1 className="auth__title">{s.title}</h1>
+              <p className="nx-hint nx-hint--prose">{s.intro}</p>
+              <p className="nx-hint nx-hint--prose">{s.introSecond}</p>
 
-                <fieldset className="priv__choice" role="radiogroup" aria-label={s.credentialLabel}>
-                  <legend className="nx-hint nx-hint--prose">{s.credentialLabel}</legend>
-                  {/* The name is the SPAN, not the label. A wrapping label takes
-                      its entire text content as the control's accessible name, so
-                      „Zasebna šifra za Privatno" and the sentence describing it
-                      arrived as ONE utterance — the defect `check:names` exists
-                      for, and the same one UČENJE's two daily caps had. The label
-                      still wraps, because `cursor: pointer` on the whole row is
-                      what makes it clickable anywhere; `aria-labelledby` is what
-                      keeps the note out of the name.
+              <fieldset className="priv__choice" role="radiogroup" aria-label={s.credentialLabel}>
+                <legend className="nx-hint nx-hint--prose">{s.credentialLabel}</legend>
+                {/* The name is the SPAN, not the label. A wrapping label takes
+                    its entire text content as the control's accessible name, so
+                    „Zasebna šifra za Privatno" and the sentence describing it
+                    arrived as ONE utterance — the defect `check:names` exists
+                    for, and the same one UČENJE's two daily caps had. The label
+                    still wraps, because `cursor: pointer` on the whole row is
+                    what makes it clickable anywhere; `aria-labelledby` is what
+                    keeps the note out of the name.
 
-                      Both halves are needed, and the second is the one worth
-                      stating: `aria-labelledby` REPLACES the label's text rather
-                      than filtering it. Naming the span alone would have traded a
-                      concatenated name for a silent note — the reader would hear
-                      „Zasebna šifra za Privatno" and never the sentence saying
-                      what it costs. `aria-describedby` at the hint gives it back
-                      in its own role, which is the role ARIA has for exactly this
-                      arrangement: name above, control, explanation below. */}
-                  <label className={choiceRowClass(!useAccountPasscode)}>
-                    <input
-                      className="nx-radio"
-                      type="radio"
-                      name="priv-credential"
-                      aria-labelledby="priv-cred-separate"
-                      aria-describedby="priv-cred-separate-note"
-                      checked={!useAccountPasscode}
-                      onChange={() => setUseAccountPasscode(false)}
-                    />
-                    <span className="priv__choice-text">
-                      <span className="priv__choice-name" id="priv-cred-separate">
-                        {s.useSeparate}
-                      </span>
-                      <span className="nx-hint" id="priv-cred-separate-note">
-                        {s.useSeparateNote}
-                      </span>
+                    Both halves are needed, and the second is the one worth
+                    stating: `aria-labelledby` REPLACES the label's text rather
+                    than filtering it. Naming the span alone would have traded a
+                    concatenated name for a silent note — the reader would hear
+                    „Zasebna šifra za Privatno" and never the sentence saying
+                    what it costs. `aria-describedby` at the hint gives it back
+                    in its own role, which is the role ARIA has for exactly this
+                    arrangement: name above, control, explanation below. */}
+                <label className={choiceRowClass(!useAccountPasscode)}>
+                  <input
+                    className="nx-radio"
+                    type="radio"
+                    name="priv-credential"
+                    aria-labelledby="priv-cred-separate"
+                    aria-describedby="priv-cred-separate-note"
+                    checked={!useAccountPasscode}
+                    onChange={() => setUseAccountPasscode(false)}
+                  />
+                  <span className="priv__choice-text">
+                    <span className="priv__choice-name" id="priv-cred-separate">
+                      {s.useSeparate}
                     </span>
-                  </label>
-                  <label className={choiceRowClass(useAccountPasscode)}>
-                    <input
-                      className="nx-radio"
-                      type="radio"
-                      name="priv-credential"
-                      aria-labelledby="priv-cred-account"
-                      aria-describedby="priv-cred-account-note"
-                      checked={useAccountPasscode}
-                      onChange={() => setUseAccountPasscode(true)}
-                    />
-                    <span className="priv__choice-text">
-                      <span className="priv__choice-name" id="priv-cred-account">
-                        {s.useAccountPasscode}
-                      </span>
-                      <span className="nx-hint" id="priv-cred-account-note">
-                        {s.useAccountPasscodeNote}
-                      </span>
+                    <span className="nx-hint" id="priv-cred-separate-note">
+                      {s.useSeparateNote}
                     </span>
-                  </label>
-                </fieldset>
+                  </span>
+                </label>
+                <label className={choiceRowClass(useAccountPasscode)}>
+                  <input
+                    className="nx-radio"
+                    type="radio"
+                    name="priv-credential"
+                    aria-labelledby="priv-cred-account"
+                    aria-describedby="priv-cred-account-note"
+                    checked={useAccountPasscode}
+                    onChange={() => setUseAccountPasscode(true)}
+                  />
+                  <span className="priv__choice-text">
+                    <span className="priv__choice-name" id="priv-cred-account">
+                      {s.useAccountPasscode}
+                    </span>
+                    <span className="nx-hint" id="priv-cred-account-note">
+                      {s.useAccountPasscodeNote}
+                    </span>
+                  </span>
+                </label>
+              </fieldset>
 
-                {useAccountPasscode ? (
+              {useAccountPasscode ? (
+                <TextField
+                  type="password"
+                  label={s.accountPasscodeLabel}
+                  placeholder={s.accountPasscodePlaceholder}
+                  value={credential}
+                  required
+                  onChange={(event) => setCredential(event.target.value)}
+                />
+              ) : (
+                <>
                   <TextField
                     type="password"
-                    label={s.accountPasscodeLabel}
-                    placeholder={s.accountPasscodePlaceholder}
+                    label={s.passphraseLabel}
+                    placeholder={s.passphrasePlaceholder}
                     value={credential}
                     required
                     onChange={(event) => setCredential(event.target.value)}
                   />
-                ) : (
-                  <>
-                    <TextField
-                      type="password"
-                      label={s.passphraseLabel}
-                      placeholder={s.passphrasePlaceholder}
-                      value={credential}
-                      required
-                      onChange={(event) => setCredential(event.target.value)}
-                    />
-                    <TextField
-                      type="password"
-                      label={s.confirmLabel}
-                      placeholder={s.confirmPlaceholder}
-                      value={confirm}
-                      required
-                      onChange={(event) => setConfirm(event.target.value)}
-                    />
-                  </>
-                )}
+                  <TextField
+                    type="password"
+                    label={s.confirmLabel}
+                    placeholder={s.confirmPlaceholder}
+                    value={confirm}
+                    required
+                    onChange={(event) => setConfirm(event.target.value)}
+                  />
+                </>
+              )}
 
-                <fieldset className="priv__choice" role="radiogroup" aria-label={s.kitLabel}>
-                  <legend className="nx-hint nx-hint--prose">{s.kitLabel}</legend>
-                  <label className={choiceRowClass(regenerateKit)}>
-                    <input
-                      className="nx-radio"
-                      type="radio"
-                      name="priv-kit"
-                      aria-labelledby="priv-kit-regenerate"
-                      aria-describedby="priv-kit-regenerate-note"
-                      checked={regenerateKit}
-                      onChange={() => setRegenerateKit(true)}
-                    />
-                    <span className="priv__choice-text">
-                      <span className="priv__choice-name" id="priv-kit-regenerate">
-                        {s.kitRegenerate}
-                      </span>
-                      <span className="nx-hint" id="priv-kit-regenerate-note">
-                        {s.kitRegenerateNote}
-                      </span>
+              <fieldset className="priv__choice" role="radiogroup" aria-label={s.kitLabel}>
+                <legend className="nx-hint nx-hint--prose">{s.kitLabel}</legend>
+                <label className={choiceRowClass(regenerateKit)}>
+                  <input
+                    className="nx-radio"
+                    type="radio"
+                    name="priv-kit"
+                    aria-labelledby="priv-kit-regenerate"
+                    aria-describedby="priv-kit-regenerate-note"
+                    checked={regenerateKit}
+                    onChange={() => setRegenerateKit(true)}
+                  />
+                  <span className="priv__choice-text">
+                    <span className="priv__choice-name" id="priv-kit-regenerate">
+                      {s.kitRegenerate}
                     </span>
-                  </label>
-                  <label className={choiceRowClass(!regenerateKit)}>
-                    <input
-                      className="nx-radio"
-                      type="radio"
-                      name="priv-kit"
-                      aria-labelledby="priv-kit-optout"
-                      aria-describedby="priv-kit-optout-note"
-                      checked={!regenerateKit}
-                      onChange={() => setRegenerateKit(false)}
-                    />
-                    <span className="priv__choice-text">
-                      <span className="priv__choice-name" id="priv-kit-optout">
-                        {s.kitOptOut}
-                      </span>
-                      <span className="nx-hint" id="priv-kit-optout-note">
-                        {s.kitOptOutNote}
-                      </span>
+                    <span className="nx-hint" id="priv-kit-regenerate-note">
+                      {s.kitRegenerateNote}
                     </span>
-                  </label>
-                </fieldset>
-                {!regenerateKit && (
-                  <Checkbox
-                    checked={optOutConfirmed}
-                    onChange={(event) => setOptOutConfirmed(event.target.checked)}
-                  >
-                    {s.kitOptOutConfirm}
-                  </Checkbox>
-                )}
-
-                {lockedForMs > 0 && (
-                  <p className="nx-hint nx-hint--prose">
-                    {strings.auth.unlock.retryPrefix} {formatCountdown(lockedForMs)}
-                  </p>
-                )}
-                {error != null && (
-                  <p className="auth__error" role="alert">
-                    {error}
-                  </p>
-                )}
-                <Button
-                  type="submit"
-                  variant="primary"
-                  disabled={submitting || lockedForMs > 0 || (!regenerateKit && !optOutConfirmed)}
+                  </span>
+                </label>
+                <label className={choiceRowClass(!regenerateKit)}>
+                  <input
+                    className="nx-radio"
+                    type="radio"
+                    name="priv-kit"
+                    aria-labelledby="priv-kit-optout"
+                    aria-describedby="priv-kit-optout-note"
+                    checked={!regenerateKit}
+                    onChange={() => {
+                      setRegenerateKit(false);
+                      setCodeLoss(NOT_ASKED);
+                    }}
+                  />
+                  <span className="priv__choice-text">
+                    <span className="priv__choice-name" id="priv-kit-optout">
+                      {s.kitOptOut}
+                    </span>
+                    <span className="nx-hint" id="priv-kit-optout-note">
+                      {s.kitOptOutNote}
+                    </span>
+                  </span>
+                </label>
+              </fieldset>
+              {!regenerateKit && (
+                <Checkbox
+                  checked={optOutConfirmed}
+                  onChange={(event) => setOptOutConfirmed(event.target.checked)}
                 >
-                  {s.submit}
+                  {s.kitOptOutConfirm}
+                </Checkbox>
+              )}
+
+              {codeLoss.loss !== null && <Notice kind="danger" message={authErrorMessage(codeLoss.loss)} />}
+              {asksForCode(codeLoss) && <PresentCodeField question={codeLoss} onChange={setCodeLoss} />}
+              {lockedForMs > 0 && (
+                <p className="nx-hint nx-hint--prose">
+                  {strings.auth.unlock.retryPrefix} {formatCountdown(lockedForMs)}
+                </p>
+              )}
+              {error != null && (
+                <p className="auth__error" role="alert">
+                  {error}
+                </p>
+              )}
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={
+                  submitting ||
+                  lockedForMs > 0 ||
+                  (!regenerateKit && !optOutConfirmed) ||
+                  (asksForCode(codeLoss) && codeLoss.presentCode === "")
+                }
+              >
+                {s.submit}
+              </Button>
+              {codeLoss.loss !== null && (
+                <Button
+                  type="button"
+                  variant="danger"
+                  disabled={submitting || lockedForMs > 0}
+                  onClick={() => void submit("accept")}
+                >
+                  {strings.settings.security.regenerateAnyway}
                 </Button>
-              </form>
-            )}
+              )}
+            </form>
           </div>
         </Card>
       </div>
@@ -434,16 +462,90 @@ interface PrivLockScreenProps {
   onStatusChange: (next: PrivStatus) => void;
 }
 
-/** Set up but locked: one credential field, the lock screen's own countdown idiom while throttled. */
-function PrivLockScreen({ profileId, status, onStatusChange }: PrivLockScreenProps) {
+/**
+ * Set up but locked. It opens on the password, or on the recovery code where only that code can open the section (the
+ * account was opened with its recovery kit on another computer). One wait for both: they share main's attempt counter.
+ */
+function PrivLockScreen(props: PrivLockScreenProps) {
+  const face = lockFace(props.status);
+  const [way, setWay] = useState(face.first);
+  const [lockedForMs, setLockedForMs] = useState(0);
+  useCountdown(lockedForMs, setLockedForMs);
+  const wait = { lockedForMs, onLockedFor: setLockedForMs };
+
+  return (
+    <div className="priv priv--center">
+      <div className="auth priv__gate">
+        <Card className="auth__card">
+          <div className="auth__shell">
+            <PrivGateMark />
+            {way === "code" && face.offersCode ? (
+              <PrivCodeForm {...props} {...wait} onBack={() => setWay("password")} />
+            ) : (
+              <PrivPasswordForm
+                {...props}
+                {...wait}
+                note={face.note}
+                onUseCode={face.offersCode ? () => setWay("code") : null}
+              />
+            )}
+          </div>
+        </Card>
+      </div>
+    </div>
+  );
+}
+
+interface PrivWaitProps {
+  lockedForMs: number;
+  onLockedFor: (ms: number) => void;
+}
+
+/** What both forms end in: the wait while throttled, and the last refusal. */
+function PrivFormAnswer({ lockedForMs, error }: { lockedForMs: number; error: string | null }) {
+  return (
+    <>
+      {lockedForMs > 0 && (
+        <p className="nx-hint nx-hint--prose">
+          {strings.auth.unlock.retryPrefix} {formatCountdown(lockedForMs)}
+        </p>
+      )}
+      {error != null && (
+        <p className="auth__error" role="alert">
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
+
+interface PrivPasswordFormProps extends PrivLockScreenProps, PrivWaitProps {
+  note: string | null;
+  onUseCode: (() => void) | null;
+}
+
+/**
+ * The section's own credential. After a refused ACCOUNT passcode a second field asks for the previous one: a section that
+ * was locked when only the account's passcode changed still opens with it, and main then sets it to the present one.
+ */
+export function PrivPasswordForm({
+  profileId,
+  status,
+  onStatusChange,
+  lockedForMs,
+  onLockedFor,
+  note,
+  onUseCode,
+}: PrivPasswordFormProps) {
   const s = strings.priv.lock;
   const [credential, setCredential] = useState("");
+  const [previous, setPrevious] = useState("");
+  const [refused, setRefused] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [lockedForMs, setLockedForMs] = useState(0);
   const account = status.usesAccountPasscode;
-
-  useCountdown(lockedForMs, setLockedForMs);
+  const asksPrevious = account && refused;
+  const previousHintId = useId();
 
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -451,8 +553,21 @@ function PrivLockScreen({ profileId, status, onStatusChange }: PrivLockScreenPro
     setError(null);
     setSubmitting(true);
     try {
-      const result = await window.nexus.privUnlock(profileId, credential);
+      const result =
+        asksPrevious && previous !== ""
+          ? await window.nexus.privReopen(profileId, {
+              with: "previousPasscode",
+              previousPasscode: previous,
+              newCredential: credential,
+            })
+          : await window.nexus.privUnlock(profileId, credential);
       if (result.ok) {
+        if (!result.status.unlocked) {
+          // Locked in the meantime. This form stays, so what was typed must not.
+          setCredential("");
+          setPrevious("");
+          setError(s.lockedMeanwhile);
+        }
         onStatusChange(result.status);
         return;
       }
@@ -462,10 +577,14 @@ function PrivLockScreen({ profileId, status, onStatusChange }: PrivLockScreenPro
           return;
         case "wrongCredential":
           setError(account ? s.wrongPasscode : s.wrongCredential);
+          setRefused(true);
           return;
         case "throttled":
           setError(strings.auth.error.throttled);
-          setLockedForMs(result.lockedForMs);
+          onLockedFor(result.lockedForMs);
+          return;
+        default:
+          setError(reopenErrorMessage(result.reason));
           return;
       }
     } catch (unlockError) {
@@ -477,42 +596,153 @@ function PrivLockScreen({ profileId, status, onStatusChange }: PrivLockScreenPro
   }
 
   return (
-    <div className="priv priv--center">
-      <div className="auth priv__gate">
-        <Card className="auth__card">
-          <div className="auth__shell">
-            <PrivGateMark />
-            <form className="auth__form" onSubmit={(event) => void submit(event)}>
-              <h1 className="auth__title">{s.title}</h1>
-              <p className="nx-hint nx-hint--prose">{account ? s.descriptionAccount : s.description}</p>
-              <TextField
-                type="password"
-                label={account ? s.fieldLabelAccount : s.fieldLabel}
-                placeholder={account ? s.placeholderAccount : s.placeholder}
-                value={credential}
-                autoFocus
-                required
-                disabled={lockedForMs > 0}
-                onChange={(event) => setCredential(event.target.value)}
-              />
-              {lockedForMs > 0 && (
-                <p className="nx-hint nx-hint--prose">
-                  {strings.auth.unlock.retryPrefix} {formatCountdown(lockedForMs)}
-                </p>
-              )}
-              {error != null && (
-                <p className="auth__error" role="alert">
-                  {error}
-                </p>
-              )}
-              <Button type="submit" variant="primary" disabled={submitting || lockedForMs > 0}>
-                {s.submit}
-              </Button>
-            </form>
-          </div>
-        </Card>
-      </div>
-    </div>
+    <form className="auth__form" onSubmit={(event) => void submit(event)}>
+      <h1 className="auth__title">{s.title}</h1>
+      <p className="nx-hint nx-hint--prose">
+        {note ?? (account ? s.descriptionAccount : s.description)}
+      </p>
+      <TextField
+        type="password"
+        label={account ? s.fieldLabelAccount : s.fieldLabel}
+        placeholder={account ? s.placeholderAccount : s.placeholder}
+        value={credential}
+        autoFocus
+        required
+        disabled={lockedForMs > 0}
+        onChange={(event) => setCredential(event.target.value)}
+      />
+      {asksPrevious && (
+        <>
+          <p id={previousHintId} className="nx-hint nx-hint--prose">
+            {s.previousHint}
+          </p>
+          <TextField
+            type="password"
+            label={s.previousLabel}
+            placeholder={s.previousPlaceholder}
+            aria-describedby={previousHintId}
+            value={previous}
+            disabled={lockedForMs > 0}
+            onChange={(event) => setPrevious(event.target.value)}
+          />
+        </>
+      )}
+      <PrivFormAnswer lockedForMs={lockedForMs} error={error} />
+      <Button type="submit" variant="primary" disabled={submitting || lockedForMs > 0}>
+        {s.submit}
+      </Button>
+      {onUseCode !== null && (
+        <Button variant="ghost" size="sm" type="button" onClick={onUseCode}>
+          {s.useCode}
+        </Button>
+      )}
+    </form>
+  );
+}
+
+/**
+ * The way in with the recovery code, and what opens the section after it: a new password, or the account passcode where
+ * the section uses that one. The code lives in this form's own state only, which goes when the section opens or the
+ * person steps back.
+ */
+export function PrivCodeForm({
+  profileId,
+  status,
+  onStatusChange,
+  lockedForMs,
+  onLockedFor,
+  onBack,
+}: PrivLockScreenProps & PrivWaitProps & { onBack: () => void }) {
+  const s = strings.priv.lock;
+  const setup = strings.priv.setup;
+  const [code, setCode] = useState("");
+  const [credential, setCredential] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const account = status.usesAccountPasscode;
+
+  async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (submitting || lockedForMs > 0) return;
+    const problem = codeFormProblem(status, credential, confirm);
+    setError(problem);
+    if (problem !== null) return;
+    setSubmitting(true);
+    try {
+      const result = await window.nexus.privReopen(profileId, {
+        with: "recoveryCode",
+        recoveryCode: code,
+        newCredential: credential,
+      });
+      if (result.ok) {
+        if (!result.status.unlocked) {
+          // As in the form for the password.
+          setCode("");
+          setCredential("");
+          setConfirm("");
+          setError(s.lockedMeanwhile);
+        }
+        onStatusChange(result.status);
+        return;
+      }
+      if (result.reason === "notSetUp") {
+        onStatusChange(await window.nexus.privStatus(profileId));
+        return;
+      }
+      if (result.reason === "throttled") onLockedFor(result.lockedForMs);
+      setError(reopenErrorMessage(result.reason));
+    } catch (reopenError) {
+      setError(s.error);
+      console.error("Nexus: failed to open the private section with the recovery code:", reopenError);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <form className="auth__form" onSubmit={(event) => void submit(event)}>
+      <h1 className="auth__title">{s.codeTitle}</h1>
+      <p className="nx-hint nx-hint--prose">
+        {status.needsRecoveryCode ? s.codeDescriptionOtherComputer : s.codeDescription}
+      </p>
+      <TextField
+        label={strings.auth.recovery.codeLabel}
+        placeholder={strings.auth.recovery.codePlaceholder}
+        value={code}
+        autoFocus
+        required
+        disabled={lockedForMs > 0}
+        onChange={(event) => setCode(event.target.value)}
+      />
+      <TextField
+        type="password"
+        label={account ? setup.accountPasscodeLabel : s.newPasswordLabel}
+        placeholder={account ? setup.accountPasscodePlaceholder : setup.passphrasePlaceholder}
+        value={credential}
+        required
+        disabled={lockedForMs > 0}
+        onChange={(event) => setCredential(event.target.value)}
+      />
+      {!account && (
+        <TextField
+          type="password"
+          label={setup.confirmLabel}
+          placeholder={setup.confirmPlaceholder}
+          value={confirm}
+          required
+          disabled={lockedForMs > 0}
+          onChange={(event) => setConfirm(event.target.value)}
+        />
+      )}
+      <PrivFormAnswer lockedForMs={lockedForMs} error={error} />
+      <Button type="submit" variant="primary" disabled={submitting || lockedForMs > 0}>
+        {s.submit}
+      </Button>
+      <Button variant="ghost" size="sm" type="button" onClick={onBack}>
+        {strings.auth.recovery.back}
+      </Button>
+    </form>
   );
 }
 
@@ -537,7 +767,7 @@ interface PrivSectionProps {
   onRecheck: () => void;
 }
 
-function PrivSection({ profileId, onStatusChange, onRecheck }: PrivSectionProps) {
+export function PrivSection({ profileId, onStatusChange, onRecheck }: PrivSectionProps) {
   const s = strings.priv.section;
   const [entries, setEntries] = useState<PrivNoteListEntry[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -549,9 +779,9 @@ function PrivSection({ profileId, onStatusChange, onRecheck }: PrivSectionProps)
   const [pendingMoveOut, setPendingMoveOut] = useState<PrivNoteListEntry | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [dialogBusy, setDialogBusy] = useState(false);
-  // The clipboard guard's armed timer + its visible notice (PRIV-012).
-  const [clipboardArmed, setClipboardArmed] = useState(false);
-  const clipboardTimerRef = useRef<number | null>(null);
+  // The notice that says whether what was copied leaves the clipboard again (PRIV-012), up for as long as main waits.
+  const [copyNotice, setCopyNotice] = useState<"clears" | "stays" | null>(null);
+  const copyNoticeTimer = useRef<number | null>(null);
 
   const loadEntries = useCallback(async () => {
     try {
@@ -651,9 +881,13 @@ function PrivSection({ profileId, onStatusChange, onRecheck }: PrivSectionProps)
     setDialogBusy(true);
     setDialogError(null);
     try {
-      const result = await window.nexus.privMoveOut(profileId, entry.id);
+      const result = await crossPrivateLine(window.nexus.privMoveOut(profileId, entry.id));
       if (!result.ok) {
-        setDialogError(strings.priv.moveOutDialog.tooLarge);
+        setDialogError(
+          result.reason === "file-too-large"
+            ? strings.priv.moveOutDialog.fileTooLarge
+            : strings.priv.moveOutDialog.tooLarge,
+        );
         return;
       }
       if (selectedId === entry.id) setSelectedId(null);
@@ -669,36 +903,41 @@ function PrivSection({ profileId, onStatusChange, onRecheck }: PrivSectionProps)
   }
 
   /**
-   * The best-effort clipboard guard (PRIV-012): every copy inside the section
-   * arms one 30-second clear, replacing any previous arm. The clear runs only
-   * with the document focused — `writeText` would reject otherwise, and a
-   * clipboard the user has since filled elsewhere is theirs, but a focused
-   * clear of OUR 30-second-old copy is the promise the notice makes.
+   * Every copy or cut that takes text of the section along is reported to main,
+   * which takes it off the clipboard again (PRIV-012, `main/privClipboard.ts`); a
+   * page may not write there without a press. The notice belongs to this page
+   * alone: leaving it, or locking the section, changes nothing about the clearing.
    */
-  const onSectionCopy = useCallback(() => {
-    if (clipboardTimerRef.current !== null) window.clearTimeout(clipboardTimerRef.current);
-    setClipboardArmed(true);
-    clipboardTimerRef.current = window.setTimeout(() => {
-      clipboardTimerRef.current = null;
-      setClipboardArmed(false);
-      if (!document.hasFocus()) return;
-      navigator.clipboard.writeText("").catch(() => {
-        // Best-effort by design — the notice's own copy says so.
-      });
-    }, CLIPBOARD_CLEAR_MS);
+  const onPrivateCopy = useCallback(async () => {
+    const clears = await window.nexus.privClipboardCopied().catch((error: unknown) => {
+      console.error("Nexus: the copied text will not be cleared from the clipboard:", error);
+      return false;
+    });
+    if (copyNoticeTimer.current !== null) window.clearTimeout(copyNoticeTimer.current);
+    setCopyNotice(clears ? "clears" : "stays");
+    copyNoticeTimer.current = window.setTimeout(() => setCopyNotice(null), PRIV_CLIPBOARD_CLEAR_MS);
   }, []);
 
-  const cancelClipboardClear = useCallback(() => {
-    if (clipboardTimerRef.current !== null) {
-      window.clearTimeout(clipboardTimerRef.current);
-      clipboardTimerRef.current = null;
-    }
-    setClipboardArmed(false);
+  const section = useRef<HTMLDivElement>(null);
+  const copies = useRef<PrivateCopyWatch | null>(null);
+  useEffect(() => {
+    if (section.current === null) return;
+    const watch = watchPrivateCopies(document, section.current, () => void onPrivateCopy());
+    copies.current = watch;
+    return watch.stop;
+  }, [onPrivateCopy]);
+  const throughSection = (event: ClipboardEvent): void => copies.current?.through(event.nativeEvent);
+
+  const keepOnClipboard = useCallback(() => {
+    void window.nexus.privClipboardKeep().then(
+      () => setCopyNotice(null),
+      (error: unknown) => console.error("Nexus: the clipboard is cleared all the same:", error),
+    );
   }, []);
 
   useEffect(
     () => () => {
-      if (clipboardTimerRef.current !== null) window.clearTimeout(clipboardTimerRef.current);
+      if (copyNoticeTimer.current !== null) window.clearTimeout(copyNoticeTimer.current);
     },
     [],
   );
@@ -720,7 +959,7 @@ function PrivSection({ profileId, onStatusChange, onRecheck }: PrivSectionProps)
       : { status: "ready", data: visible };
 
   return (
-    <div className="priv" onCopy={onSectionCopy}>
+    <div className="priv" ref={section} onCopy={throughSection} onCut={throughSection}>
       <PageHeader
         title={moduleName("priv")}
         sigil="priv"
@@ -760,12 +999,16 @@ function PrivSection({ profileId, onStatusChange, onRecheck }: PrivSectionProps)
       </p>
 
       {/* Dismissing hides the offer only: the clear stays armed, as the notice says. */}
-      {clipboardArmed && (
+      {copyNotice !== null && (
         <Toast
-          message={strings.priv.clipboard.notice}
-          undo={{ label: strings.priv.clipboard.cancel, onUndo: cancelClipboardClear }}
+          message={copyNotice === "clears" ? strings.priv.clipboard.notice : strings.priv.clipboard.noticeStays}
+          undo={
+            copyNotice === "clears"
+              ? { label: strings.priv.clipboard.cancel, onUndo: keepOnClipboard }
+              : undefined
+          }
           dismissLabel={strings.priv.clipboard.dismiss}
-          onDismiss={() => setClipboardArmed(false)}
+          onDismiss={() => setCopyNotice(null)}
         />
       )}
 

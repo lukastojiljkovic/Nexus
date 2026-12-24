@@ -3,12 +3,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  MAX_PANTRY_EXPORT_CHANGES,
+  MAX_PANTRY_EXPORT_ROWS,
   NexusDatabase,
   PANTRY_EXPORT_VERSION,
   PantryNotFoundError,
   PantryStore,
   PantryValidationError,
   openDatabase,
+  parsePantryExport,
   uuidv7,
 } from "../index.js";
 import type { CreatePantryItemInput, PantryExport } from "../index.js";
@@ -598,6 +601,26 @@ describe("PantryStore export and import", () => {
       PantryValidationError,
     );
     expect(target.listItems().map((item) => item.name)).toEqual([existing.name]);
+  });
+
+  // Every change of a quantity adds a row to the log and nothing ever removes
+  // one, so years of use reach a count that no list of items does.
+  it("reads a long history, and refuses more rows than it accepts", () => {
+    const { exported } = seeded();
+    const [item] = exported.items;
+    const [change] = exported.log;
+    if (!item || !change) throw new Error("Test setup: an item with a change.");
+    const copies = <T extends { id: string }>(row: T, count: number): T[] =>
+      Array.from({ length: count }, (_unused, index) => ({ ...row, id: `${row.id}-${String(index)}` }));
+
+    const history = copies(change, MAX_PANTRY_EXPORT_ROWS + 1);
+    expect(parsePantryExport({ ...exported, log: history }).log).toHaveLength(history.length);
+    expect(() => parsePantryExport({ ...exported, log: copies(change, MAX_PANTRY_EXPORT_CHANGES + 1) })).toThrow(
+      `"log" carries ${String(MAX_PANTRY_EXPORT_CHANGES + 1)} rows`,
+    );
+    expect(() => parsePantryExport({ ...exported, items: copies(item, MAX_PANTRY_EXPORT_ROWS + 1) })).toThrow(
+      `"items" carries ${String(MAX_PANTRY_EXPORT_ROWS + 1)} rows`,
+    );
   });
 
   const CORRUPTIONS: [string, (exported: PantryExport) => unknown][] = [

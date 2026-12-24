@@ -10,7 +10,7 @@
 
 import { utilityProcess as electronUtilityProcess, type UtilityProcess } from "electron";
 
-import type { UtilityProcessPort } from "../../../../main/assistant/voice/host.js";
+import { onnxWorkerEnvironment, type UtilityProcessPort } from "../../../../main/assistant/voice/host.js";
 import { replyProblem, type NllbFailureCode, type NllbReply } from "./protocol.js";
 
 /** What one translation needs: an installed pack's folder, the sentences, and the two NLLB codes. */
@@ -62,7 +62,7 @@ export function createNllbHost(
 
   function ensureWorker(): UtilityProcess {
     if (worker !== null) return worker;
-    const started = start(entryPath, [], { serviceName: "nexus-translator" });
+    const started = start(entryPath, [], { serviceName: "nexus-translator", env: onnxWorkerEnvironment() });
     started.on("message", (message: unknown) => {
       if (replyProblem(message) !== null) return;
       const reply = message as NllbReply;

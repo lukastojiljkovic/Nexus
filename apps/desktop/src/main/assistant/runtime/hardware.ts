@@ -53,6 +53,19 @@ export interface HardwareReading {
 }
 
 /**
+ * The memory a program on a Mac can still get, from Electron's reading in kilobytes. macOS keeps the free part near zero
+ * and fills the rest with pages of files it has read, which it gives up as soon as somebody needs them ("Cached Files" in
+ * Activity Monitor). The free part alone is what llama.cpp reports, and by it no Mac has room for any model.
+ */
+export function availableMacRamBytes(info: {
+  readonly free: number;
+  readonly fileBacked: number;
+  readonly purgeable: number;
+}): number {
+  return (info.free + info.fileBacked + info.purgeable) * 1024;
+}
+
+/**
  * The profile the rest of the runtime reads, from one reading.
  *
  * `gpus` is never empty: a machine with no usable GPU gets one entry that says

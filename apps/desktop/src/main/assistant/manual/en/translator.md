@@ -14,4 +14,6 @@ How to use it:
 
 Limits: the dictionary and the models live in packs, added in Settings, on the "Content packs" card; nothing is translated over the internet. Settings, on the "Translator" card, hold the "Direction on open" ("Automatic", "English → Serbian", "Serbian → English") and how many recent lookups are kept.
 
+On Windows, the "Translate" tab needs Microsoft Visual C++ Redistributable (x64), which Nexus does not include; when it is missing or out of date, the page says so, and "Open Microsoft's download page" opens the page to get it from in your browser.
+
 Related: content-packs, wiki

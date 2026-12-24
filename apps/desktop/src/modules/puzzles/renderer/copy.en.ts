@@ -8,10 +8,9 @@ import { sr } from "./copy.sr.js";
  * each. The register is the app's own English: sentence case, informative, no
  * exclamation marks.
  *
- * Two names are the puzzles' own rather than translations of the Serbian: the
+ * One name is the puzzle's own rather than a translation of the Serbian: the
  * numbers game is „Numbers" here (the show's „Moj broj" has no English name, and
- * a reader who has never seen it is told what the round is about), and the
- * layout Mahjong solitaire's article calls „the turtle" keeps that name.
+ * a reader who has never seen it is told what the round is about).
  */
 export const en: typeof sr = {
   page: {
@@ -43,7 +42,7 @@ export const en: typeof sr = {
       "20x20": "20 × 20",
     },
     mahjong: {
-      turtle: "Turtle",
+      turtle: "Fortress",
     },
     broj: {
       six: "Six numbers",

@@ -28,6 +28,10 @@ apps/desktop/src/renderer/src/data/licences.json text eol=lf
 # one directory over.
 patches/** text eol=lf
 
+# The licence texts the package ships are the licensors' own files, byte for
+# byte: some have CRLF and some a form feed, and each is kept as it came.
+apps/desktop/build/licences/** -text
+
 # The two scripts that open with a shebang. The test runner's transform strips
 # that line only when it ends in a bare LF, so with CRLF it kept the CR and
 # `render-notices.test.mjs` failed to load on every Windows checkout and never

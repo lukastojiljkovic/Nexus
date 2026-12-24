@@ -324,6 +324,16 @@ overrides:
   # `throwOnError`, `displayMode` and `output`, all unchanged in 0.18. Retires
   # when mermaid depends on a patched katex itself.
   "mermaid>katex": ^0.18.11
+  # GHSA-mc5p-3gj7-h877 (high) — `template` in `es-toolkit/compat` compiles its
+  # options into source code, so options from outside run as code. Fixed in
+  # 1.53.1. SHIPPED: the canvas reaches es-toolkit through
+  # @excalidraw/mermaid-to-excalidraw > mermaid, its only dependant, which
+  # imports `clone`, `isEmpty`, `memoize` and `merge` and never `template`.
+  # mermaid asks for `^1.45.1`, so this is `tar`'s mechanism: the lockfile's
+  # 1.50.0 still satisfies the range and is never re-resolved. Retires when
+  # mermaid's own range starts at 1.53.1, or mermaid no longer depends on it
+  # (13.0.0 does not).
+  es-toolkit: ^1.53.1
   # GHSA-68fv-2mgg-jv7q — event-loop DoS through indexed source-map section
   # offsets. Development only, through postcss and sass; 1.2.2 is the fix and
   # the same major.

@@ -90,6 +90,7 @@ export const en: typeof sr = {
     progress: "{translated} of {total} sentences",
     copy: "Copy",
     copied: "Copied",
+    copyFailed: "Not copied",
     script: "Script",
     latin: "Latin",
     cyrillic: "Cyrillic",

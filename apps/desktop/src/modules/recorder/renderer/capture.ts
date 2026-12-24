@@ -98,7 +98,7 @@ export function measuredBytesPerMs(writtenBytes: number, elapsedMs: number): num
  * bitrate's estimate instead (see this file's header).
  *
  * A cap already reached answers 0, so the readout says „no room left" rather
- * than a negative time, and the caller stops the capture at that point.
+ * than a negative time.
  */
 export function remainingMs(
   limitBytes: number,
@@ -110,9 +110,28 @@ export function remainingMs(
   return room <= 0 ? 0 : room / rateBytesPerMs;
 }
 
+/** What a capture keeps free at its end. Chunks are still on their way when it is ended, and a picture can suddenly cost more than it did on average. */
+const END_RESERVE_MS = 10_000;
+
+/**
+ * How long a capture can still run and be stored, or 0 when it has to end now. The
+ * store refuses a recording that is larger than `limits.bytes` or longer than
+ * `limits.ms`, and a refused one is lost whole, so it ends before either.
+ */
+export function captureLeftMs(
+  limits: { readonly bytes: number; readonly ms: number },
+  writtenBytes: number,
+  elapsedMs: number,
+  rateBytesPerMs: number,
+): number {
+  const room = remainingMs(limits.bytes, writtenBytes, rateBytesPerMs) ?? 0;
+  return Math.max(0, Math.min(room, limits.ms - elapsedMs) - END_RESERVE_MS);
+}
+
 /**
  * How long a capture has really run: the wall clock since it started, minus the
- * stretches it spent paused.
+ * stretches it spent paused. One that is paused now, since `pausedAtMs`, ran until
+ * then.
  *
  * Measured from instants rather than counted in ticks, on the rule
  * `timers/renderer/timing.ts` states one module over: a hidden window's
@@ -122,7 +141,50 @@ export function remainingMs(
 export function captureElapsedMs(
   startedAtMs: number,
   nowMs: number,
-  pausedMs: number,
+  endedPausesMs: number,
+  pausedAtMs: number | null,
 ): number {
-  return Math.max(0, nowMs - startedAtMs - pausedMs);
+  return Math.max(0, (pausedAtMs ?? nowMs) - startedAtMs - endedPausesMs);
 }
+
+/**
+ * A finished capture as the store takes it, with every byte of it.
+ *
+ * The clock goes on while the computer sleeps, and the capture does not, so the
+ * clock can pass the longest length the store takes although the page stops
+ * itself before that. The store refuses such a recording whole; the length it
+ * is given is therefore cut to the limit, and the sound is not touched.
+ */
+export function captureToStore({
+  profileId,
+  kind,
+  mime,
+  bytes,
+  ranMs,
+  limitMs,
+}: {
+  profileId: string;
+  kind: RecordingKind;
+  mime: RecordingMime;
+  bytes: Uint8Array;
+  ranMs: number;
+  limitMs: number;
+}) {
+  return {
+    profileId,
+    kind,
+    mime,
+    durationMs: Math.min(limitMs, Math.max(1, Math.round(ranMs))),
+    bytes,
+    // The date-and-time default belongs to the page's copy, and the user names
+    // it afterwards: an empty title is what a fresh recording has (see
+    // `entries.ts`'s `entryTitle`).
+    title: "",
+    tags: [],
+    notes: "",
+    isDiary: false,
+    diaryDate: null,
+  };
+}
+
+export type CaptureToStore = ReturnType<typeof captureToStore>;

@@ -101,7 +101,7 @@ no round has run for real. It is the head of the web/sync queue.
 | Desktop version | **3.0.0** release candidate; latest published release **2.5.0**, unsigned per [DEV-008](deviations.md) |
 | Windows | an NSIS installer, per user |
 | Linux | an AppImage and a tarball, plus a Gentoo ebuild |
-| macOS | an arm64 dmg — unsigned and un-notarised, like the rest |
+| macOS | an arm64 dmg — signed ad hoc, no Developer ID, un-notarised |
 | Modules registered | **43** — 16 compiled in (`V0_MODULES` in `apps/desktop/src/shared/modules.ts`) and 27 discovered (`apps/desktop/src/modules/*/shared/manifest.ts`) |
 | Local migrations | **100** (latest `100-gallery`), counted by the `MIGRATIONS` array in `packages/db/src/migrations/migrations.ts` |
 | Server | 14 Supabase migrations, 3 Edge Functions, 165 pgTAP assertions |
@@ -1353,9 +1353,9 @@ away for being convenient.
 - **Code signing is still open, and every release from 1.4.0 to 2.5.0 ships
   without it under [DEV-008](deviations.md)** (SEC-EL-07, SEC-SC-05), confirmed
   by the founder on 2026-10-02. The Windows installer is unsigned, so Windows
-  shows a SmartScreen warning on first run; the macOS dmg (from 2.0.0) is
-  unsigned and un-notarised, so its first start is right-click → Open. The
-  release notes say so. Re-arming the update feed stays behind signing.
+  shows a SmartScreen warning on first run; the macOS app is signed ad hoc and
+  un-notarised, so its first start needs Open Anyway in System Settings →
+  Privacy & Security. The release notes say so. Re-arming the update feed stays behind signing.
 - **No performance claim before a harness measures it.** The budgets in
   [architecture/overview.md](architecture/overview.md) are targets nothing
   checks.
@@ -1384,8 +1384,6 @@ away for being convenient.
   reasoning) does not name. Since 2026-12-08 the list holds the
   twenty-one high node-tar advisories fixed only in tar 8, on the build-time copy
   app-builder-lib and node-gyp bring in; the shipped copy was removed instead.
-  Since 2026-12-21 it also holds plist's GHSA-rwwr-mcmf-whxp: the flaw is in a
-  binary parser that plist 5.0.0 added, and electron-builder's copy is 3.1.0.
   An entry matches only on its package, reached only through the dependants it
   names, with the fix upstream named when it was judged, and an entry the audit
   no longer reports fails the job as spent. `osv-scanner.toml` and the

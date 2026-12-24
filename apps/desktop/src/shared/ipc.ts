@@ -878,6 +878,7 @@ export const IpcChannel = {
   privStatus: "priv:status",
   privSetup: "priv:setup",
   privUnlock: "priv:unlock",
+  privReopen: "priv:reopen",
   privLock: "priv:lock",
   privList: "priv:list",
   privRead: "priv:read",
@@ -907,6 +908,10 @@ export const IpcChannel = {
   // through the NORMAL note-creation path, so triggers index the result.
   privMoveIn: "priv:move-in",
   privMoveOut: "priv:move-out",
+  // Two facts from the page and never a text: something was copied out of the
+  // section, and the person wants it to stay on the clipboard.
+  privClipboardCopied: "priv:clipboard-copied",
+  privClipboardKeep: "priv:clipboard-keep",
   // In-app file preview (DOC / ADR-064). ONE pair of channels across the three
   // public attachment surfaces (notes, tasks, subject materials) rather than a
   // per-module trio, because the request is the same everywhere: the module
@@ -968,7 +973,8 @@ export const IpcChannel = {
   //
   // The answer is honoured in ANY auth state, because all it does is resolve a
   // promise main is already holding; it opens nothing and reads nothing. And
-  // main never waits past `EDITOR_FLUSH_GRACE_MS` for it.
+  // main never waits past `EDITOR_FLUSH_GRACE_MS` for it, or, once the renderer
+  // says that it is storing a recording, longer (`main/editorFlush.ts`).
   editorsFlushRequested: "editors:flush-requested",
   editorsFlushed: "editors:flushed",
   // Sync (the cloud half). The smallness is the design — no count here, because
@@ -1078,6 +1084,7 @@ export const IpcChannel = {
   // pure function in main, because `shell.openExternal` on a hostile string is
   // the phishing primitive ADR-089 refused.
   externalOpen: "external:open",
+  engineRuntimeMissing: "engine:runtime-missing",
   appInfo: "app:info",
   // The device's module arrangement (ADR-101). Device-level, like `network:*`
   // and `cloud.json` before them: ONE setting for the whole app, not one per
@@ -1102,6 +1109,14 @@ export type IpcChannel = (typeof IpcChannel)[keyof typeof IpcChannel];
  * for one IPC write, sealing a private note included, on a loaded machine.
  */
 export const EDITOR_FLUSH_GRACE_MS = 1_500;
+
+/**
+ * The longest an exit that closes the database waits for a recording it ended to
+ * be stored. A recording can be up to `MAX_RECORDING_BYTES` (512 MB), and it is
+ * nowhere but in memory until it is stored, so it gets far longer than an
+ * editor's last edit; bounded all the same, for the reason above.
+ */
+export const RECORDING_SAVE_GRACE_MS = 30_000;
 
 /**
  * The local account's session state (ADR-018): `"uninitialized"` (no account
@@ -1130,7 +1145,37 @@ export type AuthErrorReason =
   | "keystoreUnavailable"
   | "passcodeNotSet"
   | "otherDevice"
-  | "corruptKeychain";
+  | "corruptKeychain"
+  /** `AuthStatus.keychainRefused`. */
+  | "keychainRefused"
+  /** Only from `regenerateRecoveryCode`. Nothing was changed. */
+  | PrivCodeLoss;
+
+/**
+ * Why a new recovery code would not open a private section that the present one opens. Each has another way out:
+ *
+ *  - `privateLocked`: the one section is locked, so its key is not at hand to be wrapped again. Unlocked first, it keeps
+ *    the code; else its password alone opens it.
+ *  - `privateNeedsCode`: on this computer only the present code opens it, so after a new one nothing does.
+ *  - `privateInSeveralProfiles`: only one section can be open at a time, so at most one of them keeps the code.
+ *  - `privateOtherCode`: the present code was given and is right, but a locked section was left on an earlier one.
+ *
+ * None says that a section's own password opens it: a section that an earlier release left shut on this computer cannot
+ * be told from one that is only locked.
+ */
+export const PRIV_CODE_LOSSES = [
+  "privateLocked",
+  "privateNeedsCode",
+  "privateInSeveralProfiles",
+  "privateOtherCode",
+] as const;
+export type PrivCodeLoss = (typeof PRIV_CODE_LOSSES)[number];
+
+/**
+ * What the person answers to a `PrivCodeLoss`: nothing yet, the present code, which opens the sections so that the new
+ * one opens them too, or that a new code is made although they lose it.
+ */
+export type PrivCodeLossAnswer = null | { presentCode: string } | "accept";
 
 /**
  * Minimum passcode length (founder decision 2026-07-26, ADR-018). Mirrors
@@ -1165,6 +1210,8 @@ export interface AccountSummary {
    * Kit while the others on this machine unlock normally.
    */
   requiresRecovery: boolean;
+  /** `AuthStatus.keychainRefused` for this account. */
+  keychainRefused: boolean;
 }
 
 /** The local account's status (ADR-018) — the first thing the renderer asks about, before profiles or flags. */
@@ -1174,6 +1221,8 @@ export interface AuthStatus {
   lockedForMs: number;
   /** False when the OS keystore is unavailable. New accounts then use an owner-only local guard file. */
   keystoreAvailable: boolean;
+  /** macOS only: the Keychain does not answer in this run, so `keystoreAvailable` is false although this computer has a vault. A fact about the run; `keychainRefused` says whether the selected account needs it. */
+  keychainSilent: boolean;
   /** Where this account's device secret actually lives. */
   deviceProtection: DeviceProtection;
   /** False for convenience mode: the account opens without a credential on this device. */
@@ -1186,6 +1235,12 @@ export interface AuthStatus {
    * the recovery form instead of the passcode form.
    */
   requiresRecovery: boolean;
+  /**
+   * macOS only: the Keychain did not give Nexus its entry in this run (its question was refused or closed). Nothing is
+   * wrong with the account and a new start asks again; until then neither the passcode nor, unasked, the Recovery Kit is
+   * accepted.
+   */
+  keychainRefused: boolean;
   /**
    * Every local account on this device (ADR-044), oldest first. Empty on a
    * first-ever launch, which is exactly when `state` is `"uninitialized"`.
@@ -6611,10 +6666,22 @@ export interface ImexExportRequest {
  */
 export type PrivateNotesExportSkip = "locked" | "plaintext";
 
+/** Why an export wrote nothing: what a restore would have refused the archive for. */
+export interface ArchiveRefusal {
+  /** The archive, or the data of the named module, is larger than a restore opens. */
+  tooLarge: boolean;
+  /** The module it is about, or null when it is about none or about several. */
+  module: string | null;
+  /** The user's own name for the record at fault, or null when it has none. */
+  recordName: string | null;
+}
+
 export type ExportResult =
   | { canceled: true }
+  | ({ canceled: false; refused: true } & ArchiveRefusal)
   | {
       canceled: false;
+      refused: false;
       path: string;
       totalRecords: number;
       missingAttachments: number;
@@ -6911,6 +6978,8 @@ export type BackupRunStatus = "ok" | "failed";
 export type BackupRunErrorCode =
   | "folder-unreachable" // the configured folder is missing or not a directory at run time
   | "passphrase-unreadable" // the stored wrap does not open under this account's data key (an edited/corrupt row)
+  | "archive-unreadable" // a restore would refuse the archive, so nothing was written
+  | "files-missing" // the archive was written without some stored files, so no older one was deleted
   | "write-failed"; // the archive write or its rename into place failed
 
 /** The keep-last choices the settings card offers; main validates the store's whole 2..50 range, so the curated list is UX, never the gate. */
@@ -6953,6 +7022,9 @@ export const PRIV_PLAINTEXT_MAX_BYTES = 2_097_152;
 export const PRIV_ATTACHMENT_MAX_BYTES = 104_857_600; // 100 MB
 export const PRIV_ATTACHMENTS_MAX_COUNT = 50;
 
+/** How long text copied out of the private section stays on the clipboard (`main/privClipboard.ts`). The page's notice names this time. */
+export const PRIV_CLIPBOARD_CLEAR_MS = 30_000;
+
 /**
  * The private section's whole visible state (`priv:status`). While `setUp` is
  * false the lock preferences report the defaults a fresh setup would write
@@ -6965,6 +7037,10 @@ export interface PrivStatus {
   usesAccountPasscode: boolean;
   /** Whether the Recovery Kit wrap exists (setup's `regenerateKit`, or a later regeneration while unlocked) — the Settings status line's one fact. False also before setup. */
   hasRecoveryKit: boolean;
+  /** The account was opened with its Recovery Kit on a device that has no key of the previous one, so the section's own password cannot open it here: only the recovery code can (`priv:reopen`), and only while `hasRecoveryKit`. */
+  needsRecoveryCode: boolean;
+  /** macOS only: the same, but the key of before lies in this Mac's Keychain, which did not give it in this run. A new start asks again, and once it is allowed the section's own password opens it. */
+  keychainRefused: boolean;
   autoLockMinutes: number;
   lockOnMinimize: boolean;
 }
@@ -7003,9 +7079,13 @@ export type PrivMoveInResult =
 /**
  * `priv:move-out`'s outcome (private note → public). `too-large` is a private
  * document past the public creation path's own per-update cap — the same
- * honest limit `notes:duplicate` inherits; the private note stands untouched.
+ * honest limit `notes:duplicate` inherits. `file-too-large` is an attached file
+ * past `NOTE_ATTACHMENT_MAX_BYTES`, half of what the private section takes. The
+ * private note stands untouched both times.
  */
-export type PrivMoveOutResult = { ok: true; note: NoteMeta } | { ok: false; reason: "too-large" };
+export type PrivMoveOutResult =
+  | { ok: true; note: NoteMeta }
+  | { ok: false; reason: "too-large" | "file-too-large" };
 
 /** A private note's entire decrypted payload — `@nexus/core`'s `PrivNoteEnvelope`, redeclared on `PrivAttachmentRef`'s terms. Crosses the bridge ONLY while the section is unlocked. */
 export interface PrivNoteEnvelopePayload {
@@ -7048,9 +7128,16 @@ export interface PrivNoteVersionMeta {
  * Why `priv:setup` was refused. `wrongPasscode`/`throttled` come from the
  * account-passcode verification (the SAME throttle counter the lock screen
  * charges — see `main/auth.ts`'s `verifyPasscode`); `weakCredential` is a
- * separate passphrase failing the account passcode's own 8+/letter-digit rule.
+ * separate passphrase failing the account passcode's own 8+/letter-digit rule. The new recovery code can be refused as
+ * in `regenerateRecoveryCode`, for the sections of the other profiles.
  */
-export type PrivSetupErrorReason = "alreadySetUp" | "weakCredential" | "wrongPasscode" | "throttled";
+export type PrivSetupErrorReason =
+  | "alreadySetUp"
+  | "weakCredential"
+  | "wrongPasscode"
+  | "throttled"
+  | "wrongRecoveryCode"
+  | PrivCodeLoss;
 
 export type PrivSetupResult =
   | {
@@ -7068,6 +7155,35 @@ export type PrivUnlockErrorReason = "notSetUp" | "wrongCredential" | "throttled"
 export type PrivUnlockResult =
   | { ok: true; status: PrivStatus }
   | { ok: false; reason: Exclude<PrivUnlockErrorReason, "throttled"> }
+  | { ok: false; reason: "throttled"; lockedForMs: number };
+
+/**
+ * The two ways into a section that its own credential does not open (`priv:reopen`), each with what opens it from then
+ * on. `newCredential` is the present ACCOUNT PASSCODE where the status says `usesAccountPasscode` (main proves it), and
+ * a new password of the section's own otherwise.
+ */
+export type PrivReopenInput =
+  | { with: "recoveryCode"; recoveryCode: string; newCredential: string }
+  | { with: "previousPasscode"; previousPasscode: string; newCredential: string };
+
+/**
+ * Why `priv:reopen` was refused. `recoveryRecordUnusable`: the code is the account's present one, but the section's
+ * record of it does not open (made with an earlier code, or damaged). `wrongPasscode` is about the present account
+ * passcode, `wrongPreviousPasscode` about the other field. The throttle is `priv:unlock`'s own.
+ */
+export type PrivReopenErrorReason =
+  | "notSetUp"
+  | "noRecoveryCode"
+  | "wrongRecoveryCode"
+  | "recoveryRecordUnusable"
+  | "wrongPreviousPasscode"
+  | "wrongPasscode"
+  | "weakCredential"
+  | "throttled";
+
+export type PrivReopenResult =
+  | { ok: true; status: PrivStatus }
+  | { ok: false; reason: Exclude<PrivReopenErrorReason, "throttled"> }
   | { ok: false; reason: "throttled"; lockedForMs: number };
 
 /**
@@ -7127,6 +7243,7 @@ export type RestoreProblemCode =
   | "invalid-ydoc"
   | "missing-ydoc"
   | "missing-blob"
+  | "foreign-image"
   | "profile-kind-mismatch"
   | "unknown-module"
   | "invalid-module-data";
@@ -7185,6 +7302,24 @@ export type RestorePickResult =
   | { canceled: false; path: string; fileName: string; encrypted: boolean };
 
 /**
+ * The records of one module that point at something the archive does not have,
+ * because it was deleted before the backup was made. `kept` ones are restored on
+ * their own; the others cannot stand alone and are left out.
+ */
+export interface RestoreSettledGroup extends RestoreRecordGroup {
+  kept: boolean;
+}
+
+/** Records of one module, told to the user by count and by name. */
+export interface RestoreRecordGroup {
+  /** An archive module (`ArchiveModuleName`), a kit module by its id, or `profile` for the profile's own name, picture and settings; null for the private section, which belongs to no module. */
+  module: string | null;
+  count: number;
+  /** The user's own names for them, as many as a screen can show; `count` says how many there are. */
+  names: string[];
+}
+
+/**
  * A dry run of a real restore, computed by actually parsing the picked
  * archive (ADR-023 section 1) — never an estimate. `current`/`incoming` are
  * the SAME module grouping (`countProfileModules`), so the confirmation
@@ -7205,6 +7340,8 @@ export interface RestorePreview {
   incoming: RestoreModuleCounts;
   /** Warning-severity problems only (today: a `missing-blob` per attachment row whose file the archive lacks). Errors never reach a preview — they refuse it. */
   warnings: RestoreProblem[];
+  /** The records whose parent is not in the archive, and what the restore does with each. Empty for an archive without any. */
+  settled: RestoreSettledGroup[];
   /** Blobs present in the archive whose bytes did not hash to their own name: their attachment rows restore, their files do not. */
   corruptBlobs: number;
   /**
@@ -7255,6 +7392,15 @@ export interface RestoreUndoResult {
   /** Blobs the restore had added and that nothing references anymore. */
   blobsRemoved: number;
 }
+
+/**
+ * What became of a request to undo. An undo puts the whole profile back, so what
+ * was written after the operation goes too: unless the request says that it may,
+ * nothing is undone and `written` lists it, or is null when main cannot tell.
+ */
+export type RestoreUndoAnswer =
+  | ({ undone: true } & RestoreUndoResult)
+  | { undone: false; written: RestoreRecordGroup[] | null };
 
 /**
  * What a freshly reloaded renderer asks for, since the reload replaced the
@@ -7322,6 +7468,8 @@ export interface ImexRestoreApplyRequest {
 
 export interface ImexRestoreUndoRequest {
   profileId: string;
+  /** The user has seen what was written since and lets it go. */
+  discardWritten: boolean;
 }
 
 export interface ImexRestoreStatusRequest {
@@ -8929,6 +9077,13 @@ export const NETWORK_MODES = ["offline", "updates", "downloads"] as const;
 export type NetworkMode = (typeof NETWORK_MODES)[number];
 
 /**
+ * The native engines this app runs, each in a process of its own: ONNX Runtime for
+ * voice and translation, llama.cpp for the assistant's models.
+ */
+export const LOCAL_ENGINES = ["onnxruntime", "llama"] as const;
+export type LocalEngine = (typeof LOCAL_ENGINES)[number];
+
+/**
  * What the choice screen and the „Mreža i ažuriranja" card read.
  *
  * `choiceRequired` is the FIRST-RUN trigger and it is true for a new install
@@ -9332,11 +9487,16 @@ export interface NexusApi {
   /** Opens a convenience-mode account without a credential; passcode-protected accounts refuse. */
   openWithoutPasscode(): Promise<AuthResult>;
   /** Recovers from a forgotten passcode: verifies the Recovery Kit code and sets a new passcode in the same call. */
-  unlockWithRecovery(recoveryCode: string, newPasscode: string): Promise<AuthResult>;
+  unlockWithRecovery(
+    recoveryCode: string,
+    newPasscode: string,
+    /** Goes on although the Keychain refused (`AuthStatus.keychainRefused`): this computer's key then goes into a file. */
+    withoutKeychain?: boolean,
+  ): Promise<AuthResult>;
   /** Rewraps the data key under a new passcode; never re-encrypts the database, never touches the Recovery Kit already written down. */
   changePasscode(currentPasscode: string | null, nextPasscode: string | null): Promise<AuthResult>;
-  /** Issues a fresh Recovery Kit code, invalidating the old one. Unlocked session only. */
-  regenerateRecoveryCode(): Promise<AuthResult>;
+  /** Issues a fresh Recovery Kit code, invalidating the old one. Unlocked session only. Refused with a `PrivCodeLoss` until `codeLoss` answers it. */
+  regenerateRecoveryCode(codeLoss: PrivCodeLossAnswer): Promise<AuthResult>;
   /** ADR-110: how often the app asks for the passcode, and whether this machine can honour that at all. */
   getUnlockPolicy(): Promise<UnlockPolicy>;
   /**
@@ -10435,8 +10595,8 @@ export interface NexusApi {
   previewRestore(profileId: string, passphrase: string | null): Promise<RestorePreviewResult>;
   /** Confirms the preview `token` names, replacing this profile's entire contents. The renderer is reloaded shortly AFTER this resolves, so nothing may depend on the reload having already happened. */
   applyRestore(profileId: string, token: string): Promise<RestoreApplyResult>;
-  /** Puts the profile back exactly as it was before the last applied restore (ADR-023 section 3). Rejects when there is nothing to undo. */
-  undoRestore(profileId: string): Promise<RestoreUndoResult>;
+  /** Puts the profile back exactly as it was before the last applied restore (ADR-023 section 3). Without `discardWritten` it does so only when nothing was written since, and otherwise answers with what was. Rejects when there is nothing to undo. */
+  undoRestore(profileId: string, discardWritten: boolean): Promise<RestoreUndoAnswer>;
   /** Whether a restore OR an import is still undoable — the first thing a reloaded renderer asks, since the reload replaced the screen that would have shown the banner. One slot: `kind` says which operation it is offering to undo. */
   restoreStatus(profileId: string): Promise<RestoreStatus>;
   /** Drops the picked archive without applying it, releasing the OS file lock an opened one holds. */
@@ -10682,18 +10842,30 @@ export interface NexusApi {
    * against the live session (charging the lock screen's own throttle);
    * otherwise it must pass the 8+/letter-digit rule. `regenerateKit` mints a
    * NEW Recovery Kit code that re-wraps BOTH the account data key and the
-   * PRIV DEK — returned once in the result, held nowhere. Ends unlocked.
+   * PRIV DEK — returned once in the result, held nowhere. Ends unlocked. Where
+   * another profile's section would lose the present code, nothing is set up
+   * until `codeLoss` answers that.
    */
   privSetup(
     profileId: string,
     credential: string,
     usesAccountPasscode: boolean,
     regenerateKit: boolean,
+    codeLoss: PrivCodeLossAnswer,
   ): Promise<PrivSetupResult>;
   /** Unlocks the private section: main derives, unwraps and HOLDS the DEK — nothing key-shaped ever crosses back. Wrong attempts pay an escalating in-memory delay. */
   privUnlock(profileId: string, credential: string): Promise<PrivUnlockResult>;
+  /** Opens the private section with the recovery code, or with the account passcode from before it was changed, and locks it with `newCredential` from then on. A refusal changes nothing; wrong attempts pay `privUnlock`'s delay. */
+  privReopen(profileId: string, input: PrivReopenInput): Promise<PrivReopenResult>;
   /** Drops the held PRIV DEK immediately — the renderer's panic path, and what every app lock also does on its own. */
   privLock(): Promise<void>;
+  /**
+   * Text was copied or cut in the section: main takes it off the clipboard after `PRIV_CLIPBOARD_CLEAR_MS`, or when the program ends, if it is
+   * still there. False when the clipboard did not show it, so that it stays until the person copies something else.
+   */
+  privClipboardCopied(): Promise<boolean>;
+  /** The person keeps the copied text on the clipboard. */
+  privClipboardKeep(): Promise<void>;
   /** The unlocked section's notes, newest-touched first, each title freshly decrypted; a row that fails to open arrives as a named unreadable entry. */
   privList(profileId: string): Promise<PrivNoteListEntry[]>;
   /** One note's decrypted envelope. Only while unlocked. */
@@ -10765,10 +10937,10 @@ export interface NexusApi {
   onWindowStateChanged(listener: (state: WindowState) => void): () => void;
   /** Zoom or full screen for the calling window. The resulting state arrives through `onWindowStateChanged`, never as a reply — one path, so the strip can never disagree with itself. */
   windowView(command: WindowViewCommand): Promise<void>;
-  /** Subscribes to main asking for what the open editors owe, pushed before an exit main starts itself: the private section's idle lock, lock-on-minimize, closing the window (DC-149). Answer with {@link NexusApi.editorsFlushed}. Returns an unsubscribe function. */
-  onEditorsFlushRequested(listener: (requestId: number) => void): () => void;
-  /** Answers one {@link NexusApi.onEditorsFlushRequested} request, once every open editor's write has answered. */
-  editorsFlushed(requestId: number): Promise<void>;
+  /** Subscribes to main asking for what the open editors owe, pushed before an exit main starts itself: the private section's idle lock, lock-on-minimize, closing the window (DC-149). `closing` is true for the last one only, which also ends a recording. Answer with {@link NexusApi.editorsFlushed}. Returns an unsubscribe function. */
+  onEditorsFlushRequested(listener: (requestId: number, closing: boolean) => void): () => void;
+  /** Answers one {@link NexusApi.onEditorsFlushRequested} request, once every open editor's write has answered. With `saving` it is not the answer yet: a recording is being stored, and main waits longer for the one without it. */
+  editorsFlushed(requestId: number, saving: boolean): Promise<void>;
   /** Whether cloud is on for this launch, whether this build has a project, and which account this computer belongs to. Answers while locked. */
   syncStatus(): Promise<SyncStatusView>;
   /** Writes the cloud switch and answers with the whole status. Takes effect on the NEXT launch — `cloudRestartRequired` comes back true in both directions, and the settings card says so. */
@@ -10890,6 +11062,11 @@ export interface NexusApi {
    * `false` rather than an exception.
    */
   openExternal(url: string): Promise<boolean>;
+  /**
+   * Asked after a local engine failed: whether a library of the Visual C++ runtime
+   * that the engine needs is missing from this Windows or too old. Always `false` elsewhere.
+   */
+  engineRuntimeMissing(engine: LocalEngine): Promise<boolean>;
   appInfo(): Promise<AppInfo>;
   /**
    * The device's module arrangement (ADR-101) — read once when the shell mounts,

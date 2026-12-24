@@ -35,9 +35,16 @@
  * was written. It only waits for the answer, whichever it is, so `flushOpenEditors`
  * never rejects and a lock never has to wonder whether a failed write should stop
  * it.
+ *
+ * **Why a recording is registered apart from the editors.** Its sound is only in
+ * the page's memory until it is saved, and it can be saved only once it is
+ * ended. So the exits that close the database — the app lock and closing the
+ * window — end it and keep it (`flushBeforeExit`), and those that lock only the
+ * private notes leave it running. Storing hours of sound takes longer than an
+ * editor's last edit, which is why its wait has a bound of its own.
  */
 
-import { EDITOR_FLUSH_GRACE_MS } from "../../shared/ipc.js";
+import { EDITOR_FLUSH_GRACE_MS, RECORDING_SAVE_GRACE_MS } from "../../shared/ipc.js";
 
 /** Each open editor's flush. A `Set`, so an unregister cannot remove a neighbour's. */
 const openEditors = new Set<() => Promise<void>>();
@@ -50,15 +57,54 @@ export function registerOpenEditor(flush: () => Promise<void>): () => void {
   };
 }
 
+/** A recording the page can be in the middle of. */
+export interface OpenRecording {
+  /** Whether it is recording at this moment. A paused one is not. */
+  running(): boolean;
+  /** Ends it, and resolves once what was recorded is saved. Resolves at once when there is nothing to save. */
+  keep(): Promise<void>;
+}
+
+const openRecordings = new Set<OpenRecording>();
+
+/** Registers a recording surface, for as long as it is mounted or still storing; returns the unregister. */
+export function registerOpenRecording(recording: OpenRecording): () => void {
+  openRecordings.add(recording);
+  return () => {
+    openRecordings.delete(recording);
+  };
+}
+
+/** Whether something is being recorded right now, which the idle lock counts as activity. */
+export function recordingRuns(): boolean {
+  return [...openRecordings].some((recording) => recording.running());
+}
+
 /** Sends what every open editor owes and resolves once every write has answered, or after `EDITOR_FLUSH_GRACE_MS`, whichever is first. Never rejects: a failed write is its editor's to report. */
 export function flushOpenEditors(): Promise<void> {
-  const flushes = [...openEditors];
+  return answeredWithin([...openEditors], EDITOR_FLUSH_GRACE_MS);
+}
+
+/** What an exit that closes the database waits for: every recording ended and saved, or `RECORDING_SAVE_GRACE_MS`, and then the open editors, so that what is typed while a long recording is stored is written too. Never rejects. */
+export async function flushBeforeExit(): Promise<void> {
+  await answeredWithin(
+    [...openRecordings].map((recording) => () => recording.keep()),
+    RECORDING_SAVE_GRACE_MS,
+  );
+  await flushOpenEditors();
+}
+
+/** Calls every flush and resolves once all have answered, whichever way, or after `graceMs`. */
+function answeredWithin(
+  flushes: readonly (() => Promise<void>)[],
+  graceMs: number,
+): Promise<void> {
   if (flushes.length === 0) return Promise.resolve();
   // Through `then`, so a flush that throws before it returns a promise is a
   // rejection like any other, and `allSettled` swallows both.
   const answered = Promise.allSettled(flushes.map((flush) => Promise.resolve().then(flush)));
   return new Promise<void>((resolve) => {
-    const grace = setTimeout(resolve, EDITOR_FLUSH_GRACE_MS);
+    const grace = setTimeout(resolve, graceMs);
     void answered.then(() => {
       clearTimeout(grace);
       resolve();
@@ -68,11 +114,15 @@ export function flushOpenEditors(): Promise<void> {
 
 /** Answers main's flush requests for the app's lifetime (`App` mounts it once). Returns the unsubscribe. */
 export function answerEditorFlushRequests(): () => void {
-  return window.nexus.onEditorsFlushRequested((requestId) => {
-    void flushOpenEditors()
-      .then(() => window.nexus.editorsFlushed(requestId))
-      .catch((error: unknown) => {
-        console.error("Nexus: could not answer the request to flush the open editors:", error);
-      });
+  return window.nexus.onEditorsFlushRequested((requestId, closing) => {
+    const answer = async (): Promise<void> => {
+      // Said first, because main waits no longer than for an editor otherwise.
+      if (closing && openRecordings.size > 0) await window.nexus.editorsFlushed(requestId, true);
+      await (closing ? flushBeforeExit() : flushOpenEditors());
+      await window.nexus.editorsFlushed(requestId, false);
+    };
+    answer().catch((error: unknown) => {
+      console.error("Nexus: could not answer the request to flush the open editors:", error);
+    });
   });
 }

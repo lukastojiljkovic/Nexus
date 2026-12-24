@@ -103,6 +103,8 @@ export interface RecorderView {
    * the cap would refuse a recording main would have stored.
    */
   readonly limitBytes: number;
+  /** The longest recording the store will take, in milliseconds, sent for the same reason. */
+  readonly limitMs: number;
   /** The store's field caps, for the form's fields. */
   readonly caps: RecorderCapsView;
   /** The module's one preference, which the settings card writes and the capture reads. */

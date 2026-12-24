@@ -1,6 +1,7 @@
 import { mergeNoteState, remapNoteState } from "@nexus/core";
-import { MAX_NOTE_UPDATE_BYTES } from "@nexus/db";
+import { MAX_NOTE_ATTACHMENT_BYTES, MAX_NOTE_UPDATE_BYTES } from "@nexus/db";
 import type { CardStore, NoteAttachmentStore, NoteStore } from "@nexus/db";
+import type { KnowledgeStore } from "./assistant/knowledge/store.js";
 import { extractAttachmentText } from "./attachmentText.js";
 import { compactNow } from "./notes.js";
 import {
@@ -16,7 +17,7 @@ import {
   PRIV_PLAINTEXT_MAX_BYTES,
   PRIV_STATE_MAX_BYTES,
 } from "../shared/ipc.js";
-import type { NoteMeta, PrivMoveInResult, PrivMoveOutResult } from "../shared/ipc.js";
+import type { PrivAttachmentRef, PrivMoveInResult, PrivMoveOutResult } from "../shared/ipc.js";
 
 /**
  * The two whole-note move flows between the public store and the private
@@ -27,10 +28,10 @@ import type { NoteMeta, PrivMoveInResult, PrivMoveOutResult } from "../shared/ip
  * Neither direction can be one database transaction: attachment bytes live
  * OUTSIDE SQLite (the public content-addressed store, the private sealed
  * files), so cross-store atomicity is impossible. Both flows therefore order
- * their steps so that a crash at ANY point leaves BOTH copies standing rather
- * than neither — the destination is fully written and durable before the
- * first destructive step runs against the source. The residue a crash can
- * leave is always recoverable garbage, never lost content:
+ * their steps so that a crash at ANY point never leaves neither copy — the
+ * destination is fully written and durable before the first destructive step
+ * runs against the source. The residue a crash can leave is always recoverable
+ * garbage, never lost content:
  *
  *  - move-in, crash before `privWrite` lands: orphaned sealed files in the
  *    private store (encrypted, unreachable, disk space only) — the public
@@ -40,8 +41,11 @@ import type { NoteMeta, PrivMoveInResult, PrivMoveOutResult } from "../shared/ip
  *  - move-in, crash between the teardown and the blob GC / index rebuild:
  *    unreferenced public blobs (reclaimed by any later refcount-gated GC of
  *    the same hash, or never) and FTS token residue (scrubbed by the next
- *    rebuild) — content is already safely sealed.
- *  - move-out mirrors the same shape with the roles swapped.
+ *    move) — content is already safely sealed.
+ *  - move-out: the files come first, and the rows of both sides change in one
+ *    transaction. A crash before it leaves public files that no row names
+ *    (encrypted, unreachable); one after it leaves sealed files that no
+ *    envelope names. The note itself is always in exactly one place.
  */
 
 /** Everything the move flows need. Getters resolve per call, like `PrivDeps`' own. */
@@ -50,9 +54,14 @@ export interface PrivMoveDeps {
   notes(profileId: string): NoteStore;
   noteAttachments(profileId: string): NoteAttachmentStore;
   cards(profileId: string): CardStore;
+  /** What the assistant has indexed of the profile (`assistant/knowledge/store.ts`). */
+  knowledge(profileId: string): KnowledgeStore;
+  /** `mergeKnowledgeIndex` over the whole database. */
+  mergeKnowledgeIndex(): void;
   /** The PUBLIC content-addressed blob store's read half (`main/attachments.ts`' `readBlob` over both roots). */
   readBlob(sha256: string): Promise<Uint8Array | null>;
-  saveBlob(bytes: Uint8Array): Promise<{ sha256: string }>;
+  /** `created` is false for a file that was already on the disk, which a failed move must leave there. */
+  saveBlob(bytes: Uint8Array): Promise<{ sha256: string; created: boolean }>;
   /** Refcount-gated GC of one public hash — `deleteBlobIfOrphaned` under `blobRefCount`'s whole-table union. */
   releaseBlob(profileId: string, sha256: string): Promise<void>;
   /** `@nexus/core`'s byte sniffer (SEC-FILE-02): a recreated public row's mime is derived from the bytes, never carried as a claim. */
@@ -60,6 +69,10 @@ export interface PrivMoveDeps {
   runInTransaction<T>(write: () => T): T;
   /** `rebuildSearchIndex` over the whole database — move-in's FTS token-residue scrub. */
   rebuildSearchIndex(): void;
+  /** `mergeSearchIndex` over the whole database: clears the words of deleted rows, which the rebuild leaves in the index's data. */
+  mergeSearchIndex(): void;
+  /** `restore.ts`'s own. Called in one step with the delete that ends a move, so that no undo can come between the two and a move that failed changes nothing. */
+  settleUndoAfterCrossing(profileId: string, files: ReadonlyMap<string, Uint8Array>): void;
   now(): Date;
 }
 
@@ -88,10 +101,12 @@ function fromBase64(value: string): Uint8Array {
  *    intact; the deck unmap is moot, the row is going away) and hard-delete
  *    the row, which cascades updates/snapshot/versions/links/tag links/
  *    attachment rows/subject links and fires the search AD triggers.
+ *    The assistant's passages of the note and of its files go in the same step.
  *    Checklist-forked tasks carry no note reference at all and simply remain,
  *    exactly as the dialog copy says.
  * 5. Release the public blobs (refcount-gated — a hash another record still
- *    names stays) and rebuild the search index once, scrubbing token residue.
+ *    names stays), rebuild the search index once and merge it, scrubbing token
+ *    residue. The note has moved by then, so nothing here fails the move.
  */
 export async function moveNoteToPrivate(
   deps: PrivMoveDeps,
@@ -129,6 +144,7 @@ export async function moveNoteToPrivate(
   // 2. Attachment bytes into the private store. Collected for cleanup: a
   // failure here (an unreadable blob) must not leave sealed strays behind.
   const idMap = new Map<string, string>();
+  const publicFiles = new Map<string, Uint8Array>();
   const refs = [];
   try {
     for (const row of rows) {
@@ -136,6 +152,7 @@ export async function moveNoteToPrivate(
       if (bytes === null) {
         throw new Error(`Attachment blob ${row.sha256} is missing from the public store.`);
       }
+      publicFiles.set(row.sha256, bytes);
       const ref = await privAddAttachment(deps.priv, profileId, {
         fileName: row.fileName,
         mime: row.mime,
@@ -168,15 +185,31 @@ export async function moveNoteToPrivate(
   deps.runInTransaction(() => {
     deps.cards(profileId).detachCardsFromNote(noteId);
     notes.hardDelete(noteId);
+    deps.knowledge(profileId).dropNote(noteId, rows.map((row) => row.id));
   });
+  deps.settleUndoAfterCrossing(profileId, publicFiles);
 
   // 5. Blob GC (deduped — two rows can name one hash) and the FTS scrub.
-  for (const sha256 of new Set(rows.map((row) => row.sha256))) {
-    await deps.releaseBlob(profileId, sha256);
+  for (const sha256 of publicFiles.keys()) {
+    await attempt(() => deps.releaseBlob(profileId, sha256));
   }
-  deps.rebuildSearchIndex();
+  await attempt(() => deps.rebuildSearchIndex());
+  await attempt(() => deps.mergeSearchIndex());
+  await attempt(() => deps.mergeKnowledgeIndex());
   return { ok: true, id };
 }
+
+/** A clean-up step, whose failure is logged and changes nothing about how the move ended. */
+async function attempt(step: () => void | Promise<void>): Promise<void> {
+  try {
+    await step();
+  } catch (error) {
+    console.error("Nexus: a clean-up step of a private note's move failed:", error);
+  }
+}
+
+/** Rolls a move out back when the document with its new file ids is past the public cap. */
+class DocumentTooLargeError extends Error {}
 
 /**
  * PRIVATE note → PUBLIC — the inverse, through the NORMAL creation path
@@ -184,9 +217,12 @@ export async function moveNoteToPrivate(
  * recipe), so the result is an ordinary note from the moment it lands: the
  * triggers index it, the compaction writes its searchable body and first
  * checkpoint. Every private byte is read and re-hosted BEFORE the first
- * public write, and the sealed rows are destroyed only at the very end — a
- * crash anywhere leaves both copies, never neither. The per-update cap is
- * inherited honestly from the creation path (`notes:duplicate`'s own limit).
+ * public row, and the public rows land in one transaction with the delete of
+ * the sealed one. A move that fails or is refused, or that a lock interrupts,
+ * therefore makes nothing public; it deletes the files it had written, unless
+ * the lock has taken their keys away. The per-update cap is inherited honestly
+ * from the creation path (`notes:duplicate`'s own limit), and so is the cap on
+ * one file, which is lower than the private section's.
  */
 export async function movePrivateNoteOut(
   deps: PrivMoveDeps,
@@ -201,52 +237,76 @@ export async function movePrivateNoteOut(
   // Every attachment decrypted up front: an unreadable one aborts the whole
   // move with the private note untouched, rather than surfacing as a note
   // that quietly lost a file.
-  const files = [];
+  const files: { readonly ref: PrivAttachmentRef; readonly bytes: Uint8Array }[] = [];
   for (const ref of envelope.attachments) {
-    files.push({ ref, bytes: await privOpenAttachment(deps.priv, profileId, ref.id) });
+    const bytes = await privOpenAttachment(deps.priv, profileId, ref.id);
+    if (bytes.byteLength > MAX_NOTE_ATTACHMENT_BYTES) return { ok: false, reason: "file-too-large" };
+    files.push({ ref, bytes });
   }
 
-  const notes = deps.notes(profileId);
-  const attachments = deps.noteAttachments(profileId);
   const nowIso = deps.now().toISOString();
-  const created = notes.create(nowIso);
-
-  // Rows before the document (the `noteDuplicate.ts` order): the rewrite
-  // needs the ids these inserts mint.
-  const idMap = new Map<string, string>();
-  for (const { ref, bytes } of files) {
-    const { sha256 } = await deps.saveBlob(bytes);
-    const row = attachments.add(
-      created.id,
-      // Re-sniffed, never the envelope's claim (SEC-FILE-02) — the envelope is
-      // renderer-authored content, and this row's mime is what `nx-blob:` serves.
-      { fileName: ref.fileName, mime: deps.sniffMime(bytes), sizeBytes: bytes.byteLength, sha256 },
-      nowIso,
-    );
-    // The note is PUBLIC from here on and indexed like any other, its files
-    // included (SRCH-008) — extracted here, where the decrypted bytes are
-    // already in hand, rather than left for the next unlock's backfill. The
-    // reverse direction needs no counterpart: moving IN hard-deletes the note,
-    // which cascades these rows and their text away with it.
-    attachments.setExtractedText(row.id, extractAttachmentText(row, bytes));
-    idMap.set(ref.id, row.id);
-  }
-
-  const remapped = idMap.size === 0 ? state : remapNoteState(state, idMap);
-  if (remapped.byteLength > MAX_NOTE_UPDATE_BYTES) {
-    // Remap can only ever grow the state by id-length deltas, but the cap is
-    // the cap. Leave the fresh rows to the hard delete below — nothing was
-    // destroyed yet, so aborting must undo the public half it started.
-    deps.runInTransaction(() => notes.hardDelete(created.id));
-    return { ok: false, reason: "too-large" };
-  }
   const title = envelope.title.trim().slice(0, 200);
-  notes.appendUpdate(created.id, remapped, title, nowIso);
-  compactNow(notes, created.id);
+  const publicFiles = new Map<string, Uint8Array>();
+  const newFiles: string[] = [];
+  let publicId = "";
+  try {
+    const hashes = new Map<string, string>();
+    for (const { ref, bytes } of files) {
+      const { sha256, created: written } = await deps.saveBlob(bytes);
+      publicFiles.set(sha256, bytes);
+      hashes.set(ref.id, sha256);
+      if (written) newFiles.push(sha256);
+    }
 
-  // Both copies exist; only now does the sealed side go (row + blobs).
-  await privDelete(deps.priv, profileId, id);
+    await privDelete(deps.priv, profileId, id, (deleteRow) => {
+      deps.runInTransaction(() => {
+        const notes = deps.notes(profileId);
+        const attachments = deps.noteAttachments(profileId);
+        const note = notes.create(nowIso);
+        // Rows before the document (the `noteDuplicate.ts` order): the rewrite
+        // needs the ids these inserts mint.
+        const idMap = new Map<string, string>();
+        for (const { ref, bytes } of files) {
+          const row = attachments.add(
+            note.id,
+            // Re-sniffed, never the envelope's claim (SEC-FILE-02) — the envelope is
+            // renderer-authored content, and this row's mime is what `nx-blob:` serves.
+            {
+              fileName: ref.fileName,
+              mime: deps.sniffMime(bytes),
+              sizeBytes: bytes.byteLength,
+              sha256: hashes.get(ref.id)!,
+            },
+            nowIso,
+          );
+          // The note is PUBLIC from here on and indexed like any other, its files
+          // included (SRCH-008) — extracted here, where the decrypted bytes are
+          // already in hand, rather than left for the next unlock's backfill. The
+          // reverse direction needs no counterpart: moving IN hard-deletes the note,
+          // which cascades these rows and their text away with it.
+          attachments.setExtractedText(row.id, extractAttachmentText(row, bytes));
+          idMap.set(ref.id, row.id);
+        }
 
-  const listed = notes.list().find((note) => note.id === created.id);
-  return { ok: true, note: listed ?? ({ ...created, title } as NoteMeta) };
+        const remapped = idMap.size === 0 ? state : remapNoteState(state, idMap);
+        // Remap can only ever grow the state by id-length deltas, but the cap is
+        // the cap.
+        if (remapped.byteLength > MAX_NOTE_UPDATE_BYTES) throw new DocumentTooLargeError();
+        notes.appendUpdate(note.id, remapped, title, nowIso);
+        compactNow(notes, note.id);
+        deleteRow();
+        publicId = note.id;
+      });
+      deps.settleUndoAfterCrossing(profileId, publicFiles);
+    });
+  } catch (error) {
+    // Refcount-gated like every release, so a file that a row names stays.
+    for (const sha256 of newFiles) await attempt(() => deps.releaseBlob(profileId, sha256));
+    if (error instanceof DocumentTooLargeError) return { ok: false, reason: "too-large" };
+    throw error;
+  }
+
+  const note = deps.notes(profileId).list().find((entry) => entry.id === publicId);
+  if (note === undefined) throw new Error(`Invariant violated: note "${publicId}" moved out but absent from list().`);
+  return { ok: true, note };
 }

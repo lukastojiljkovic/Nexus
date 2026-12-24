@@ -253,10 +253,10 @@ export const en = {
       "Nexus opens no connection to the internet. Nothing leaves this computer — neither your data nor a check for a new version.",
     updatesTitle: "Offline + update checks",
     updatesBody:
-      "Nexus contacts GitHub only, and only to check for and download a new version of itself. Your notes and data never leave this computer; GitHub sees your IP address, as any website does.",
+      "Nexus contacts GitHub to check for and download a new version of itself; GitHub sees your IP address, as any website does. Your notes and data are not sent anywhere. If you turn on the assistant's web search, each query you confirm goes to the provider you chose.",
     downloadsTitle: "Offline + update checks + downloads",
     downloadsBody:
-      "Everything “Offline + update checks” allows, plus downloads you start yourself. Nothing is downloaded on its own — a download happens only when you start one, only from the addresses built into the app, and what arrives is checked before Nexus uses it.",
+      "Everything “Offline + update checks” allows, plus downloads you start yourself. Nothing is downloaded on its own — a download happens only when you start one, only from the addresses built into the app. Packs, libraries and models are checked against a signature or a checksum; a cut map region is checked by size.",
     chooseConfirm: "Continue",
     chooseHint:
       "If you close the window without choosing, Nexus stays in “Offline only” and asks again on the next start.",
@@ -326,6 +326,8 @@ export const en = {
       passcodeToggle: "Protect this account with a passcode",
       ownerFileNote:
         "This computer has no usable system vault. Nexus will keep the account's device key in a file readable only by your operating-system user. That protects other users, but not someone already running as you.",
+      keychainSilentNote:
+        "The Keychain did not answer Nexus this time. You can create the account now: its key goes into a file that only your user account can read, and Nexus moves it into the Keychain once that answers. Or quit Nexus, open it again and choose “Always Allow”.",
       noPasscodeNote:
         "Without an account passcode, anyone who can use this operating-system session can open the account. Private Notes still requires its own passcode.",
       submit: "Create account",
@@ -336,6 +338,7 @@ export const en = {
         "This code is shown only once. Write it down and keep it somewhere other than the computer — if you ever forget your passcode, this is the only way back into your data.",
       copy: "Copy",
       copied: "Copied",
+      copyFailed: "The code was not copied. Click it to select it and copy it with the keyboard, or write it down.",
       // Gender-neutral by construction: Serbian past participles agree with the
       // speaker, and "Zapisao sam" would address only half the users.
       confirmCheckbox: "The code is written down and kept safe",
@@ -360,6 +363,7 @@ export const en = {
       description: "There are several accounts on this computer. Each has its own passcode and its own data.",
       stateLocked: "Locked",
       stateRecovery: "Needs a recovery kit",
+      stateKeychain: "The Keychain did not answer",
       stateNoPasscode: "No account passcode",
       rename: "Rename",
       renameFieldLabel: "New account name",
@@ -396,12 +400,32 @@ export const en = {
         "This data comes from another computer or Windows account, so the passcode from here does not apply. Unlock it with the recovery kit issued when the account was created and set a new passcode for this device.",
       codeLabel: "Recovery code",
       codePlaceholder: "Enter the recovery code",
+      /** Where a new code is about to take its place. */
+      presentCodeLabel: "Present recovery code",
       newPasscodeLabel: "New passcode",
       newPasscodePlaceholder: "At least 8 characters, a letter and a digit",
       confirmLabel: "Confirm new passcode",
       confirmPlaceholder: "Repeat the new passcode",
       submit: "Unlock",
       back: "Back to unlock",
+    },
+    /** macOS only: the Keychain did not give Nexus the account's key in this run. "Always Allow" and "Nexus Safe Storage" stand as macOS shows them. */
+    keychain: {
+      title: "The Keychain did not answer",
+      description:
+        "Nexus keeps the key of this account in your Mac's Keychain, and macOS did not let it read the key this time. Your data is safe, and nothing has changed.",
+      steps:
+        "Quit Nexus and open it again. When macOS asks about “Nexus Safe Storage”, enter your Mac's password and choose “Always Allow”.",
+      restart: "Quit and open again",
+      restartError: "Nexus did not restart. Quit it and open it by hand.",
+      useKit: "Open with the recovery kit",
+      kitTitle: "Open without the Keychain",
+      kitDescription:
+        "Use this only if the Keychain still refuses after Nexus was opened again. The code from your recovery kit opens the account without it, and you set a new passcode here.",
+      fileNote:
+        "Nexus then keeps the key of this Mac in a file that only your user account can read. That protects it from other users of this Mac, but not from a program that runs as you. Once the Keychain answers again, Nexus moves the key back into it and deletes the file.",
+      fileConfirm: "The key may stay in a file until then",
+      back: "Back",
     },
     /** AuthErrorReason → Serbian, one sentence each; `generic` is the exhaustive-switch fallback. */
     error: {
@@ -415,6 +439,17 @@ export const en = {
       passcodeNotSet: "This account currently has no account passcode.",
       otherDevice: "This data comes from another computer or Windows account — unlock it with a recovery kit.",
       corruptKeychain: "The key file is damaged and cannot be read.",
+      keychainRefused:
+        "The Keychain did not give Nexus the key of this account. Quit Nexus, open it again and choose “Always Allow”.",
+      /** The four `PrivCodeLoss` reasons, shown as a question. A field for the present code stands below all but the last. */
+      privateLocked:
+        "The new code would not open private notes that are locked now. Open them first, or enter the present recovery code below. If you make the new code without that, only their password opens them. If it does not open them on this computer, they are lost.",
+      privateNeedsCode:
+        "On this computer, only the present recovery code opens private notes. Enter it below, and the new code will open them too. If you make the new code without it, they can never be opened here again.",
+      privateInSeveralProfiles:
+        "The recovery code opens private notes in more than one profile. Enter the present code below, and the new one will open all of them. If you make the new code without it, it opens only the ones that are unlocked now. The others then open only with their password. If it does not open them on this computer, they are lost.",
+      privateOtherCode:
+        "The code is right, but it does not open the private notes in every profile. Open the others first, with their password or an earlier recovery code. If you make the new code now, only their password opens them. If it does not open them on this computer, they are lost.",
       generic: "The action failed. Try again.",
     },
     lockAction: "Lock",
@@ -1347,7 +1382,7 @@ export const en = {
       attach: "Attach a file",
       /** „Pregledaj" (DOC / ADR-064) — the NOTE panel's word, offered only on rows the app can render itself. */
       preview: "Preview",
-      open: "Open",
+      open: "Open a copy",
       saveAs: "Save as…",
       remove: "Remove attachment",
       /** The per-attachment „⋯“ menu, mirroring `tags.menuLabel`'s shape. */
@@ -1784,7 +1819,7 @@ export const en = {
     attach: "Attach a file",
     /** „Pregledaj" (DOC / ADR-064) — offered only on rows the app can render itself; the dialog's own copy lives in `attachmentPreview` below. */
     attachmentPreview: "Preview",
-    attachmentOpen: "Open",
+    attachmentOpen: "Open a copy",
     attachmentSaveAs: "Save as…",
     attachmentRemove: "Remove attachment",
     attachmentMenuLabel: "Attachment actions",
@@ -1988,7 +2023,7 @@ export const en = {
       action: "Move to Private",
       title: "Move to Private",
       warning:
-        "The note is encrypted and disappears from Notes, search, exports and backups — its version history and links to other notes are deleted.",
+        "The note is encrypted and disappears from Notes, search, exports and backups — its version history and links to other notes are deleted. If you have recently imported or restored data, you may no longer be able to undo that after the move.",
       /** The two things that deliberately SURVIVE the move, said before the field. */
       keepNote:
         "Study cards made from the note stay in their deck, with no link to it; tasks made from its checklist stay in Tasks.",
@@ -2070,6 +2105,29 @@ export const en = {
       wrongCredential: "Wrong password.",
       wrongPasscode: "Wrong passcode.",
       error: "Unlocking failed. Try again.",
+      /** A lock came while the key was being worked out: the panic shortcut or a minimised window. */
+      lockedMeanwhile: "Private notes were locked while they were being opened. Open them again.",
+      /** Shown with a second field after a refused account passcode: a section that a release before 3.0.1 left on the passcode from before the change. */
+      previousLabel: "Previous account passcode",
+      previousPlaceholder: "The passcode from before the change",
+      previousHint:
+        "If the account passcode was changed, these notes may still open with the previous one. Enter it here too, and from then on they open with the present one.",
+      wrongPreviousPasscode: "The notes do not open with that previous passcode.",
+      /** The way in with the recovery code. */
+      useCode: "Open with the recovery code",
+      codeTitle: "Open private notes with the recovery code",
+      codeDescription:
+        "Enter the code from your recovery kit. The same code opens the account and these notes, and it stays valid.",
+      codeDescriptionOtherComputer:
+        "Private notes are still locked with a key from the previous computer, so their password does not work here. Enter the recovery code once; after that, they open with what you enter below.",
+      newPasswordLabel: "New private notes password",
+      noRecoveryCode: "No recovery code was set for these notes.",
+      recoveryRecordUnusable:
+        "This is the account's recovery code, but it does not open the private notes: they were locked with an earlier code, or their record is damaged. If you have an earlier recovery code, try that one.",
+      otherComputerNoCode:
+        "Private notes are locked with a key from the previous computer, so their password does not work here. No recovery code was set for them, so they open only in Nexus on that computer.",
+      keychainRefused:
+        "Private notes are still locked with a key that is in your Mac's Keychain, and the Keychain did not answer this time. Quit Nexus, open it again and choose “Always Allow”; after that, they open again.",
     },
     /** The unlocked section: header, list, search, delete. */
     section: {
@@ -2125,13 +2183,13 @@ export const en = {
       },
     },
     /**
-     * The best-effort clipboard guard (PRIV-012): copying inside the section
-     * offers a 30-second auto-clear. Honest about its own reach — clearing
-     * needs the app focused at that moment, and another copy elsewhere
-     * replaces the content anyway.
+     * After a copy or a cut inside the section (PRIV-012): main takes that text
+     * off the clipboard after 30 seconds, and leaves anything copied since.
      */
     clipboard: {
-      notice: "Copied — the clipboard is cleared after 30 s if Nexus is in the foreground then.",
+      notice: "Copied. Nexus clears this text from the clipboard after 30 seconds.",
+      /** When main could not read the clipboard, so it cannot tell this text from another program's. */
+      noticeStays: "Copied, but Nexus cannot clear this text from the clipboard. When you no longer need it there, copy something else.",
       cancel: "Keep on the clipboard",
       dismiss: "Dismiss",
     },
@@ -2149,12 +2207,13 @@ export const en = {
     moveOutDialog: {
       title: "Move to Notes",
       warning:
-        "The note is decrypted and becomes an ordinary note — visible in Notes, in search, in exports and backups.",
+        "The note is decrypted and becomes an ordinary note — visible in Notes, in search, in exports and backups. If you have recently imported or restored data, you may no longer be able to undo that after the move.",
       confirmLabel: "Note title to confirm",
       confirmPlaceholder: "Enter the exact title",
       submit: "Move",
       cancel: "Cancel",
       tooLarge: "The note is too large to move in one go.",
+      fileTooLarge: "The note has a file larger than 50 MB, the most a note outside Private can carry. It stays private.",
       error: "Moving failed. Nothing was changed — try again.",
     },
   },
@@ -2683,7 +2742,7 @@ export const en = {
     /** The „⋯" menu on a row or a card, mirroring `study.materials.menuLabel`. */
     menuLabel: "File actions",
     preview: "Preview",
-    open: "Open",
+    open: "Open a copy",
     /**
      * The copy-out, spelled exactly as the note, task and subject panels spell
      * it — this page borrows their three write channels, so it must not invent
@@ -2854,7 +2913,7 @@ export const en = {
       empty: "No materials for this subject.",
       /** „Pregledaj" (DOC / ADR-064) — the attachment panels' word, offered only on rows the app can render itself. */
       preview: "Preview",
-      open: "Open",
+      open: "Open a copy",
       saveAs: "Save as…",
       remove: "Remove material",
       /** The per-material „⋯“ menu, mirroring `tasks.attachments.menuLabel`. */
@@ -3477,7 +3536,7 @@ export const en = {
       delete: "Delete",
       /** The row's „⋯" — everything that can be DONE to an account, behind one control. */
       menuLabel: "Account actions",
-      deletedNotice: "The account was deleted, along with its transactions.",
+      deletedNotice: "The account was deleted. Its transactions stay in the ledger.",
       /** The invitation a profile with no accounts sees — never a sample row. */
       emptyTitle: "No accounts yet",
       emptyDescription:
@@ -5561,6 +5620,7 @@ export const en = {
     },
     /** The resolve failed, so the cards on screen have no titles to show. Named separately from `saveError`: nothing is at risk here, only unreadable. */
     cardsError: "The cards were not loaded, so their titles are not shown.",
+    foreignImagesRefused: "Images that point to a file outside this computer were not loaded.",
     /**
      * „Dodaj karticu"'s picker (CANV slice c) — the profile's beleške, zadaci
      * and događaji, over the search channels the palette already uses.
@@ -5801,7 +5861,7 @@ export const en = {
       removePasscode: "Remove account passcode",
       removePasscodeTitle: "Remove the account passcode",
       removePasscodeQuestion:
-        "This account will open without a passcode on this device. Private Notes will still require its own passcode.",
+        "This account will open without a passcode on this device. Private notes stay locked: if they open with the account passcode, they go on opening with the present one.",
       removePasscodeConfirm: "Remove passcode",
       passcodeRemoved: "The account passcode was removed.",
       cancel: "Cancel",
@@ -5809,6 +5869,8 @@ export const en = {
       recoveryWarning:
         "Making a new code cancels the old one immediately — if the old one is written down anywhere, write the new one over it.",
       regenerate: "Make a new recovery code",
+      /** Offered only beside the four `PrivCodeLoss` sentences of `auth.error`, here and in the setup of private notes. */
+      regenerateAnyway: "Make a new code anyway",
       autoLockTitle: "Auto-lock",
       autoLockHint: "Nexus locks itself after this much inactivity.",
       /** AUTO_LOCK_MINUTES values as select option labels, keyed by the numeric value as a string. */
@@ -6246,6 +6308,16 @@ export const en = {
       plaintextConfirmLabel:
         "I understand that the archive will not be encrypted and that anyone who gets the file can open it.",
       exportButton: "Export all data…",
+      /** Shown when nothing was written because a restore would refuse the archive (`exportRefusalText`); the ones that end in a colon are followed by a name. */
+      unreadable:
+        "Nothing was saved: the archive could not be read back, so it could not have been restored either. Copies made earlier are untouched.",
+      unreadableRecord:
+        "Nothing was saved: the archive could not be read back because of one record. Change or delete it, then export again. The record:",
+      unreadableModule:
+        "Nothing was saved: the archive could not be read back because of the data of one module. Change or delete that data, then export again. The module:",
+      unreadableTooLarge:
+        "Nothing was saved: the archive would be larger than a restore can open. Choose fewer modules under “What gets exported” or delete large files (recordings, music, pictures and books always go along), then export again.",
+      unreadableTooLargeModule: "The module that is too large:",
       savedPrefix: "Saved:",
       savedEncryptedSuffix: "encrypted",
       /** "N zapis"/"N zapisa" — Serbian numeral agreement via `dayUnit`. */
@@ -6290,7 +6362,7 @@ export const en = {
     autoBackup: {
       title: "Automatic backup",
       description:
-        "Nexus makes an encrypted archive of the whole profile itself, in the folder you pick — daily or weekly, while the app is unlocked. A missed slot is made up at the next unlock.",
+        "Nexus makes an encrypted archive of the profile itself, in the folder you pick — daily or weekly, while the app is unlocked. A missed slot is made up at the next unlock. Private notes are not in it: to keep a copy of those, unlock the private section and export by hand, with a password.",
       enableLabel: "Turn on automatic backup",
       /** Shown while the toggle is disabled — names the two prerequisites instead of leaving a dead checkbox unexplained. */
       enableHint: "Before turning it on, pick a folder and set a password.",
@@ -6330,6 +6402,9 @@ export const en = {
       runErrors: {
         "folder-unreachable": "the folder is not reachable",
         "passphrase-unreadable": "the saved password cannot be read",
+        "archive-unreadable": "a restore could not open the archive — export by hand to see why",
+        "files-missing":
+          "some attachments are missing on this device; the copy was saved without them, and no older copy was deleted",
         "write-failed": "writing the archive failed",
         unknown: "unknown error",
       } satisfies Record<string, string>,
@@ -6397,6 +6472,9 @@ export const en = {
        */
       replaceWarningPrefix: "Everything now in the profile",
       replaceWarningSuffix: "will be deleted and replaced by the archive's contents.",
+      /** What a restore empties and no archive fills again: the rows of `unarchived.ts` (`@nexus/db`) a user can miss. */
+      notInArchive:
+        "No archive carries the loans in Library, the tickets in Culture, which recipes are in a Cookbook collection, the reading history in Reference, or the assistant's chosen model and its options. The restore deletes these too, and \"Undo\" brings them back.",
       /**
        * Row labels of the current-vs-incoming table, keyed by
        * `RestoreModuleCounts`'s own five keys — deliberately NOT
@@ -6448,6 +6526,16 @@ export const en = {
       corruptBlobsUnitMany: "attachments",
       corruptBlobsSuffix: "with damaged content — those files will not be restored.",
       /**
+       * The records whose parent the archive does not have (`RestoreSettledGroup`):
+       * one sentence for those that come back on their own, one for those that
+       * cannot. Each opens a list of modules, counts and the user's own names.
+       */
+      settledKept: "Restored on their own, because what they belonged to was deleted before this archive was made:",
+      settledSkipped: "Not restored, because what they belonged to was deleted before this archive was made:",
+      settledPrivate: "Private notes",
+      /** The profile's own facts in the same lists, as if they were a module. */
+      profileItself: "Profile name, picture and settings",
+      /**
        * Privatne beleške u pregledu (ADR-057 §6). The carries line renders as
        * „… (N).“ — the count in parentheses, one form for every count (the
        * export block's own arrangement) — and is shown WHENEVER the archive
@@ -6475,6 +6563,17 @@ export const en = {
       undoButton: "Undo",
       undoDismiss: "Dismiss notification",
       undoError: "The undo failed. Try again.",
+      /** Asked before an undo that would also take away what was written since (`UndoWrittenDialog`). */
+      undoWritten: {
+        title: "Undo and delete newer work?",
+        question:
+          "Undoing returns the profile to what it was before the import or the restore. Everything listed here was added or changed since then, and would be lost for good.",
+        /** Instead of `question`, with no list, when the two states could not be compared. */
+        questionUnknown:
+          "Undoing returns the profile to what it was before the import or the restore. It could not be checked what was added or changed since then, and that would be lost for good.",
+        keep: "Keep it",
+        discard: "Undo and delete",
+      },
       /** One sentence per `ArchiveReadErrorCode`: the archive could not be opened at all. */
       unreadable: {
         "not-an-archive": "This file is not a Nexus archive.",
@@ -6506,6 +6605,8 @@ export const en = {
         "invalid-ydoc": "A note's content in the archive is not valid.",
         "missing-ydoc": "A note in the archive is missing its content.",
         "missing-blob": "An attachment is missing its file in the archive — the record is restored without it.",
+        "foreign-image":
+          "A board in the archive has an image that points to a file outside this computer — the board is restored without it.",
         // ADR-058: arhiva se vraća samo u profil svoje vrste (lični ↔ poslovni).
         "profile-kind-mismatch":
           "The archive belongs to another profile type (personal/business) and cannot be restored into this profile — pick a profile of the same type.",
@@ -7599,8 +7700,9 @@ export const en = {
      *                  database through SQLCipher (`PRAGMA cipher`/`key`), and
      *                  `main/auth.ts` unwraps that key from the passcode
      *                  (Argon2id → AES-GCM, ADR-018).
-     *  - `noTelemetry` — there is no telemetry or analytics dependency, and no
-     *                  such code, anywhere in the tree.
+     *  - `noTelemetry` — no code of ours collects any, and the one dependency
+     *                  that contains telemetry, ONNX Runtime, is started with
+     *                  its sending switched off (`voice/host.ts`).
      *  - `offline`   — the only socket in the tree is `net.fetch` in
      *                  `main/sync/electronFetch.ts`, which `check:egress` pins
      *                  to that one file, and it is unreachable unless the cloud
@@ -7801,9 +7903,12 @@ export const en = {
      */
     licences: {
       caption:
-        "Nexus is built on other people's work too — on open-source libraries and on fonts. Their licences ask for one thing: that the attribution notice travels together with the program. Here it is, verbatim and in full.",
+        "Nexus is built on other people's work too — on open-source libraries, on fonts and on public data. Their licences ask for one thing: that the attribution notice travels together with the program. Here it is, verbatim and in full.",
       packagesTitle: "Libraries",
       fontsTitle: "Fonts",
+      dataTitle: "Data",
+      dataCaption:
+        "The stars, cities, foods, maps and languages inside Nexus come from these sources. Each entry says what was taken and what was changed.",
       /**
        * The one thing about the fonts a user could not check for themselves:
        * they are files in the installer, not a web request that happens to be
@@ -7811,7 +7916,7 @@ export const en = {
        * lists the fonts is where it gets stated about them.
        */
       fontsCaption:
-        "The drawing fonts ship inside the app itself and are loaded from disk — none is fetched from the network.",
+        "The fonts ship inside the app itself and are loaded from disk — none is fetched from the network.",
       /** Per-row hint on the button that opens one entry's notice; `aria-expanded` carries the state itself. */
       expand: "Show the licence text",
       collapse: "Hide the licence text",
@@ -7828,7 +7933,7 @@ export const en = {
       notEstablished:
         "The licence was not established from any shipped file. Below is everything the file itself says about itself.",
       /**
-       * The notices are ~650 KB of text and arrive as their own chunk when this
+       * The notices are ~1.8 MB of text and arrive as their own chunk when this
        * card first mounts (see `LicencesSection`), so there is a moment — short,
        * but real — with nothing to show. Said rather than left blank, because a
        * card that renders its title and then nothing reads as broken.
@@ -7991,6 +8096,17 @@ export const en = {
   attachmentPreview: {
     close: "Close",
     error: "Previewing the attachment failed. Try again.",
+  },
+
+  /**
+   * A local engine (translation, the assistant) that cannot start on Windows because
+   * Microsoft's runtime is missing or too old. The package's name is Microsoft's own, so it
+   * is the same in both languages and finds the right entry on Microsoft's page.
+   */
+  engines: {
+    runtimeMissing:
+      "This needs Microsoft Visual C++ Redistributable (x64), which is missing or out of date on this computer: install it, then start Nexus again.",
+    runtimePage: "Open Microsoft's download page",
   },
 
   /**

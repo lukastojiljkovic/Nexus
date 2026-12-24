@@ -23,7 +23,7 @@ import {
   parseIngredientLine,
 } from "@nexus/core";
 import type { ModulePageProps } from "../../../shared/moduleApi.js";
-import { declaredText } from "../../../renderer/src/moduleKit/moduleSurface.js";
+import { declaredText, ExternalLink } from "../../../renderer/src/moduleKit/moduleSurface.js";
 import { numberFormat } from "../../../renderer/src/intl.js";
 import { manifest } from "../shared/manifest.js";
 import type {
@@ -94,7 +94,12 @@ export default function CookbookPage({ profileId }: ModulePageProps) {
   const [hits, setHits] = useState<readonly RecipeSummaryView[] | null>(null);
   const [searchFailed, setSearchFailed] = useState(false);
   const [query, setQuery] = useState("");
-  const [editing, setEditing] = useState<null | { id: string | null }>(null);
+  /**
+   * The recipe the editor was opened for, or `recipe: null` for a new one. The
+   * editor keeps it for as long as it is open: another recipe's read may still be
+   * on its way, and what is typed must not be saved over that one.
+   */
+  const [editing, setEditing] = useState<null | { recipe: RecipeView | null }>(null);
   const [cooking, setCooking] = useState(false);
   const [deleting, setDeleting] = useState(false);
   /** The shelf the list is filtered to, or null for every recipe. */
@@ -209,7 +214,7 @@ export default function CookbookPage({ profileId }: ModulePageProps) {
         subtitle={copy.page.subtitle}
         sigil="cookbook"
         actions={
-          <Button variant="primary" onClick={() => setEditing({ id: null })}>
+          <Button variant="primary" onClick={() => setEditing({ recipe: null })}>
             {copy.list.add}
           </Button>
         }
@@ -415,7 +420,7 @@ export default function CookbookPage({ profileId }: ModulePageProps) {
                 servings={servings}
                 onServings={setServings}
                 onCook={() => setCooking(true)}
-                onEdit={() => setEditing({ id: detail.id })}
+                onEdit={() => setEditing({ recipe: detail })}
                 onDelete={() => setDeleting(true)}
                 onClose={() => setDetail(null)}
                 collections={view.collections}
@@ -474,8 +479,9 @@ export default function CookbookPage({ profileId }: ModulePageProps) {
 
       {editing !== null && (
         <RecipeEditor
+          key={editing.recipe?.id ?? "new"}
           profileId={profileId}
-          recipe={editing.id === null ? null : detail}
+          recipe={editing.recipe}
           onClose={() => setEditing(null)}
           onSaved={(id) => {
             setEditing(null);
@@ -697,9 +703,7 @@ function RecipeDetail({
           <dl className="cookbook__licence">
             <dt>{copy.detail.source}</dt>
             <dd>
-              <a href={recipe.licence.url} target="_blank" rel="noreferrer">
-                {recipe.licence.title}
-              </a>
+              <ExternalLink href={recipe.licence.url}>{recipe.licence.title}</ExternalLink>
             </dd>
             <dt>{copy.detail.licence}</dt>
             <dd>{recipe.licence.licenceId}</dd>
@@ -1221,9 +1225,7 @@ function Packs({ profileId, onSaved }: { profileId: string; onSaved: (id: string
               <dl className="cookbook__licence">
                 <dt>{copy.packs.source}</dt>
                 <dd>
-                  <a href={opened.source.url} target="_blank" rel="noreferrer">
-                    {opened.source.title}
-                  </a>
+                  <ExternalLink href={opened.source.url}>{opened.source.title}</ExternalLink>
                 </dd>
                 <dt>{copy.detail.licence}</dt>
                 <dd>{opened.source.licence}</dd>

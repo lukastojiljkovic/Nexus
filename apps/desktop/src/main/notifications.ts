@@ -961,7 +961,9 @@ function composeCopy(candidate: NotificationCandidate, ctx: CopyContext): Notifi
  * succeeded must not fail because a notification could not be written. A row
  * that cannot be recorded (a ledger collision, a profile that vanished) is
  * logged and the toast still fires — the user being told is what matters, the
- * ledger row is the receipt.
+ * ledger row is the receipt. A toast the system refuses and a window that is
+ * gone are logged as well: what is announced has already happened, and the
+ * caller's answer can carry something nobody sees twice, a new recovery code.
  */
 export function deliverSecurityNotices(
   deps: SecurityNotificationDeps,
@@ -1011,15 +1013,22 @@ export function deliverSecurityNotices(
   // always-on source from the digest and from the window entirely, so a
   // security notice is never folded into a count of other things and never
   // silences the reminder stream around it (NTF-007 / NTF-009).
-  showNotifications(deps, items, { now: nowMs, launch: false });
-  if (recorded) {
+  try {
+    showNotifications(deps, items, { now: nowMs, launch: false });
+  } catch (error) {
+    logSecurityFailure(error, "shown");
+  }
+  if (!recorded) return;
+  try {
     deps.getMainWindow()?.webContents.send(IpcChannel.notificationsChanged);
+  } catch (error) {
+    logSecurityFailure(error, "announced to the window");
   }
 }
 
-function logSecurityFailure(error: unknown): void {
+function logSecurityFailure(error: unknown, undone = "recorded"): void {
   console.error(
-    `Security notification could not be recorded (it was still shown): ${
+    `Security notification could not be ${undone}: ${
       error instanceof Error ? error.message : String(error)
     }`,
   );

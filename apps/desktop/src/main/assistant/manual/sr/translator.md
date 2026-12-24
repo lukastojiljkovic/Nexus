@@ -14,4 +14,6 @@ Kako se koristi:
 
 Ograničenja: rečnik i modeli žive u paketima i dodaju se u Podešavanjima, na kartici „Paketi sadržaja“; ništa se ne prevodi preko interneta. U Podešavanjima, u kartici „Prevodilac“, biraju se „Smer na otvaranju“ („Automatski“, „Engleski → srpski“, „Srpski → engleski“) i koliko se skorašnjih reči pamti.
 
+Na Windowsu je jezičku „Prevod“ potreban Microsoft Visual C++ Redistributable (x64), koji ne dolazi uz Nexus; ako nedostaje ili je zastareo, stranica to kaže, a „Otvori Microsoftovu stranicu za preuzimanje“ otvara u tvom pregledaču stranicu sa koje se preuzima.
+
 Povezano: content-packs, wiki

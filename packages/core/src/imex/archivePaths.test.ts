@@ -54,6 +54,10 @@ describe("sanitizePathSegment", () => {
     },
   );
 
+  it("suffixes a device name with spaces before the dot, which Windows reads past", () => {
+    expect(sanitizePathSegment("CON .x", "fallback")).toBe("CON _.x");
+  });
+
   it("does not suffix a name that merely starts with a reserved device name", () => {
     expect(sanitizePathSegment("CONcert", "fallback")).toBe("CONcert");
     expect(sanitizePathSegment("COM10", "fallback")).toBe("COM10");
@@ -139,12 +143,11 @@ describe("a segment's trailing dots and spaces come off in one pass", () => {
 });
 
 /**
- * `sanitizePathSegment` as `main` wrote it: the same function with the pattern
- * `/[. ]+$/` in place of the scan this branch gave it. The scan must answer
- * exactly what the pattern answered on every input, and this is the whole
- * function - reserved device names and all - so a generated raw segment
- * exercises the trim at both of its call sites and the cap that can re-expose
- * a trailing dot.
+ * `sanitizePathSegment` written out with the pattern `/[. ]+$/` in place of the
+ * scan. The scan must answer exactly what the pattern answers on every input, and
+ * this is the whole function - reserved device names and all - so a generated raw
+ * segment exercises the trim at both of its call sites and the cap that can
+ * re-expose a trailing dot.
  */
 function referenceControlChars(): string {
   let chars = "";
@@ -168,7 +171,7 @@ function referenceSanitizePathSegment(raw: string, fallback: string): string {
   if (result === "" || result === "." || result === "..") return fallback;
   const dotIndex = result.indexOf(".");
   const stem = dotIndex === -1 ? result : result.slice(0, dotIndex);
-  if (REFERENCE_RESERVED_DEVICE_NAMES.has(stem.toUpperCase())) {
+  if (REFERENCE_RESERVED_DEVICE_NAMES.has(stem.trimEnd().toUpperCase())) {
     return `${stem}_${result.slice(stem.length)}`;
   }
   return result;
@@ -181,7 +184,7 @@ describe("sanitizePathSegment keeps the answer the pattern gave", () => {
     "\u00e9", "\u00a0", "\t", "\n", "-", "_", "*", "?", '"', "<", ">", "|", ":",
   ];
 
-  it("agrees with main on raw segments of dots, spaces and reserved names", () => {
+  it("agrees with the pattern on raw segments of dots, spaces and reserved names", () => {
     const raw = fc
       .array(fc.oneof(fc.constantFrom(...TOKENS), fc.string({ maxLength: 8 })), { maxLength: 14 })
       .map((parts) => parts.join(""));

@@ -7,7 +7,7 @@ import type { IconName } from "@nexus/ui";
  * **No glyph was added for this module, and the reason is the set's own.** The
  * house rules a module mark is drawn to — a 24×24 box, content inside 3…21,
  * stroke only, one weight, round caps and joins — describe a vocabulary of
- * geometry, and a sudoku board, a nonogram and the turtle are all grids of
+ * geometry, and a sudoku board, a nonogram and the fortress are all grids of
  * squares. `grid` already says that, and it is the same shape at the one scale a
  * 16px rail row can carry. Adding a second grid-shaped glyph would be the first
  * exception to a family that exists precisely because nobody made one.

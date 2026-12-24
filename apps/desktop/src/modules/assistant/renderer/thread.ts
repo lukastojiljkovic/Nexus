@@ -272,6 +272,15 @@ export function turnEndError(events: readonly AssistantTurnEventView[]): string 
   return failure === undefined ? null : turnErrorSentence(failure.code);
 }
 
+/**
+ * Whether the page's error can come from an engine that did not start. Main loads the
+ * model before it accepts a message or a summary, so such an engine refuses the call
+ * and no turn's code arrives; an engine that ends later leaves `model-failed`.
+ */
+export function engineMayBeBehind(error: string): boolean {
+  return [copy.errors.send, copy.errors.compact, turnErrorSentence("model-failed")].includes(error);
+}
+
 /** Where clicking a citation takes the user. */
 export type CitationTarget =
   /** A place in this app: a module page, an item, a Settings card. */

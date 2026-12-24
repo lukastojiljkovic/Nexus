@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { BLOOD_TYPES } from "@nexus/core";
 import type { AllergySeverity, CardPrintLanguage } from "@nexus/core";
 import { Button, Card, Checkbox, Select, TextArea, TextField } from "@nexus/ui";
-import { activeLocale } from "../../../renderer/src/moduleKit/moduleSurface.js";
+import { activeLocale, useFormSave } from "../../../renderer/src/moduleKit/moduleSurface.js";
 import { CARD_TEXT } from "../shared/cardText.js";
 import type { CardFieldsPayload } from "../shared/ipc.js";
 import {
@@ -34,36 +34,32 @@ import { copy } from "./copy.js";
  * distinction is the module's whole point).
  *
  * The draft lives here and nowhere else: the page renders what main said, and a
- * half-typed form is not something main has ever heard of.
+ * half-typed form is not something main has ever heard of. So the form stays
+ * open, with everything in it, until main has taken the card.
  */
 export function CardForm({
   initial,
   contacts,
   onSave,
-  onCancel,
+  onClose,
 }: {
   initial: CardFormDraft;
   /** The contact list, drawn by the page: it writes through `moveContact` and friends, and this form does not own it. */
   contacts: ReactNode;
-  onSave: (fields: CardFieldsPayload) => Promise<void>;
-  onCancel: () => void;
+  onSave: (fields: CardFieldsPayload) => Promise<boolean>;
+  onClose: () => void;
 }) {
   const [draft, setDraft] = useState<CardFormDraft>(initial);
   const [problem, setProblem] = useState<"fullName" | "dateOfBirth" | null>(null);
-  const [saving, setSaving] = useState(false);
+  const { busy, failed, save } = useFormSave();
 
   const today = todayKey(new Date());
 
-  async function save(): Promise<void> {
+  function submit(): void {
     const found = cardFormProblem(draft, today);
     setProblem(found);
     if (found !== null) return;
-    setSaving(true);
-    try {
-      await onSave(cardFieldsOf(draft));
-    } finally {
-      setSaving(false);
-    }
+    void save(() => onSave(cardFieldsOf(draft)), onClose);
   }
 
   return (
@@ -162,11 +158,14 @@ export function CardForm({
 
       {contacts}
 
+      {failed && problem === null && (
+        <p className="emergency__field-error">{copy.errors.mutate}</p>
+      )}
       <div className="emergency__actions">
-        <Button variant="primary" disabled={saving} onClick={() => void save()}>
+        <Button variant="primary" onClick={submit}>
           {copy.form.save}
         </Button>
-        <Button variant="quiet" disabled={saving} onClick={onCancel}>
+        <Button variant="quiet" disabled={busy} onClick={onClose}>
           {copy.form.cancel}
         </Button>
       </div>

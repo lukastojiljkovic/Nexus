@@ -115,7 +115,8 @@ The boundary checks, in the order a hostile file meets them:
 | Zip shape | Entry count, per-entry uncompressed size, and total uncompressed size are capped (zip bomb, SEC-FILE). Entry names are matched against the layout ADR-022 fixes; anything else is ignored, never opened. Names are never used as filesystem paths. |
 | `schemaVersion` | Refused when **newer than ours in major or minor**. Older majors within N-2 get migration functions when they exist; today `1.0.0` is the only released version, so the rule reduces to "major 1, minor ≤ 0". |
 | Checksums | The manifest's sha256 per `data/*.ndjson` must match. A mismatch is corruption and refuses. |
-| Rows | Every field of every record is validated against the interchange contract — types, enums, ISO-8601 shapes, id references. An unknown `type` is an **error** (see below); a known type with a bad field is an error. |
+| Rows | Every field of every record is validated against the interchange contract — types, enums, ISO-8601 shapes. An unknown `type` is an **error** (see below); a known type with a bad field is an error. |
+| References | A row that names another row the archive does not carry is **settled**, not refused (see below). A cycle is an error. |
 | Yjs state | Every `.ydoc` is applied to a fresh `Y.Doc` before the restore begins. A blob that does not parse is an error, not a note that silently arrives empty. |
 | Blobs | `blobs/<name>` must be 64 lowercase hex characters, and the bytes must hash to that name. An attachment row whose blob is absent from the archive is a **warning**, shown in the preview and counted — the row is restored and the file is missing, which is what the export already does in the other direction (`missingAttachments`). |
 
@@ -131,9 +132,40 @@ from a backup. The two rules were in tension, and the version rule is the one
 worth keeping: for a backup, refusing to restore a file we cannot fully read
 beats restoring most of it.
 
-The only surviving warning is therefore a missing blob — the one case where
-what is lost is visible to the user (an image that will not render) rather than
-silent.
+**Why a reference to an absent row is settled and not refused.** The stores
+soft-delete one row at a time, so a live row can outlive its parent: a card its
+deck, a subtask its task, a transfer its second account. That is an ordinary
+state of a profile, and an export of it is not a damaged file; refusing it
+refused whole backups that nothing was wrong with. The reader has one rule per
+reference for what becomes of the row. A row that means something alone is kept
+and gives up the reference: a subtask becomes a task, a transfer keeps the
+account that is left, with its amount seen from that side. A deck or an exam
+whose subject is absent gets the subject back, archived and called after the first
+of them, because its cards are still reviewed. A row that does not mean anything
+alone is left out: a card without its deck, a review without its card. Neither is
+silent, which is what the refusal was there to prevent: the preview says how
+many records of which module, by the user's own names, are kept or left out,
+before anything is confirmed. Every other check is as strict as it was.
+
+The exporter settles by the same rules (`settleProfileReferences`), so a new
+archive has nothing to settle, and neither has the undo snapshot, which is
+written under the same foreign keys. Two parents the export carries along when
+they are deleted, as archived: an account that a live transaction still names, and
+a subject that a live deck or exam does. What hung off a deleted card or exam and
+only counts in the statistics, its reviews and its finished study blocks, is not in
+an archive.
+
+What warns is therefore a settled row and a missing blob — both visible to the
+user before they confirm.
+
+**The export reads itself back.** Before an archive is written, the entries go
+through this same reader in memory, its size limits first, and each module reads
+its own section. An archive a restore would refuse is not written, the file it
+would have replaced stays, and the message names the module and the record at
+fault, or says that the archive is too large and what makes it smaller: fewer
+modules, or fewer large files, because the files of the kit's modules go with every
+export. Writer and reader state the same rules in two places, and this is where a
+difference between them shows while the data is still there to be backed up.
 
 ### 4. The preview is a dry run of the real parse
 
@@ -156,12 +188,54 @@ lose — one bug, one place, one type error.
 
 Boundaries, stated rather than hidden:
 
+- The snapshot is what an archive of the profile would hold before the operation, so
+  what is written after it goes when it is undone. The operation therefore ends by
+  noting a digest of every record in it and of the profile's name, picture and
+  settings, and an undo first compares: with none of that added or changed since, it
+  runs at once; otherwise it
+  answers with the records, by module and name, and runs only when the user has let
+  them go. Keeping them is the default answer. What the app writes by itself is not
+  the user's work and is not listed: a subscription's charge nobody has edited and
+  its next date, and planned study blocks; a study plan counts together with the
+  blocks the user ticked or pinned. The rows are compared as they are stored, before
+  an export settles them, and each row that a record names is compared apart from
+  its content: a transaction whose category or subscription was deleted is not
+  listed, because going back loses nothing of it. If the profile cannot be noted,
+  the operation stands and the undo stays, and it asks without a list.
+- What no archive carries is not in the snapshot either: loans, tickets of planned
+  events, which recipes are in a collection, the reading history of the offline
+  reference, and the assistant's model and its options
+  (`packages/db/src/imex/unarchived.ts`). An import does not touch it, so its undo
+  leaves it as it stands. A restore empties it, and the preview says so; its undo
+  brings back what stood before, and what the user has written beside a record since,
+  such as a loan of a restored book, is listed with the rest. The reading history and
+  the assistant's settings belong to no record: what is there at the undo stays, and
+  the older goes beside it. All of it goes back in the transaction of the undo. A test
+  fills every table of a profile and compares each column after the undo of an import
+  and of a restore, so a new table that a restore empties and neither the archive nor
+  this list knows turns it red. A second one restores such a profile into an empty
+  database and names every table that stays empty, so a new one that no archive
+  carries turns that red, also when no restore empties it: the reading goals, the
+  collections, the countdowns and the search history are such tables. The manual's
+  page on backups lists them for the user.
+- The reviews of deleted cards are the exception: they are in no archive and neither
+  a restore nor an undo keeps them, so the statistics of those days shrink.
+- The question lists the user's own records, so it is part of the offer it belongs
+  to. A lock or a profile switch ends both, and an answer that comes later is
+  dropped.
 - Undo lives in main-process memory and lasts until the app quits or locks.
   "One-click undo immediately after" (IMEX-006) is exactly that window; a
   durable multi-step history is not what the requirement asks for and would
   need its own storage design.
+- A note that moves into or out of the private section (ADR-057) ends an undo
+  that covers the public tables alone. Replayed after the move, it would take
+  away a note that came out, its only copy, or make one that went in public
+  again. The undo of a restore that replaced the private notes too covers both
+  halves and stays: it takes the move back whole, and holds the moved note's
+  public files in memory to write them back.
 - Attachment **blobs** are content-addressed and shared. A restore only ever
-  *adds* blobs. Undo removes precisely those the restore created, and only
+  *adds* blobs. Undo removes precisely those the restore created, and those it
+  wrote back itself for a moved note that no row names afterwards, and only
   through `deleteBlobIfOrphaned` with a live reference count read from the
   database — so a blob that anything still references survives the check
   regardless of who wrote it.
@@ -234,5 +308,5 @@ ADR-009 should be read as "the interchange layer", which is `core/imex`.
   offset divides directly into a frame index, and one pass over the frame
   prefixes builds the offset table.
 - A restore's atomicity is SQLite's: one transaction over the delete and every
-  insert. A failure mid-restore leaves the profile exactly as it was, with no
-  undo snapshot needed for that case.
+  insert, the modules' own tables included. A failure mid-restore leaves the
+  profile exactly as it was, with no undo snapshot needed for that case.

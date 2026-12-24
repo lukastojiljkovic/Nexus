@@ -119,7 +119,8 @@ script stays the authority because it alone covers CSS and HTML.
   happen on a host rather than in CI. `security.yml` adds the gitleaks secret
   scan and the dependency audit; `codeql.yml`, `scorecard.yml` and
   `dependency-review.yml` are the public-repository checks; `release.yml` builds
-  and drafts a tagged release; `pages.yml` publishes `site/`.
+  and drafts a tagged release, and started by hand it only builds the macOS package
+  and checks that it works; `pages.yml` publishes `site/`.
 - **Desktop packaging:** electron-vite for dev/build, electron-builder for
   installers (`pnpm --filter @nexus/desktop dist`). The updater is ADR-089's:
   a check against the GitHub release API behind the device-level network mode,

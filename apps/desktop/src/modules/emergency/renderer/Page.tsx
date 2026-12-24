@@ -52,9 +52,11 @@ export default function EmergencyPage({ profileId }: ModulePageProps) {
     try {
       setView(await action(window.nexus.modules.emergency));
       setError(null);
+      return true;
     } catch (failure) {
       setError(copy.errors.mutate);
       console.error("Nexus: an emergency-card change failed:", failure);
+      return false;
     }
   }, []);
 
@@ -150,18 +152,17 @@ export default function EmergencyPage({ profileId }: ModulePageProps) {
       ) : editing ? (
         <CardForm
           initial={card === null ? emptyCardForm() : cardFormOf(card)}
-          onSave={async (fields) => {
-            // A create and an update are the same form: which of the two this is
-            // depends on whether the profile has a card at all, and the page is
-            // the only thing that knows - the store refuses the wrong one.
-            await run((api) =>
+          // A create and an update are the same form: which of the two this is
+          // depends on whether the profile has a card at all, and the page is
+          // the only thing that knows - the store refuses the wrong one.
+          onSave={(fields) =>
+            run((api) =>
               card === null
                 ? api.createCard({ profileId, fields })
                 : api.updateCard({ profileId, fields }),
-            );
-            setEditing(false);
-          }}
-          onCancel={() => setEditing(false)}
+            )
+          }
+          onClose={() => setEditing(false)}
           contacts={contacts}
         />
       ) : card === null || model === null ? (

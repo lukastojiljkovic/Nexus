@@ -1,7 +1,3 @@
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-
 import { describe, expect, it } from "vitest";
 
 import {
@@ -15,97 +11,43 @@ import {
 } from "./lib/pdf.mjs";
 
 /**
- * The USDA guide reader, on one real page.
- *
- * The fixture is Guide 6's page 6-15 exactly as pdfjs reads it: every glyph run
- * with where it was printed. It is a page of the guide with three process
- * tables, a recipe's prose and the guide's layout marks, which is the smallest
- * thing that exercises the reader's decisions.
- *
- * The expected cell values below are what the guide PRINTS on that page. The
- * page was also rendered to an image and read by eye while this was written,
- * because a table this reader gets wrong is a processing time in the wrong
- * column, and a wrong processing time is the one error in this pack that could
- * hurt somebody.
+ * The guide reader, on a table and on lines written out here. What it reads on a
+ * real page is checked by the build, run by run and cell by cell, before it writes
+ * a byte of pack. That check compares a cell with its own runs, so only a table
+ * whose right columns are known shows a value that went into the wrong one.
  */
-const HERE = dirname(fileURLToPath(import.meta.url));
-const fixture = JSON.parse(
-  readFileSync(join(HERE, "fixtures", "usda-guide6-p15.items.json"), "utf8"),
-);
-const BODY_SIZE = 11.5;
+describe("a table on a page", () => {
+  const page = {
+    number: 1,
+    lines: finishLines(
+      toLines([
+        item("Drying time by cut and tray", 100, 700),
+        ...row(680, ["Cut", "Tray", "Below", "From 40", "Above"]),
+        ...row(670, [null, null, "40 °C", "to 60 °C", "60 °C"]),
+        ...row(650, ["Slices", "Upper", "9 h", "7", "5"]),
+        ...row(630, ["Halves", "Lower", "12 h", null, "8"]),
+        item("Turn the trays at half time.", 63, 590, 11.5),
+      ]),
+    ),
+  };
+  const furniture = { isFurniture: () => false };
+  const blocks = pageBlocks(page, furniture, 11.5);
+  const [table] = blocks.filter((block) => block.kind === "table");
 
-/**
- * The page's furniture, named rather than measured.
- *
- * `findFurniture` decides a running head by counting it across a whole
- * document, and a one-page fixture cannot do that: it needs half the pages. The
- * two strings here are the ones the real run finds — the side tab the guide
- * prints in the right edge of every page, and the page's own number stamp.
- */
-const FURNITURE = {
-  heads: new Set(["Fermented Foods and Pickled Vegetables", "6"]),
-  isStamp: (text) => /^\d{1,3}-\d{1,3}$/.test(text),
-  isFurniture(line) {
-    const key = line.text.replace(/\s+/g, " ").trim();
-    return key === "" || FURNITURE.isStamp(key) || FURNITURE.heads.has(key);
-  },
-};
-
-const page = {
-  number: fixture.page,
-  lines: finishLines(toLines(fixture.items)),
-  pageHeight: fixture.pageHeight,
-  pageWidth: fixture.pageWidth,
-  figures: [],
-};
-const blocks = pageBlocks(page, FURNITURE, BODY_SIZE);
-const tables = blocks.filter((block) => block.kind === "table");
-
-
-describe("the guide's page 6-15", () => {
-  it("reads its process tables as tables, in the order they are printed", () => {
-    expect(tables).toHaveLength(2);
-    expect(tableGrid(tables[0])).toEqual([
-      ["Style of Pack", "Jar Size", "0– 1,000 ft", "1,001– 6,000 ft", "Above 6,000 ft"],
-      ["Raw", "Pints", "5 min", "10", "15"],
-    ]);
-    expect(tableGrid(tables[1])).toEqual([
-      ["Style of Pack", "Jar Size", "0– 1,000 ft", "1,001– 6,000 ft", "Above 6,000 ft"],
-      ["Hot", "Half-pints", "15 min", "20", "25"],
+  it("puts every value under its own column, past a wrapped header and an empty cell", () => {
+    expect(blocks.map((block) => block.kind)).toEqual(["paragraph", "table", "paragraph"]);
+    expect(tableGrid(table)).toEqual([
+      ["Cut", "Tray", "Below 40 °C", "From 40 to 60 °C", "Above 60 °C"],
+      ["Slices", "Upper", "9 h", "7", "5"],
+      ["Halves", "Lower", "12 h", "", "8"],
     ]);
   });
 
-  it("keeps the table's own caption and spanning header as prose, not as cells", () => {
-    // CommonMark has no spanning cell. Folding this sentence into a cell would
-    // put words where the guide did not, so it is the paragraph above the table.
-    const captions = blocks
-      .filter((block) => block.kind === "paragraph")
-      .map((block) => block.text);
-    expect(captions).toContain("Recommended process time for Pickled Three-Bean Salad in a boiling-water canner");
-    expect(captions).toContain("Process Time at Altitudes of");
-  });
-
-  it("reads the recipe title as a heading and the rest as prose", () => {
-    expect(blocks.some((block) => block.kind === "heading" && block.text === "PICKLED BEETS")).toBe(true);
-    expect(
-      blocks.some((block) =>
-        block.text?.startsWith("Procedure: Trim off beet tops, leaving 1 inch of stem"),
-      ),
-    ).toBe(true);
-  });
-
-  it("accounts for every glyph run of every table, in the cell it was printed in", () => {
-    expect(tables.flatMap((table) => tableFindings(table))).toEqual([]);
-    expect(tableFindings(tables[0])).toEqual([]);
-  });
-
-  it("puts every glyph run of the page in exactly one block", () => {
-    const pages = [page];
-    expect(documentFindings(pages, FURNITURE, pageBlocks(page, FURNITURE, BODY_SIZE))).toEqual([]);
-  });
-
-  it("reads the page as a table page rather than as a page it cannot trust", () => {
-    expect(pageIsAmbiguous(page, BODY_SIZE)).toBe(false);
+  it("accounts for every run of the page, and names one that is lost", () => {
+    expect(tableFindings(table)).toEqual([]);
+    expect(documentFindings([page], furniture, blocks)).toEqual([]);
+    const without = { ...table, cells: table.cells.map((cells, index) => (index === 1 ? cells.slice(0, 4) : cells)) };
+    expect(tableFindings(without)).toEqual([{ rule: "lost-run", text: "5" }]);
   });
 });
 
@@ -156,6 +98,12 @@ describe("the reader's two refusals", () => {
     expect(pageIsAmbiguous({ lines }, 11.5)).toBe(false);
   });
 });
+
+/** The runs of one table line, one per column that has a value. */
+function row(y, values) {
+  const columns = [100, 180, 250, 320, 400];
+  return values.flatMap((value, index) => (value === null ? [] : [item(value, columns[index], y)]));
+}
 
 /** A glyph run, with the identity the reader gives it. */
 function item(text, x, y, height = 8.7, width = text.length * 4) {

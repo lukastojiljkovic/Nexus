@@ -264,19 +264,19 @@
 
 /* --- MAHJONG -------------------------------------------------------------- */
 
-.pz-turtle__scroll {
+.pz-fortress__scroll {
   overflow: auto;
   max-width: 100%;
 }
 
-.pz-turtle {
+.pz-fortress {
   position: relative;
 }
 
 /* A tile is absolutely placed at its own quarter of the layout. Its stacking is
    its place in the tree — the higher layers are written last — so no rule here
    names a layer. */
-.pz-turtle__tile {
+.pz-fortress__tile {
   position: absolute;
   display: flex;
   align-items: center;
@@ -291,19 +291,19 @@
 
 /* A blocked tile is drawn recessed rather than hidden: the player still has to
    read the board, and the rule is that it cannot be taken. */
-.pz-turtle__tile--blocked {
+.pz-fortress__tile--blocked {
   background: var(--nx-surface-sunken);
   color: var(--nx-text-faint);
   cursor: not-allowed;
 }
 
-.pz-turtle__tile--selected {
+.pz-fortress__tile--selected {
   border-color: var(--nx-accent);
   background: var(--nx-accent-soft);
   color: var(--nx-accent-strong);
 }
 
-.pz-turtle__tile--hint {
+.pz-fortress__tile--hint {
   border-color: var(--nx-data);
   background: var(--nx-data-soft);
 }

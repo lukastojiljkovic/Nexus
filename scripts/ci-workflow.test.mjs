@@ -153,3 +153,83 @@ describe("every workflow turns off the defaults it must not have", () => {
     for (const step of steps) expect(step).toMatch(/^ +package-manager-cache: false\s*$/m);
   });
 });
+
+/**
+ * The macOS app of 3.0.0 did not open on any Mac: the fuses are written into
+ * Electron's framework after Electron's own signature, and nothing signed the
+ * app again. Every step was green, because the job only looked whether a dmg
+ * existed. Both halves are held here: the app is signed after the fuses, and the
+ * finished dmg is checked before the job hands it on.
+ */
+describe("the macOS package", () => {
+  const builder = readFileSync(join(root, "apps", "desktop", "electron-builder.yml"), "utf8");
+  const release = readFileSync(join(root, ".github", "workflows", "release.yml"), "utf8");
+  /** The jobs of the release, each with its own lines. */
+  const jobs = Object.fromEntries(
+    release.slice(release.indexOf("\njobs:")).split(/^ {2}(?=[\w-]+:\s*$)/m).slice(1).map((job) => [job.slice(0, job.indexOf(":")), job]),
+  );
+  const macos = jobs.macos ?? "";
+  const steps = macos.split(/^ {6}- /m).slice(1);
+  const stepWith = (text) => steps.findIndex((step) => step.includes(text));
+
+  it("is signed after its fuses are written, with no certificate", () => {
+    expect(builder).toMatch(/^electronFuses:\s*$/m);
+    const mac = /^mac:\r?\n([\s\S]*?)(?=^\S)/m.exec(builder)?.[1] ?? "";
+    // `null` means that nothing signs; "-" is codesign's ad-hoc identity.
+    expect(/^ {2}identity:\s*(\S+)/m.exec(mac)?.[1]).toBe('"-"');
+  });
+
+  it("is checked as the finished dmg, after it is built and before it is handed on", () => {
+    const built = stepWith("pnpm --filter @nexus/desktop dist");
+    const checked = stepWith("node scripts/check-macos-app.mjs");
+    const uploaded = steps.findIndex((step) => /^ +path: \|\s*\r?\n +apps\/desktop\/release\/\*\.dmg/m.test(step));
+    expect(built).toBeGreaterThan(-1);
+    expect(uploaded).toBeGreaterThan(-1);
+    expect(checked).toBeGreaterThan(built);
+    expect(checked).toBeLessThan(uploaded);
+  });
+
+  it("stops the release when its check is red: nothing may turn that into a note", () => {
+    const step = steps[stepWith("node scripts/check-macos-app.mjs")] ?? "";
+    // The whole step, so that neither a condition nor anything after the command can get in unseen.
+    expect(step.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("#"))).toEqual([
+      "name: Check the app in the dmg",
+      expect.stringMatching(/^timeout-minutes: \d+$/),
+      'run: node scripts/check-macos-app.mjs --dmg apps/desktop/release --report "$RUNNER_TEMP/macos-app"',
+    ]);
+    // Nor a job that passes although one of its steps failed.
+    expect(release).not.toContain("continue-on-error");
+  });
+
+  it("is what the signing and publishing jobs wait for", () => {
+    for (const job of ["sign", "publish"]) {
+      const needs = new RegExp(`^ {2}${job}:[\\s\\S]*?^ {4}needs: \\[(.*)\\]`, "m").exec(release)?.[1] ?? "";
+      expect(needs.split(/, */)).toContain("macos");
+    }
+  });
+
+  it("can be built and checked by hand before a tag exists, and that publishes nothing", () => {
+    const starts = /^on:\r?\n([\s\S]*?)(?=^\S)/m.exec(release)?.[1] ?? "";
+    expect(starts.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("#"))).toEqual([
+      "push:",
+      'tags: ["v*"]',
+      "workflow_dispatch:",
+    ]);
+    // A start by hand can name a tag as well, so what is for a tag alone asks how the run began, never what it runs on.
+    const onTag = "if: github.event_name == 'push'";
+    const conditions = (text, indent) => [...text.matchAll(new RegExp(`^ {${indent}}(if: .*?)\\s*$`, "gm"))].map((match) => match[1]);
+    expect(Object.fromEntries(Object.entries(jobs).map(([name, job]) => [name, conditions(job, 4)]))).toEqual({
+      windows: [onTag],
+      linux: [onTag],
+      macos: [],
+      sign: [onTag],
+      publish: [onTag],
+    });
+    const named = (step) => /^(?:name|id|uses|run): (.*?)\s*$/m.exec(step)?.[1] ?? step;
+    expect(steps.flatMap((step) => conditions(step, 8).map((condition) => [named(step), condition]))).toEqual([
+      ["The tag matches the application version", onTag],
+      ["Keep what a failed check saw", "if: failure()"],
+      ["upload", onTag],
+    ]);
+  });
+});

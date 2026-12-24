@@ -32,7 +32,7 @@ import { NoteEditor } from "./NoteEditor.js";
 import { NOTE_ORGANIZER_PANE_ID, NoteOrganizer, type FolderSelection } from "./NoteOrganizer.js";
 import { NoteRhythm, localDayOf } from "./NoteRhythm.js";
 import { persistOverviewOpen, readStoredOverviewOpen } from "./overviewPrefs.js";
-import { PRIV_LOCKED_EVENT } from "./privEvents.js";
+import { PRIV_LOCKED_EVENT, crossPrivateLine } from "./privEvents.js";
 import { TypedConfirmDialog } from "./TypedConfirmDialog.js";
 import { localTodayKey, shiftDayKey } from "./examDates.js";
 import { collator, dateTimeFormat } from "./intl.js";
@@ -835,7 +835,7 @@ export function NotesPage({ profileId, intent, onIntentHandled }: NotesPageProps
     setMovingIn(true);
     setMoveInError(null);
     try {
-      const result = await window.nexus.privMoveIn(profileId, note.id);
+      const result = await crossPrivateLine(window.nexus.privMoveIn(profileId, note.id));
       if (!result.ok) {
         setMoveInError(
           result.reason === "too-large"

@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { productionEntries } from "../apps/desktop/scripts/package-notice.mjs";
-import { platformNoticeEntries } from "../apps/desktop/scripts/platform-notices.mjs";
+import { carriedLicences, platformNoticeEntries } from "../apps/desktop/scripts/platform-notices.mjs";
 import { renderNotices } from "../apps/desktop/scripts/render-notices.mjs";
+import { TARGETS } from "../apps/desktop/scripts/third-party.mjs";
 
 /**
  * The packaging step's half of the notices (`platform-notices.mjs`).
@@ -57,6 +58,18 @@ function licencesFixture() {
   };
 }
 
+describe("productionEntries", () => {
+  it("takes the MIT licence from the text where the manifest names none, and names nothing else", () => {
+    const mit = packageAt("mit-by-its-text", { licenceText: "The MIT License (MIT)\n\nCopyright (c) 2019 Somebody\n" });
+    const other = packageAt("unnamed", { licenceText: "Do what you like with this.\n" });
+    const entries = productionEntries({ Unknown: [{ name: "mit-by-its-text", paths: [mit] }, { name: "unnamed", paths: [other] }] }, { platformBuilds: "skip" });
+    expect(entries.map(({ name, licence, status }) => [name, licence, status])).toEqual([
+      ["mit-by-its-text", "MIT", "file"],
+      ["unnamed", "UNKNOWN", "file"],
+    ]);
+  });
+});
+
 describe("platformNoticeEntries", () => {
   it("returns exactly the platform builds the tree holds, in id order", () => {
     const entries = platformNoticeEntries(licencesFixture());
@@ -106,6 +119,22 @@ describe("platformNoticeEntries", () => {
       paths: [sharpDir],
     });
     expect(platformNoticeEntries(licences)).toHaveLength(2);
+  });
+
+  it("names only the builds whose binaries the installer carries", () => {
+    const licences = licencesFixture();
+    const cuda = packageAt("@node-llama-cpp/win-x64-cuda", { os: ["win32"], cpu: ["x64"], licence: "MIT" });
+    const [llama] = licences.MIT.filter(({ name }) => name === "@node-llama-cpp/win-x64");
+    for (const [dir, name] of [[cuda, "win-x64-cuda"], [llama.paths[0], "win-x64"]]) {
+      mkdirSync(join(dir, "bins", name), { recursive: true });
+      writeFileSync(join(dir, "bins", name, "ggml.dll"), "");
+    }
+    licences.MIT.push({ name: "@node-llama-cpp/win-x64-cuda", paths: [cuda] });
+    const patterns = ["!node_modules/@node-llama-cpp/*/bins/**/*", "node_modules/@node-llama-cpp/${os}-${arch}*/bins/**/*", "!node_modules/@node-llama-cpp/*-cuda/**/*"];
+    const [windows, linux] = TARGETS;
+    const ids = (target) => platformNoticeEntries(carriedLicences(licences, patterns, target)).map((entry) => entry.id);
+    expect(ids(windows)).toEqual(["npm:@img/sharp-win32-x64@9.9.9", "npm:@node-llama-cpp/win-x64@9.9.9"]);
+    expect(ids(linux)).toEqual(["npm:@img/sharp-win32-x64@9.9.9"]);
   });
 
   it("renders into one document with the committed entries, under one count", () => {

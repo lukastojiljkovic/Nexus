@@ -13,7 +13,7 @@ How to keep the books:
 3. Optionally pick a "Category" ("No category" is a real choice) and add a "Note".
 4. Click "Add". The ledger is read as "List" or "Cards", with "Filter by category" and "Period" ("From" and "To") as filters.
 
-An account can be edited, archived ("Archive", and "Restore from archive") or deleted; deleting an account deletes its transactions too. A bank statement is imported with "Import a statement (.csv)…".
+An account can be edited, archived ("Archive", and "Restore from archive") or deleted; deleting an account leaves its transactions in the ledger. A bank statement is imported with "Import a statement (.csv)…".
 
 Limits: an amount cannot be zero, and a transfer goes between two different accounts. "Totals" is the sum of the active accounts, per currency; income and expense cover the rows on screen, and transfers are not counted. Nexus has no exchange rate and never adds different currencies together.
 

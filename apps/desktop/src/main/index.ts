@@ -9,9 +9,11 @@ import {
   writeFile as writeFileAsync,
 } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   Menu,
@@ -32,6 +34,8 @@ import { readFileBounded } from "./boundedRead.js";
 // near the bottom of this file. Why a rule about who may ask is its own file
 // rather than a line here: `scannerMedia.ts`'s own header.
 import { allows as allowsScannerMedia, appMediaOrigins } from "./scannerMedia.js";
+import { deferClose } from "./deferredClose.js";
+import { allowsOwnPage } from "./pagePermissions.js";
 // The LAB module's two Electron-shaped facts: the serial port picker, and the
 // save dialog its two file ops write through. The module's own `register.ts` is
 // electron-free so it stays testable, which is why the wiring is one call here
@@ -50,6 +54,7 @@ import {
   modeAllowsDownloads,
   networkChoiceRecorded,
   networkModeRequiresRestart,
+  ownFileRootOf,
   readNetworkChoice,
   readNetworkMode,
   resolverRules,
@@ -59,7 +64,9 @@ import {
 import { applyPortableMode, PORTABLE_MARKER_FILE } from "./portable.js";
 import { absorbStrayUserData, strayUserDataDir } from "./strayUserData.js";
 import { createUpdateHttp, openReleasePage } from "./update/electron.js";
+import { answerEngineRuntimeMissing } from "./engineRuntime.js";
 import { openExternalUrl } from "./external.js";
+import { claimDataFolder, dataFolderInUse } from "./singleInstance.js";
 import { createPackCatalogueIpc, type PackCatalogueIpc } from "./packs/catalogueIpc.js";
 import { createDownloadHttp } from "./download/electron.js";
 import { createDownloadService, freeSpaceBytes } from "./download/service.js";
@@ -360,6 +367,7 @@ import {
   PrivateSettingsStore,
   PROFILE_KINDS,
   ProfileStore,
+  mergeSearchIndex,
   rebuildSearchIndex,
   RestoreStore,
   type ScopeCutProposal,
@@ -464,10 +472,14 @@ import {
 import {
   AuthError,
   createAccount,
+  isKeychainSilent,
   isKeystoreAvailable,
+  moveGuardToKeychain,
   openWithoutPasscode,
   readDeviceSecret,
+  readEarlierDeviceSecrets,
   readStatus,
+  isRecoveryCodeOf,
   regenerateRecoveryCode,
   setAccountPasscode,
   unlockWithPasscode,
@@ -475,6 +487,7 @@ import {
   verifyPasscode,
 } from "./auth.js";
 import { createEditorFlush } from "./editorFlush.js";
+import { eraseTree } from "./eraseTree.js";
 import {
   asUnlockSetting,
   forgetRememberedKey,
@@ -486,11 +499,13 @@ import {
 } from "./rememberedUnlock.js";
 import {
   privAddAttachment,
+  privAfterAccountRecovery,
   privCaptureAndLock,
   privCapturePendingVersions,
   privCaptureVersion,
   privCollectForExport,
   privDelete,
+  privFollowPasscodeChange,
   privHandleMinimize,
   privHasPendingCaptures,
   privList,
@@ -500,6 +515,7 @@ import {
   privRead,
   privReadAttachmentForExport,
   privReadVersion,
+  privReopen,
   privResealForRestore,
   privSearch,
   privSessionBlobKey,
@@ -510,11 +526,13 @@ import {
   privUnlock,
   privUnlockedFor,
   privWrite,
-  rewrapPrivKitsForNewCode,
+  privRenewCode,
   type AccountPasscodeCheck,
   type PrivDeps,
 } from "./priv.js";
+import { createPrivClipboard } from "./privClipboard.js";
 import { moveNoteToPrivate, movePrivateNoteOut, type PrivMoveDeps } from "./privMove.js";
+import { clearCopiesOfMovedNotes, clearWordsOfGoneNotes } from "./privMoveLeftovers.js";
 import {
   runBackupNow,
   startBackupScheduler,
@@ -527,6 +545,7 @@ import {
   type AttachmentTextTarget,
 } from "./attachmentText.js";
 import { localToday } from "./clock.js";
+import { commitToDisk } from "./commitToDisk.js";
 import { toCircuitDocument, toWireDocument } from "./elecDocument.js";
 import { createElecRunner } from "./elecRunner.js";
 import { createElecRunnerIpc, type ElecRunnerIpc } from "./elecRunnerIpc.js";
@@ -572,6 +591,7 @@ import {
   asRecord,
   asString,
 } from "./ipcValidators.js";
+import { applicationMenu } from "./menu.js";
 import { createModuleHost } from "./moduleHost.js";
 // CULTURE's main-process seam (ADR-090 §3): the services its handlers need (blob
 // store, blob-reference union, packs root). Its arts guide reads images through
@@ -605,6 +625,7 @@ import {
 // The window the assistant reads the offline wiki through: the ZIM service is
 // built in THIS file, so the adapter that speaks `WikiSource` over it is given
 // to the module in the same `configureAssistant` call as the rest.
+import { KnowledgeStore, mergeKnowledgeIndex } from "./assistant/knowledge/store.js";
 import { zimWikiSource } from "./assistant/knowledge/zimWiki.js";
 import { createModelHost } from "./assistant/runtime/index.js";
 import { createVoiceHost } from "./assistant/voice/host.js";
@@ -694,8 +715,9 @@ import {
   privateUndoPending,
   replanImport,
   replanLlmImport,
+  requestUndo,
   restoreStatus,
-  undoRestore,
+  settleUndoAfterCrossing,
   type ImportDeps,
 } from "./restore.js";
 import {
@@ -744,6 +766,7 @@ import {
   type DocTextContent,
   DEMO_PROFILE_NAME,
   EDITOR_FLUSH_GRACE_MS,
+  RECORDING_SAVE_GRACE_MS,
   type ElecCircuit,
   type ElecCircuitDocument,
   type ExportResult,
@@ -833,11 +856,14 @@ import {
   PRIV_TITLE_MAX_BYTES,
   type PrivAttachmentPickResult,
   type PrivAttachmentRef,
+  type PrivCodeLossAnswer,
   type PrivMoveInResult,
   type PrivMoveOutResult,
   type PrivNoteEnvelopePayload,
   type PrivNoteListEntry,
   type PrivNoteVersionMeta,
+  type PrivReopenInput,
+  type PrivReopenResult,
   type PrivSetupResult,
   type PrivStatus,
   type PrivUnlockResult,
@@ -849,7 +875,7 @@ import {
   type RestorePickResult,
   type RestorePreviewResult,
   type RestoreStatus,
-  type RestoreUndoResult,
+  type RestoreUndoAnswer,
   type ReviewQueue,
   type RunnerDetection,
   type RunnerPlanResult,
@@ -1101,6 +1127,32 @@ if (HARNESS_SANDBOX !== null) {
   app.setPath("sessionData", sandboxPath);
 }
 
+// One running Nexus for one data folder. Two of them overwrite each other's
+// private notes, share one Chromium profile that only the first can write, and
+// empty the folder with the other's opened files. The lock belongs to the
+// folder, so a portable stick and an installed Nexus still run side by side.
+// After the two redirects above, which decide the folder, and before anything
+// below reads or moves a file in it.
+if (!isAutomatedRun) {
+  const claim = claimDataFolder({
+    request: () => app.requestSingleInstanceLock(),
+    inUse: () => dataFolderInUse(app.getPath("userData")),
+  });
+  if (claim === "unlocked") {
+    process.stderr.write("Nexus: the data folder could not be locked, so a second Nexus could open it too.\n");
+  } else if (claim !== "mine") {
+    process.stderr.write("Nexus: already running with this data folder.\n");
+    if (claim === "taken") process.exit(0);
+    setMainLocale(app.getSystemLocale().toLowerCase().startsWith("sr") ? "sr" : "en");
+    dialog.showErrorBox(shellStrings().folderInUseTitle, shellStrings().folderInUseBody);
+    process.exit(1);
+  }
+}
+// Nexus was started again over this folder: the person wants the window.
+app.on("second-instance", () => {
+  raiseMainWindow();
+});
+
 // SEC-NET / ADR-089: the resolver-level layer of the boundary.
 //
 // MUST run at module scope, for the same reason the scheme registration above
@@ -1205,11 +1257,16 @@ let mainWindow: BrowserWindow | null = null;
  * protocol lives in `editorFlush.ts`; this is only the delivery — the request
  * goes to the main window, and there being none is an answer, not an error.
  */
-const editorFlush = createEditorFlush((requestId) => {
-  if (mainWindow === null || mainWindow.isDestroyed()) return false;
-  mainWindow.webContents.send(IpcChannel.editorsFlushRequested, { requestId });
-  return true;
-}, EDITOR_FLUSH_GRACE_MS);
+const editorFlush = createEditorFlush(
+  (requestId, closing) => {
+    if (mainWindow === null || mainWindow.isDestroyed()) return false;
+    mainWindow.webContents.send(IpcChannel.editorsFlushRequested, { requestId, closing });
+    return true;
+  },
+  EDITOR_FLUSH_GRACE_MS,
+  // The page stores the recording first and flushes its editors after it.
+  RECORDING_SAVE_GRACE_MS + EDITOR_FLUSH_GRACE_MS,
+);
 
 /**
  * The unlocked session's data key (hex), held only for as long as the
@@ -1661,8 +1718,7 @@ configureCultureServices({
   readBlob: (sha256) => readBlob(blobStorePathsFor(), requireBlobKeys(), sha256),
   deleteBlobIfOrphaned: (sha256, refCount) =>
     deleteBlobIfOrphaned(blobStorePathsFor(), requireBlobKeys(), sha256, refCount),
-  openBlob: (sha256, fileName) =>
-    openExternally(blobStorePathsFor(), requireBlobKeys(), tmpOpenDirPath(), { fileName, sha256 }),
+  openBlob: (sha256, fileName) => openAttachment({ fileName, sha256 }),
   blobRefCount,
   packsRoot: () => packsRoot(userDataDir()),
   releasePublicKeyPem: () => PACK_PUBLIC_KEYRING_PEM,
@@ -1972,30 +2028,33 @@ function tmpOpenDirPath(): string {
   return join(activeAccountDir(), "tmp-open");
 }
 
+/** Opens an attachment in its own program, unless Nexus locks before its copy is written. */
+function openAttachment(attachment: { fileName: string; sha256: string }): Promise<void> {
+  const keys = requireBlobKeys();
+  return openExternally(
+    blobStorePathsFor(),
+    keys,
+    tmpOpenDirPath(),
+    attachment,
+    // An unlock derives new ones, so these are the session that asked.
+    () => blobKeys === keys,
+  );
+}
+
 /** `<account>/private-blobs` — the sealed private-attachment store (PRIV v1 / ADR-057): one NXPB container per file, named by its random reference id. No content addressing, no dedup, by design. */
 function privBlobsDirPath(): string {
   return join(activeAccountDir(), "private-blobs");
 }
 
-/** Removes a directory and everything under it, forgiving the busy files Windows refuses to delete — see `wipeTmpOpenDir`. */
-function wipeDirBestEffort(path: string): void {
-  try {
-    rmSync(path, { recursive: true, force: true });
-  } catch {
-    // Busy files stay behind until a later attempt; nothing here is worth failing a lock over.
-  }
-}
-
 /**
  * Wipes the decrypted copies `openExternally` leaves for the OS shell
  * (ADR-019). Best-effort on purpose: on Windows a file still open in Word or a
- * PDF viewer cannot be deleted, and `rmSync`'s `force` only forgives a missing
- * path, not a busy one. Locking the app must never fail because a viewer is
- * still holding a temp copy — the next lock or launch clears it.
+ * PDF viewer cannot be deleted. Locking the app must never fail because a viewer
+ * is still holding a temp copy — the next lock or launch clears it.
  */
 function wipeTmpOpenDir(): void {
   if (activeAccountId === null) return;
-  wipeDirBestEffort(tmpOpenDirPath());
+  eraseTree(tmpOpenDirPath());
 }
 
 /**
@@ -2007,7 +2066,7 @@ function wipeTmpOpenDir(): void {
 function wipeAllTmpOpenDirs(): void {
   const userData = userDataDir();
   for (const account of readRegistry(userData).accounts) {
-    wipeDirBestEffort(join(accountDir(userData, account.id), "tmp-open"));
+    eraseTree(join(accountDir(userData, account.id), "tmp-open"));
   }
 }
 
@@ -2421,6 +2480,33 @@ function asRecoveryCodeInput(value: unknown, field: string): string {
     );
   }
   return value;
+}
+
+/** The answer to a `PrivCodeLoss`, rebuilt so that nothing but the code travels on. */
+function asPrivCodeLossAnswer(value: unknown): PrivCodeLossAnswer {
+  if (value === null || value === "accept") return value;
+  return { presentCode: asRecoveryCodeInput(asRecord(value).presentCode, "presentCode") };
+}
+
+/** `priv:reopen`'s two ways in. Rebuilt field by field, so nothing but the named way's own secret travels on. */
+function asPrivReopenInput(body: Record<string, unknown>): PrivReopenInput {
+  const newCredential = asPasscode(body.newCredential, "newCredential");
+  switch (body.with) {
+    case "recoveryCode":
+      return {
+        with: "recoveryCode",
+        recoveryCode: asRecoveryCodeInput(body.recoveryCode, "recoveryCode"),
+        newCredential,
+      };
+    case "previousPasscode":
+      return {
+        with: "previousPasscode",
+        previousPasscode: asPasscode(body.previousPasscode, "previousPasscode"),
+        newCredential,
+      };
+    default:
+      throw new Error('Invalid IPC payload: "with" must be "recoveryCode" or "previousPasscode".');
+  }
 }
 
 /**
@@ -6539,7 +6625,9 @@ async function runSearchPage(profileId: string, rawQuery: string): Promise<Searc
  * something about it, unlike the generic load-failure page a thrown status
  * would have produced.
  */
-function readAccountStatusSafely(dir: string): Omit<AuthStatus, "accounts" | "selectedAccountId"> {
+function readAccountStatusSafely(
+  dir: string,
+): Omit<AuthStatus, "accounts" | "selectedAccountId" | "keychainSilent"> {
   try {
     return readStatus(dir);
   } catch {
@@ -6550,6 +6638,7 @@ function readAccountStatusSafely(dir: string): Omit<AuthStatus, "accounts" | "se
       deviceProtection: isKeystoreAvailable() ? "system-vault" : "owner-only-file",
       requiresPasscode: true,
       requiresRecovery: false,
+      keychainRefused: false,
     };
   }
 }
@@ -6574,6 +6663,7 @@ function computeAuthStatus(): AuthStatus {
       ...entry,
       requiresPasscode: status.requiresPasscode,
       requiresRecovery: status.requiresRecovery,
+      keychainRefused: status.keychainRefused,
     };
   });
 
@@ -6582,9 +6672,11 @@ function computeAuthStatus(): AuthStatus {
       state: "uninitialized",
       lockedForMs: 0,
       keystoreAvailable: isKeystoreAvailable(),
+      keychainSilent: isKeychainSilent(),
       deviceProtection: isKeystoreAvailable() ? "system-vault" : "owner-only-file",
       requiresPasscode: true,
       requiresRecovery: false,
+      keychainRefused: false,
       accounts,
       selectedAccountId: null,
     };
@@ -6594,6 +6686,7 @@ function computeAuthStatus(): AuthStatus {
   return {
     ...fileStatus,
     ...(db !== null ? { state: "unlocked" as const } : {}),
+    keychainSilent: isKeychainSilent(),
     accounts,
     selectedAccountId: activeAccountId,
   };
@@ -6656,10 +6749,20 @@ function migrateShellVisibility(): void {
 
 /** Starts everything that only makes sense once the database is open. Never during an automated run — a scheduled check firing mid-sweep would make its deterministic exit flaky, the same reason `app.whenReady` used to skip it. */
 function startUnlockedServices(): void {
+  // On a Mac whose Keychain answers again: the account's own secret goes back out of the file it went into without it.
+  moveGuardToKeychain(activeAccountDir());
   // Before the automated-run guard on purpose: the union is a DATA migration
   // rather than a running service, and a harness that never ran it would
   // photograph a different app from the one a user gets on the same machine.
   migrateShellVisibility();
+  // Before the guard for the same reason, and before anything else can write:
+  // no restore, whose undo could bring a note back, can be under way yet. A
+  // failure leaves the copies for the next unlock and must not stop this one.
+  try {
+    clearCopiesOfMovedNotes(requireDb().raw);
+  } catch (error) {
+    console.error("Clearing the copies of moved notes failed (will retry on the next unlock):", error);
+  }
   if (isAutomatedRun) return;
   startNotificationScheduler(notificationSchedulerDeps());
   // The kit's modules get the same session the scheduler does, and for the same
@@ -7266,12 +7369,17 @@ async function handleAuthOpenWithoutPasscode(): Promise<AuthResult> {
   }
 }
 
-async function handleAuthRecover(recoveryCode: string, newPasscode: string): Promise<AuthResult> {
+async function handleAuthRecover(
+  recoveryCode: string,
+  newPasscode: string,
+  withoutKeychain = false,
+): Promise<AuthResult> {
   try {
-    const { dataKeyHex, clearedThrottle } = await unlockWithRecovery(
+    const { dataKeyHex, clearedThrottle, deviceChanged } = await unlockWithRecovery(
       activeAccountDir(),
       recoveryCode,
       newPasscode,
+      { withoutKeychain },
     );
     // Same idempotent-open discipline as `handleAuthUnlock` — the recovered
     // data key is unchanged from whatever is already open, so there is
@@ -7282,6 +7390,7 @@ async function handleAuthRecover(recoveryCode: string, newPasscode: string): Pro
       await adoptUnlockedKey(dataKeyHex);
       startUnlockedServices();
     }
+    await privAfterAccountRecovery(privDeps(), { recoveryCode, newPasscode, deviceChanged });
     if (clearedThrottle !== null) {
       recordSecurityNotice({
         kind: "unlock-throttle",
@@ -7312,6 +7421,11 @@ async function handleAuthChangePasscode(
       currentPasscode,
       nextPasscode,
       dataKeyHex,
+      // A private section that uses the account passcode changes with it, in one
+      // transaction. An account that had no passcode has none to follow.
+      currentPasscode === null
+        ? undefined
+        : () => privFollowPasscodeChange(privDeps(), { from: currentPasscode, to: nextPasscode }),
     );
     // NTF-007, both facts: the change itself, and — before it — any
     // wrong-attempt burst this very call's success just wiped off the guard.
@@ -7334,7 +7448,7 @@ async function handleAuthChangePasscode(
   }
 }
 
-async function handleAuthRegenerateRecovery(): Promise<AuthResult> {
+async function handleAuthRegenerateRecovery(codeLoss: PrivCodeLossAnswer): Promise<AuthResult> {
   if (unlockedDataKeyHex === null) {
     // Only reachable via a renderer bug (the Settings action that calls this
     // does not exist while locked) — not a user-facing "expected refusal", so
@@ -7343,16 +7457,7 @@ async function handleAuthRegenerateRecovery(): Promise<AuthResult> {
     throw new Error("Cannot regenerate the recovery code while locked.");
   }
   try {
-    const recoveryCode = await regenerateRecoveryCode(activeAccountDir(), unlockedDataKeyHex);
-    // NTF-007. Always while unlocked (the guard above), so this is recorded and
-    // shown on the spot.
-    recordSecurityNotice({ kind: "recovery-kit-reissued", at: new Date().toISOString() });
-    // The PRIV half (ADR-057 §4): every profile whose private section keeps a
-    // kit wrap is settled against the new code — re-wrapped where the DEK is
-    // in hand, dropped to credential-only where it is sealed away — so no
-    // wrap the just-invalidated code still opens survives the reissue.
-    await rewrapPrivKitsForNewCode(privDeps(), recoveryCode);
-    return { ok: true, recoveryCode };
+    return await privRenewCode(privDeps(), codeLoss);
   } catch (error) {
     return authResultFromError(error, activeAccountDir());
   }
@@ -7534,6 +7639,7 @@ function restoreDeps(): ImportDeps {
     moduleExports: (profileId) => moduleHost.collectExports([profileId]),
     assertImportable: (modules) => moduleHost.assertImportable(modules),
     restoreModuleData: (profileId, modules) => moduleHost.applyImports(modules, [profileId]),
+    clearWordsOfGoneNotes: () => clearWordsOfGoneNotes(requireDb().raw),
     // The module section's own blobs (ADR-108): which hashes its payloads name,
     // read by the modules that wrote them - the only things that can read those
     // payloads at all. `restore.ts` writes those bytes before any module's
@@ -7626,6 +7732,7 @@ function imexArchiveDeps(): ImexArchiveDeps {
     // share this literal, so neither can drift into carrying rows without their
     // bytes.
     moduleBlobs: (profileId) => moduleHost.collectBlobs([profileId]),
+    assertImportable: (modules) => moduleHost.assertImportable(modules),
     flagStore,
     readBlob: (sha256) => readBlob(blobStorePathsFor(), requireBlobKeys(), sha256),
     // A private attachment's decrypted bytes, under whatever section is open
@@ -7660,9 +7767,8 @@ function backupRunnerDeps(): BackupRunnerDeps {
     // The PRIV card promises private notes stay out of automatic copies, and a
     // backup whose contents depended on whether the section happened to be
     // unlocked at run time would be one nobody could reason about.
-    writeArchive: async (profile, passphrase, filePath) => {
-      await writeProfileArchive(imexArchiveDeps(), profile, passphrase, filePath);
-    },
+    writeArchive: (profile, passphrase, filePath) =>
+      writeProfileArchive(imexArchiveDeps(), profile, passphrase, filePath),
     stillThisSession: () => db === session,
     now: () => new Date(),
   };
@@ -7747,6 +7853,14 @@ const privBlobFiles: PrivDeps["privBlobs"] = {
   },
 };
 
+/** What was copied out of the private section and waits to leave the clipboard. It outlives a lock of the section and of the account. */
+const privClipboard = createPrivClipboard({
+  // Item by item: `getType` is overloaded, and only a call with a text type is known to answer a Blob.
+  read: async () =>
+    (await clipboard.read()).map((item) => ({ types: item.types, getType: (type) => item.getType(type) })),
+  clear: () => clipboard.clear(),
+});
+
 function privDeps(): PrivDeps {
   const session = requireDb();
   return {
@@ -7755,6 +7869,7 @@ function privDeps(): PrivDeps {
     privBlobs: privBlobFiles,
     listProfileIds: () => listProfiles(requireDb()).map((profile) => profile.id),
     deviceSecret: () => readDeviceSecret(activeAccountDir()),
+    earlierDeviceSecrets: () => readEarlierDeviceSecrets(activeAccountDir()),
     kdfParams: () => DEFAULT_KDF_PARAMS,
     verifyAccountPasscode: async (credential): Promise<AccountPasscodeCheck> => {
       try {
@@ -7785,17 +7900,21 @@ function privDeps(): PrivDeps {
         throw error;
       }
     },
-    regenerateRecoveryKit: async () => {
+    accountHasPasscode: () => readStatus(activeAccountDir()).requiresPasscode,
+    isAccountRecoveryCode: (recoveryCode) =>
+      isRecoveryCodeOf(activeAccountDir(), recoveryCode, requireUnlockedDataKeyHex()),
+    regenerateRecoveryKit: async (companion) => {
       const recoveryCode = await regenerateRecoveryCode(
         activeAccountDir(),
         requireUnlockedDataKeyHex(),
+        companion,
       );
-      // NTF-007, exactly as `auth:regenerate-recovery` records it: this IS a
-      // Recovery Kit reissue, whichever dialog asked for it.
+      // NTF-007, whichever dialog asked for it. Always while unlocked, so this is
+      // recorded and shown on the spot.
       recordSecurityNotice({ kind: "recovery-kit-reissued", at: new Date().toISOString() });
       return recoveryCode;
     },
-    runInTransaction: (write) => requireDb().raw.transaction(write)(),
+    runInTransaction: (write) => commitToDisk(requireDb().raw, write),
     // The orphan sweep's ordering gate (see `privSweepOrphanBlobs`): the one
     // undo slot `restore.ts` owns is the only thing that can put sealed rows
     // — and therefore blob references — back after they left the tables.
@@ -7827,6 +7946,10 @@ function privMoveDeps(): PrivMoveDeps {
     rebuildSearchIndex: () => {
       rebuildSearchIndex(requireDb().raw);
     },
+    mergeSearchIndex: () => mergeSearchIndex(requireDb().raw),
+    knowledge: (profileId) => new KnowledgeStore(requireDb().raw, profileId),
+    mergeKnowledgeIndex: () => mergeKnowledgeIndex(requireDb().raw),
+    settleUndoAfterCrossing,
     now: () => new Date(),
   };
 }
@@ -8077,7 +8200,8 @@ function registerIpc(): void {
     const body = asRecord(payload);
     const recoveryCode = asRecoveryCodeInput(body.recoveryCode, "recoveryCode");
     const newPasscode = asPasscode(body.newPasscode, "newPasscode");
-    return handleAuthRecover(recoveryCode, newPasscode);
+    const withoutKeychain = asBoolean(body.withoutKeychain, "withoutKeychain");
+    return handleAuthRecover(recoveryCode, newPasscode, withoutKeychain);
   });
 
   ipcMain.handle(IpcChannel.authChangePasscode, (event, payload): Promise<AuthResult> => {
@@ -8088,9 +8212,9 @@ function registerIpc(): void {
     return handleAuthChangePasscode(currentPasscode, nextPasscode);
   });
 
-  ipcMain.handle(IpcChannel.authRegenerateRecovery, (event): Promise<AuthResult> => {
+  ipcMain.handle(IpcChannel.authRegenerateRecovery, (event, payload): Promise<AuthResult> => {
     assertTrustedSender(event);
-    return handleAuthRegenerateRecovery();
+    return handleAuthRegenerateRecovery(asPrivCodeLossAnswer(asRecord(payload).codeLoss));
   });
 
   ipcMain.handle(IpcChannel.authLock, async (event): Promise<void> => {
@@ -8694,8 +8818,7 @@ function registerIpc(): void {
     const id = asId(body.id, "id");
     const attachmentId = asId(body.attachmentId, "attachmentId");
 
-    const attachment = requireTaskAttachment(profileId, id, attachmentId);
-    await openExternally(blobStorePathsFor(), requireBlobKeys(), tmpOpenDirPath(), attachment);
+    await openAttachment(requireTaskAttachment(profileId, id, attachmentId));
   });
 
   ipcMain.handle(
@@ -9196,8 +9319,7 @@ function registerIpc(): void {
     const id = asId(body.id, "id");
     const attachmentId = asId(body.attachmentId, "attachmentId");
 
-    const attachment = requireSubjectAttachment(profileId, id, attachmentId);
-    await openExternally(blobStorePathsFor(), requireBlobKeys(), tmpOpenDirPath(), attachment);
+    await openAttachment(requireSubjectAttachment(profileId, id, attachmentId));
   });
 
   ipcMain.handle(
@@ -10441,8 +10563,7 @@ function registerIpc(): void {
     const id = asId(body.id, "id");
     const attachmentId = asId(body.attachmentId, "attachmentId");
 
-    const attachment = requireNoteAttachment(profileId, id, attachmentId);
-    await openExternally(blobStorePathsFor(), requireBlobKeys(), tmpOpenDirPath(), attachment);
+    await openAttachment(requireNoteAttachment(profileId, id, attachmentId));
   });
 
   ipcMain.handle(
@@ -12144,10 +12265,12 @@ function registerIpc(): void {
     },
   );
 
-  ipcMain.handle(IpcChannel.imexRestoreUndo, async (event, payload): Promise<RestoreUndoResult> => {
+  ipcMain.handle(IpcChannel.imexRestoreUndo, async (event, payload): Promise<RestoreUndoAnswer> => {
     assertTrustedSender(event);
-    const profileId = asId(asRecord(payload).profileId, "profileId");
-    const result = await undoRestore(restoreDeps(), profileId);
+    const body = asRecord(payload);
+    const profileId = asId(body.profileId, "profileId");
+    const answer = await requestUndo(restoreDeps(), profileId, asBoolean(body.discardWritten, "discardWritten"));
+    if (!answer.undone) return answer;
     // The undo just put a different set of sealed rows back, wholesale and
     // without passing through `privWrite` — so whatever the open section's
     // search index says about them is no longer true (the apply's own half of
@@ -12157,7 +12280,7 @@ function registerIpc(): void {
     // the attachment INDEX rows, not the text extracted from their bytes, so
     // the rows it put back have nothing extracted again (SRCH-008).
     scheduleAttachmentTextBackfill();
-    return result;
+    return answer;
   });
 
   ipcMain.handle(IpcChannel.imexRestoreStatus, (event, payload): RestoreStatus => {
@@ -12598,8 +12721,14 @@ function registerIpc(): void {
     const credential = asPasscode(body.credential, "credential");
     const usesAccountPasscode = asBoolean(body.usesAccountPasscode, "usesAccountPasscode");
     const regenerateKit = asBoolean(body.regenerateKit, "regenerateKit");
+    const codeLoss = asPrivCodeLossAnswer(body.codeLoss);
     requireProfile(requireDb(), profileId);
-    return privSetup(privDeps(), profileId, { credential, usesAccountPasscode, regenerateKit });
+    return privSetup(privDeps(), profileId, {
+      credential,
+      usesAccountPasscode,
+      regenerateKit,
+      codeLoss,
+    });
   });
 
   ipcMain.handle(IpcChannel.privUnlock, async (event, payload): Promise<PrivUnlockResult> => {
@@ -12623,6 +12752,24 @@ function registerIpc(): void {
     return result;
   });
 
+  // The other two ways in (the recovery code, the account passcode from before
+  // it was changed), each with the credential that opens the section from then
+  // on. The same sweep follows, for the same reason.
+  ipcMain.handle(IpcChannel.privReopen, async (event, payload): Promise<PrivReopenResult> => {
+    assertTrustedSender(event);
+    const body = asRecord(payload);
+    const profileId = asId(body.profileId, "profileId");
+    const input = asPrivReopenInput(body);
+    requireProfile(requireDb(), profileId);
+    const result = await privReopen(privDeps(), profileId, input);
+    if (result.ok) {
+      void privSweepOrphanBlobs(privDeps(), profileId).catch((error: unknown) => {
+        console.error("Private orphan-blob sweep failed after unlock:", error);
+      });
+    }
+    return result;
+  });
+
   // The panic path: payload-free, allowed in ANY state — locking must never be
   // refused, so there is deliberately no requireDb() here (privLock touches
   // only main's own memory). What it DOES do first, when there is a database to
@@ -12636,6 +12783,18 @@ function registerIpc(): void {
       return;
     }
     await privCaptureAndLock(privDeps());
+  });
+
+  // Both are allowed while locked as well: the text stays on the clipboard when
+  // the section closes, and neither channel says anything about what it is.
+  ipcMain.handle(IpcChannel.privClipboardCopied, (event): Promise<boolean> => {
+    assertTrustedSender(event);
+    return privClipboard.copied();
+  });
+
+  ipcMain.handle(IpcChannel.privClipboardKeep, (event): void => {
+    assertTrustedSender(event);
+    privClipboard.keep();
   });
 
   ipcMain.handle(IpcChannel.privList, (event, payload): Promise<PrivNoteListEntry[]> => {
@@ -12913,7 +13072,10 @@ function registerIpc(): void {
   // closed in the meantime. An id nobody is waiting for is ignored.
   ipcMain.handle(IpcChannel.editorsFlushed, (event, payload): void => {
     assertTrustedSender(event);
-    editorFlush.acknowledge(asPositiveInteger(asRecord(payload).requestId, "requestId"));
+    const answer = asRecord(payload);
+    const requestId = asPositiveInteger(answer.requestId, "requestId");
+    if (asBoolean(answer.saving, "saving")) editorFlush.saving(requestId);
+    else editorFlush.acknowledge(requestId);
   });
 
   // Sync (the cloud half). Validation shims over `main/sync/service.ts`, which
@@ -13162,6 +13324,12 @@ function registerIpc(): void {
     return await openExternalUrl(url);
   });
 
+  // Asked by a screen whose local engine failed (`main/engineRuntime.ts`).
+  ipcMain.handle(IpcChannel.engineRuntimeMissing, (event, payload): boolean => {
+    assertTrustedSender(event);
+    return answerEngineRuntimeMissing(payload);
+  });
+
   // The module kit's channels (ADR-090): one `ipcMain.handle` per channel a
   // discovered module declared, and nothing generic behind them. The host
   // refuses an untrusted sender before the module's own handler runs
@@ -13188,13 +13356,19 @@ function registerIpc(): void {
  * the whole of the correct behaviour, with nothing to announce.
  */
 function fireGlobalCapture(): void {
+  const win = raiseMainWindow();
+  if (win === null || computeAuthStatus().state !== "unlocked") return;
+  win.webContents.send(IpcChannel.shortcutsGlobalCapture);
+}
+
+/** Brings the window up — restored if minimized, shown if hidden, focused either way — and answers it, or null while there is none. */
+function raiseMainWindow(): BrowserWindow | null {
   const win = mainWindow;
-  if (!win || win.isDestroyed()) return;
+  if (!win || win.isDestroyed()) return null;
   if (win.isMinimized()) win.restore();
   win.show(); // also raises and focuses a window that was merely hidden
   win.focus();
-  if (computeAuthStatus().state !== "unlocked") return;
-  win.webContents.send(IpcChannel.shortcutsGlobalCapture);
+  return win;
 }
 
 // --- Window (hardened) ------------------------------------------------------
@@ -13342,29 +13516,41 @@ function createWindow(): BrowserWindow {
   // Closing the window is an exit, like a lock (DC-149, ADR-057): what it tears
   // down is the page whose editors still owe a debounced write, and then the
   // process that seals the private section's close capture. So the close is
-  // deferred exactly once, and in that order — first the open editors send what
-  // they owe, bounded by the grace, then the capture seals — and the `finally`
-  // closes the window whatever either did, so this can never strand a window
-  // open. `closing` makes the second pass unconditional. Locked (`db === null`)
-  // means no editor is open and nothing is owed. Electron emits the window's
+  // put off (`deferredClose.ts`), and in that order — first the page ends
+  // and stores a running recording and the open editors send what they owe, each
+  // bounded by its grace, then the capture seals — and the window closes whatever
+  // either did. Locked (`db === null`)
+  // means no editor is open and nothing is owed by one; text copied out of the
+  // private section may still be on the clipboard, and nothing would take it off
+  // after the program has ended, so it goes last. Electron emits the window's
   // `close` BEFORE the page's `beforeunload`, which is why main can ask first,
   // and why the editors no longer carry a `beforeunload` flush of their own.
-  let closing = false;
-  win.on("close", (event) => {
-    if (closing || db === null) return;
-    closing = true;
-    event.preventDefault();
-    void editorFlush
-      .request()
-      .then(() =>
-        db !== null && privHasPendingCaptures() ? privCaptureAndLock(privDeps()) : undefined,
-      )
-      .catch((error: unknown) => {
-        console.error("Failed to seal closing private-note versions on window close:", error);
-      })
-      .finally(() => {
+  win.on(
+    "close",
+    deferClose({
+      owes: () => db !== null || privClipboard.owes(),
+      work: async () => {
+        try {
+          if (db !== null) await editorFlush.request(true);
+          if (db !== null && privHasPendingCaptures()) await privCaptureAndLock(privDeps());
+        } catch (error) {
+          console.error("Failed to seal closing private-note versions on window close:", error);
+        }
+        await privClipboard.settle();
+      },
+      close: () => {
         if (!win.isDestroyed()) win.close();
-      });
+      },
+    }),
+  );
+
+  // The program ends with its main window (`window-all-closed` below), and an
+  // open PDF preview must not keep it: it would stay with the account open and
+  // nothing on the screen that could lock it. A card being printed to PDF in a
+  // hidden window still finishes first.
+  win.once("closed", () => {
+    if (mainWindow === win) mainWindow = null;
+    closeDocPreviewWindows();
   });
 
   // SEC-EL-03: deny every attempt to open a new window. Windows stay denied even
@@ -14448,6 +14634,24 @@ async function runSmoke(win: BrowserWindow): Promise<void> {
   await runSmokePageWalk(win);
 }
 
+/**
+ * The last rehearsal, and the one that ends the run: closing the main window ends the program, with an account open and
+ * a PDF preview beside it. `SMOKE OK` is therefore written by the quit itself, and a program that stays is a failure.
+ */
+function runSmokeExitRehearsal(win: BrowserWindow): void {
+  requireDb(); // locked, the close would have nothing to wait for
+  openDocPreviewWindow({ fileName: "smoke.pdf", sha256: "0".repeat(64) });
+  const stays = setTimeout(() => {
+    process.stderr.write("SMOKE FAIL: the program stays after its main window was closed\n");
+    shutdown(1);
+  }, 20_000);
+  app.once("will-quit", () => {
+    clearTimeout(stays);
+    process.stdout.write("SMOKE OK\n");
+  });
+  win.close();
+}
+
 // --- `--shots` and `--demo` --------------------------------------------------
 
 /** Where the sweep writes. Beside the app source in dev, which is the only place `--shots` ever runs. */
@@ -14642,6 +14846,16 @@ function shutdown(code: number): void {
   app.exit(code);
 }
 
+/** Ends a start that failed. A person gets the reason in a dialog: with only a line on stderr, a double click on the icon would do nothing at all. */
+function failStartup(error: unknown): void {
+  const reason = error instanceof Error ? error.message : String(error);
+  process.stderr.write(`Startup failed: ${reason}\n`);
+  if (!isAutomatedRun) {
+    dialog.showErrorBox(shellStrings().startFailedTitle, `${shellStrings().startFailedBody}\n\n${reason}`);
+  }
+  shutdown(1);
+}
+
 // --- Lifecycle --------------------------------------------------------------
 
 app.whenReady().then(async () => {
@@ -14655,8 +14869,8 @@ app.whenReady().then(async () => {
     setMainLocale(app.getLocale().toLowerCase().startsWith("sr") ? "sr" : "en");
   }
 
-  // SEC-EL: kill Electron's stock application menu, and answer no to every web
-  // permission.
+  // SEC-EL: replace Electron's stock application menu (`menu.ts`), and answer no
+  // to every web permission.
   //
   // `frame: false` removed the menu BAR from the screen; it did not remove the
   // MENU. Its accelerators stayed registered, so a shipped commercial build
@@ -14666,11 +14880,12 @@ app.whenReady().then(async () => {
   // the part that kept anyone from re-checking: a false claim in a comment is
   // worse than the omission it hides.
   //
-  // Clipboard shortcuts survive this on Windows. The Cut/Copy/Paste menu ROLES
-  // are only load-bearing on macOS; Chromium handles the chords natively for
-  // editable content everywhere else, and this app is Windows-only (DPAPI, the
-  // Windows credential vault, Segoe UI Variable).
-  Menu.setApplicationMenu(null);
+  // Clipboard shortcuts survive without a menu on Windows and Linux, where
+  // Chromium handles the chords natively for editable content. On a Mac the
+  // Cut/Copy/Paste menu roles are what does, and `null` would leave the stock
+  // menu in place, so `menu.ts` gives it one of its own.
+  const menu = applicationMenu(process.platform);
+  Menu.setApplicationMenu(menu === null ? null : Menu.buildFromTemplate(menu));
 
   // The one rung of the Electron hardening set that had neither code nor a
   // stated reason. Nexus asks the web platform for almost nothing —
@@ -14688,9 +14903,11 @@ app.whenReady().then(async () => {
   // this app's own page only), and the SCANNER the camera
   // (`main/scannerMedia.ts`: `media`, video only, this app's own origin only).
   // The LAB opens a serial port (`modules/lab/main/serialPermission.ts`:
-  // `serial`, this app's own origin only). A request is allowed when ONE
-  // module's rule allows it; every other permission name still reaches
-  // `callback(false)`.
+  // `serial`, this app's own origin only). Every "Copy" button writes to the
+  // clipboard right after a press, and a recorded video fills the screen, both
+  // from the app's own page only (`main/pagePermissions.ts`); reading the
+  // clipboard is allowed to nobody. A request is allowed when ONE rule allows
+  // it; every other permission name still reaches `callback(false)`.
   const devOrigin = devServerOrigin(process.env);
   const mediaOrigins = appMediaOrigins(process.env);
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
@@ -14699,7 +14916,16 @@ app.whenReady().then(async () => {
         assistantAllowsMicRequest(permission, details, devOrigin, Date.now()) ||
         signalsAllowsMicrophone(permission, details.requestingUrl, details, devOrigin) ||
         allowsScannerMedia(permission, contents.getURL(), details, mediaOrigins) ||
-        labAllowsSerial(permission, labAppOrigin(contents.getURL(), process.env), details),
+        labAllowsSerial(permission, labAppOrigin(contents.getURL(), process.env), details) ||
+        allowsOwnPage(
+          {
+            permission,
+            fromMainWindow: contents === mainWindow?.webContents,
+            isMainFrame: details.isMainFrame,
+            requestingUrl: details.requestingUrl,
+          },
+          devOrigin,
+        ),
     );
   });
   session.defaultSession.setPermissionCheckHandler(
@@ -14739,9 +14965,14 @@ app.whenReady().then(async () => {
   const allowedRemoteOrigins: readonly string[] = syncService().allowedOrigins();
 
   // Layer 1: every request Chromium initiates — fetch, XHR, a stylesheet
-  // `url()`, an `<img>`, a redirect, a service worker, a preconnect.
+  // `url()`, an `<img>`, a redirect, a service worker, a preconnect. A `file:`
+  // URL naming a host is an SMB connection on Windows and is cancelled, except
+  // under the app's own folder when it runs from another machine.
+  const ownFileRoot = ownFileRootOf(pathToFileURL(dirname(app.getAppPath())).href);
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
-    callback({ cancel: !isRequestAllowed(details.url, allowedRemoteOrigins, devOrigin) });
+    callback({
+      cancel: !isRequestAllowed(details.url, allowedRemoteOrigins, devOrigin, ownFileRoot),
+    });
   });
 
   // Layer 2: nowhere to connect even if something reaches the socket layer.
@@ -14961,10 +15192,7 @@ app.whenReady().then(async () => {
     if (isSmoke) {
       mainWindow.webContents.once("did-finish-load", () => {
         void runSmoke(mainWindow!)
-          .then(() => {
-            process.stdout.write("SMOKE OK\n");
-            shutdown(0);
-          })
+          .then(() => runSmokeExitRehearsal(mainWindow!))
           .catch((error: unknown) => {
             process.stderr.write(
               `SMOKE FAIL: ${error instanceof Error ? error.message : String(error)}\n`,
@@ -15027,17 +15255,9 @@ app.whenReady().then(async () => {
       });
     }
   } catch (error) {
-    process.stderr.write(
-      `Startup failed: ${error instanceof Error ? error.message : String(error)}\n`,
-    );
-    shutdown(1);
+    failStartup(error);
   }
 
-  app.on("activate", () => {
-    if (!isAutomatedRun && BrowserWindow.getAllWindows().length === 0) {
-      mainWindow = createWindow();
-    }
-  });
 }).catch((error: unknown) => {
   // THE `try` INSIDE THE CALLBACK DOES NOT COVER THE CALLBACK. It begins after
   // the sandbox wipe, the proxy switch and the spellcheck switch, and a throw in
@@ -15053,14 +15273,16 @@ app.whenReady().then(async () => {
   // This is the guard that makes the class impossible rather than merely absent.
   // From here on, every throw out of startup ends the process with a sentence and
   // a non-zero code, whatever it was.
-  process.stderr.write(
-    `Startup failed: ${error instanceof Error ? error.message : String(error)}\n`,
-  );
-  shutdown(1);
+  failStartup(error);
 });
 
+// On a Mac too, where programs often stay without a window: this one would stay
+// with the account open, and the Dock would show it again without the passcode.
+// It is also what ends a quit there: the main window puts its close off once, for
+// the work it owes, and that calls off the quit that asked for it (Cmd+Q, a
+// restart for another network mode). This one starts again with the work done.
 app.on("window-all-closed", () => {
-  if (process.platform !== "darwin") app.quit();
+  app.quit();
 });
 
 // BEFORE `will-quit`, deliberately: the running phases are written through a

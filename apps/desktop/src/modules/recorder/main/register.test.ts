@@ -3,10 +3,11 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { MAX_RECORDING_BYTES, MAX_RECORDING_TAGS, openDatabase, uuidv7 } from "@nexus/db";
+import { MAX_RECORDING_BYTES, MAX_RECORDING_DURATION_MS, MAX_RECORDING_TAGS, openDatabase, uuidv7 } from "@nexus/db";
 import type { NexusDatabase } from "@nexus/db";
 import { ModuleHost, type ModuleBlobWrite, type ModulePlatform } from "../../../main/moduleIpc.js";
 import { mediaAccessArmedAt } from "./mediaAccess.js";
+import { captureLeftMs, captureToStore } from "../renderer/capture.js";
 import { register } from "./register.js";
 
 /**
@@ -153,6 +154,7 @@ describe("the recorder handler surface", () => {
         all: { count: number; sizeBytes: number; durationMs: number };
       };
       limitBytes: number;
+      limitMs: number;
     }>(kit.host, "recorder:save", savePayload(profileId, "prvi snimak", { bytes }));
 
     const [entry] = view.entries;
@@ -168,11 +170,35 @@ describe("the recorder handler surface", () => {
     expect(kit.blobs.get(sha256Of(bytes))).toEqual(bytes);
     // The page's hard limit is the store's own cap, sent rather than restated.
     expect(view.limitBytes).toBe(MAX_RECORDING_BYTES);
+    expect(view.limitMs).toBe(MAX_RECORDING_DURATION_MS);
     expect(view.storage).toEqual({
       audio: { count: 1, sizeBytes: bytes.byteLength, durationMs: 65_000 },
       video: { count: 0, sizeBytes: 0, durationMs: 0 },
       all: { count: 1, sizeBytes: bytes.byteLength, durationMs: 65_000 },
     });
+  });
+
+  it("stores a recording whole although the clock ran past the longest it takes, as it does while a computer sleeps", async () => {
+    const { host, blobs } = harness();
+    const profileId = createProfile();
+    const { limitBytes, limitMs } = await call<{ limitBytes: number; limitMs: number }>(
+      host,
+      "recorder:list",
+      { profileId },
+    );
+    // An hour of sound, and a computer that was closed until the next day.
+    const bytes = bytesOf("an hour of a lecture");
+    const ranMs = 15 * 3_600_000;
+    expect(captureLeftMs({ bytes: limitBytes, ms: limitMs }, bytes.byteLength, ranMs, 16)).toBe(0);
+
+    const view = await call<{ entries: { sha256: string; sizeBytes: number; durationMs: number }[] }>(
+      host,
+      "recorder:save",
+      captureToStore({ profileId, kind: "audio", mime: AUDIO_MIME, bytes, ranMs, limitMs }),
+    );
+    expect(view.entries).toHaveLength(1);
+    expect(view.entries[0]).toMatchObject({ sizeBytes: bytes.byteLength, durationMs: limitMs });
+    expect(blobs.get(sha256Of(bytes))).toEqual(bytes);
   });
 
   it("splits the library's cost by kind, on `recordingStorageSummary`'s own arithmetic", async () => {

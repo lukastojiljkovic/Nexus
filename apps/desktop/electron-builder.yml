@@ -100,9 +100,9 @@ files:
   #   @node-llama-cpp/win-arm64                     10.5 MB   DROPPED
   #   @node-llama-cpp/win-x64                       29.3 MB
   #   @node-llama-cpp/win-x64-vulkan                70.9 MB
-  #   @node-llama-cpp/win-x64-cuda                 167.9 MB
-  #   @node-llama-cpp/win-x64-cuda-ext             350.9 MB
-  #                                                 623.2 MB ADDED
+  #   @node-llama-cpp/win-x64-cuda                 167.9 MB   DROPPED
+  #   @node-llama-cpp/win-x64-cuda-ext             350.9 MB   DROPPED
+  #                                                 104.4 MB ADDED
   #
   # `gitRelease.bundle` is dropped for the SQLite amalgamation's reason: it is a
   # git bundle of the llama.cpp release tree, shipped so the package CAN be built
@@ -115,17 +115,15 @@ files:
   # dropping the directory would make `import("node-llama-cpp")` throw before a
   # single token is generated.
   #
-  # The CUDA pair is KEPT, and that is a choice worth naming rather than a
-  # default: 518.8 MB of the 622.9 MB this adds serves a backend that requires the
-  # user to have installed CUDA Toolkit 13.1+ (`docs/guide/CUDA.md` at v3.22.1),
-  # and that FAILED its own load test on the machine this was built on —
-  # `getLlamaGpuTypes("supported")` answers `["vulkan", false]` there. It is kept
-  # because upstream ships exactly `${os}-${arch}*` and a user who has the toolkit
-  # would otherwise have no way to get CUDA acceleration at all; dropping the two
-  # lines is the one-line change if the installer's size wins.
+  # The CUDA pair is dropped again after the re-include that matches it. It is
+  # built with NVIDIA's CUDA Toolkit, which has a licence of its own, and it runs
+  # only where that toolkit is installed. The same cards run the Vulkan build, and
+  # the engine asks for nothing else (`assistant/runtime/llama.ts`).
   - "!node_modules/node-llama-cpp/llama/gitRelease.bundle"
   - "!node_modules/@node-llama-cpp/*/bins/**/*"
   - "node_modules/@node-llama-cpp/${os}-${arch}*/bins/**/*"
+  - "!node_modules/@node-llama-cpp/*-cuda/**/*"
+  - "!node_modules/@node-llama-cpp/*-cuda-ext/**/*"
   # The voice worker's natives (ADR-105), brought in by @huggingface/transformers.
   # Same shape again, and this time both of them are required FROM MODULE SCOPE,
   # so neither can be left behind: the worker bundle electron-vite emits
@@ -137,7 +135,7 @@ files:
   # package's files in `node_modules`:
   #
   #   onnxruntime-node 1.30.0, whole package        301.1 MB
-  #     bin/napi-v6/win32/x64                        67.1 MB   KEPT
+  #     bin/napi-v6/win32/x64                        67.1 MB   29.1 MB of it KEPT
   #     bin/napi-v6/win32/arm64                      72.7 MB   DROPPED
   #     bin/napi-v6/linux/x64                        46.2 MB   DROPPED
   #     bin/napi-v6/linux/arm64                      25.5 MB   DROPPED
@@ -154,6 +152,9 @@ files:
   # `onnxruntime-node/dist/binding.js` builds its path as
   # `../bin/napi-v6/${platform}/${arch}/onnxruntime_binding.node` from
   # `process.platform`/`process.arch`, so those directories must survive verbatim.
+  # DirectML and its two shader compiler libraries are the exception, 38.0 MB:
+  # `onnxruntime.dll` loads them only for a session on the `dml` provider, and the
+  # voice and the translator both run on the processor.
   #
   # sharp is the one place the re-include names TWO packages, and that is Linux's
   # doing: on Windows both libvips DLLs (19.0 MB of the 19.8) sit inside
@@ -163,9 +164,23 @@ files:
   # builds it) and then `@img/sharp-${platform}-${arch}/sharp.node`.
   - "!node_modules/onnxruntime-node/bin/napi-v6/*/*/**/*"
   - "node_modules/onnxruntime-node/bin/napi-v6/${platform}/${arch}/**/*"
+  - "!node_modules/onnxruntime-node/bin/napi-v6/*/*/{DirectML,dxil,dxcompiler}.dll"
   - "!node_modules/@img/sharp-*/**/*"
   - "node_modules/@img/sharp-${platform}-${arch}/**/*"
   - "node_modules/@img/sharp-libvips-${platform}-${arch}/**/*"
+  # Excalidraw's own copies of its fonts, twice over. The board loads the ones the
+  # build copies into `out/renderer/excalidraw-assets/`; the package's folders also
+  # hold the two families that copy leaves out (`electron.vite.config.ts` says why).
+  - "!node_modules/@excalidraw/excalidraw/dist/**/fonts/**"
+
+# The licence texts of the parts whose packages carry none, and where the sources of
+# the copyleft libraries are, as files beside the app: `resources/licences/`. The
+# same texts are under Settings -> Licences.
+extraResources:
+  - from: build/licences
+    to: licences
+    filter:
+      - "**/*.txt"
 
 asarUnpack:
   - node_modules/better-sqlite3-multiple-ciphers/**/*
@@ -386,15 +401,15 @@ toolsets:
 
 appImage:
   artifactName: "Nexus-${version}-${arch}.AppImage"
-  # Chromium's sandbox stays ON. The FUSE2 toolset defaults these to
+  # Nothing here turns Chromium's sandbox off. The FUSE2 toolset defaults these to
   # `["--no-sandbox"]`, which would be a real downgrade for this app in
   # particular: the renderer displays user-supplied documents and attachments,
   # which is exactly the case an OS sandbox exists for. The static runtime above
-  # already defaults to an empty list; stating it here keeps the guarantee
-  # independent of which toolset is selected, and an empty array IS honoured
-  # (`?? defaultArgs` only fires on undefined). The cost is a host with
-  # unprivileged user namespaces disabled — there the AppImage refuses to start
-  # instead of starting unprotected, and build/gentoo/README.md says what to do.
+  # already defaults to an empty list; stating it here keeps that independent of
+  # which toolset is selected, and an empty array IS honoured (`?? defaultArgs`
+  # only fires on undefined). It is not the whole of it: the toolset's own
+  # `AppRun` adds `--no-sandbox` on a host that refuses unprivileged user
+  # namespaces, and build/gentoo/README.md says how to allow them.
   executableArgs: []
 
 mac:
@@ -427,22 +442,24 @@ mac:
   # Apple's own name for a tool the user runs directly and that is not a game.
   category: public.app-category.productivity
   artifactName: "Nexus-${version}-${arch}.dmg"
-  # UNSIGNED, deliberately, and the consequence written down rather than left
-  # to be discovered. `identity: null` stops electron-builder looking for a
-  # keychain certificate, which is this project's Windows position one platform
-  # over (the NSIS installer ships without an Authenticode certificate): no
-  # code-signing certificate is bought, and no notarisation is asked for.
+  # SIGNED AD HOC, with no certificate. `"-"` is codesign's own name for that
+  # identity: it seals the app's files and names nobody, so no account and no
+  # notarisation are involved. It has to happen here. `electronFuses` above writes
+  # into Electron's framework, which arrives already signed, and an app whose
+  # bytes no longer match its signature does not open on Apple silicon at all:
+  # with `identity: null` nothing signed it again, and macOS called Nexus 3.0.0
+  # damaged. `scripts/check-macos-app.mjs` checks the finished dmg in the release
+  # job.
   #
-  # What that costs the person installing it is stated plainly, because it is
-  # worse than the Windows first run: macOS quarantines a downloaded app and
-  # refuses to open it until it is allowed once through System Settings →
-  # Privacy & Security → „Open Anyway". Buying an Apple Developer ID and
-  # notarising removes that step, and it is a yearly cost plus a secret in CI
-  # rather than a flag — so it is Luka's decision, and this comment is where
-  # whoever revisits it finds out that it was made.
-  identity: null
-  # No assessment to run: it exists to check a signature this build does not
-  # have, and leaving it on turns a deliberate decision into a build failure.
+  # What is still missing is Apple's paid Developer ID. Without it macOS refuses
+  # a downloaded app until it is allowed once through System Settings → Privacy &
+  # Security → „Open Anyway", and every new version counts as another program to
+  # the keychain, which asks once per version whether Nexus may use its own
+  # entry. Buying a Developer ID and notarising removes both, at a yearly cost and
+  # with a secret in CI.
+  identity: "-"
+  # No assessment to run: it checks for a Developer ID, which this build does
+  # not have, and leaving it on turns a deliberate decision into a build failure.
   gatekeeperAssess: false
   hardenedRuntime: false
 

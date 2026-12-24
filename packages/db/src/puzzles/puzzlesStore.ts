@@ -2,14 +2,16 @@ import type Database from "better-sqlite3-multiple-ciphers";
 import {
   BROJ_TARGET_MAX,
   BROJ_TARGET_MIN,
+  FORTRESS_SLOTS,
   MAHJONG_FACES,
+  MAHJONG_LAYOUT,
   NONOGRAM_MAX,
   NONOGRAM_MIN,
-  TURTLE_SLOTS,
   checkBrojExpression,
   createBrojPuzzle,
   isNonogramPictureId,
   mahjongGroupOf,
+  relayMahjong,
   sudokuSolution,
 } from "@nexus/core";
 import type { BrojExpression } from "@nexus/core";
@@ -75,9 +77,11 @@ export const PUZZLE_IDS: readonly PuzzleId[] = ["sudoku", "nonogram", "mahjong",
  *
  * A sudoku's variant is the CAP the generator dug to, so the grade a puzzle is
  * played at is also the generator's argument. A nonogram's is its board size. A
- * mahjong solitaire has one layout, and Broj has one draw, so each names the one
+ * mahjong solitaire has one grade, and Broj has one draw, so each names the one
  * value it has rather than an empty string: a key that is present is a key a
- * reader can check.
+ * reader can check. Mahjong's key keeps the name of the layout the first saves
+ * were written on, because the saves and the record are filed under it; the layout
+ * itself is in the state.
  */
 export const PUZZLE_VARIANTS: Readonly<Record<PuzzleId, readonly string[]>> = {
   sudoku: ["easy", "medium", "hard"],
@@ -140,8 +144,10 @@ export interface NonogramState {
   picture?: string;
 }
 
-/** A mahjong solitaire board as it stands: the faces, what is left of them, and how many times they have been dealt out again. */
+/** A mahjong solitaire board as it stands: the layout, the faces on its slots, what is left of them, and how many times they have been dealt out again. */
 export interface MahjongState {
+  /** Always `MAHJONG_LAYOUT` here: `readMahjongState` lays a save from another layout out again. */
+  layout: string;
   faces: string[];
   remaining: boolean[];
   shuffles: number;
@@ -694,7 +700,7 @@ export function readPuzzleState(puzzle: PuzzleId, seed: number, value: unknown):
     case "nonogram":
       return readNonogramState(value);
     case "mahjong":
-      return readMahjongState(value);
+      return readMahjongState(seed, value);
     case "broj":
       return readBrojState(seed, value);
   }
@@ -790,9 +796,9 @@ function readNonogramState(value: unknown): NonogramState {
   return state;
 }
 
-function readMahjongState(value: unknown): MahjongState {
+function readMahjongState(seed: number, value: unknown): MahjongState {
   const record = asRecord(value, "state");
-  const slots = TURTLE_SLOTS.length;
+  const slots = FORTRESS_SLOTS.length;
   const faces = asArray(record.faces, "state.faces").map((face, index) => {
     if (typeof face !== "string" || face.length === 0 || face.length > MAX_TILE_FACE_LENGTH) {
       throw new PuzzlesValidationError(
@@ -838,11 +844,12 @@ function readMahjongState(value: unknown): MahjongState {
       );
     }
   }
-  return {
-    faces,
-    remaining,
-    shuffles: readInteger(record.shuffles, "state.shuffles", 0, MAX_PUZZLE_SHUFFLES),
-  };
+  const shuffles = readInteger(record.shuffles, "state.shuffles", 0, MAX_PUZZLE_SHUFFLES);
+  // The faces are stored by slot, so a save from another layout is laid out on this
+  // one, with the same tiles left. Saves up to version 3.0.0 name no layout.
+  const board =
+    record.layout === MAHJONG_LAYOUT ? { faces, remaining } : relayMahjong(faces, remaining, seed);
+  return { layout: MAHJONG_LAYOUT, ...board, shuffles };
 }
 
 function readBrojState(seed: number, value: unknown): BrojState {

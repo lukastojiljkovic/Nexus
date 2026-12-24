@@ -41,9 +41,9 @@ import type { PantryUnit } from "@nexus/core";
  * partial result: it either answers with a fully validated, normalised payload
  * or it throws, and every message names the field that is wrong.
  *
- * The cross-reference is checked LAST, so a link to an item the archive does not
- * carry is refused as the dangling link it is rather than as a broken row - the
- * `parsePantryExport` arrangement one level up.
+ * The cross-reference is the one thing that is settled instead of refused: a line
+ * whose link names an item the archive does not carry keeps its words and loses the
+ * link (`withCarriedLinks`), in the archive written here and in one read here.
  */
 
 /** The wrapper's schema version. A new shape is a new number, never a quiet reinterpretation. */
@@ -74,6 +74,25 @@ export interface PantrySection {
   settings: { expiryWindowDays: number | null };
 }
 
+/**
+ * The lines, with a link only to an item the same archive carries.
+ *
+ * Removing an item leaves the lines that name it on the list, and a removed item does
+ * not travel, so its id would name nothing on the other side. The link goes where
+ * migration 075's `ON DELETE SET NULL` sends it: the line stays, as a reminder. The
+ * reader does the same, because 3.0.0 wrote such links, and refusing one would refuse
+ * the user's whole backup over it.
+ */
+function withCarriedLinks(
+  lines: readonly PantryShoppingExportLine[],
+  data: PantryExport,
+): PantryShoppingExportLine[] {
+  const items = new Set(data.items.map((item) => item.id));
+  return lines.map((line) =>
+    line.itemId === null || items.has(line.itemId) ? line : { ...line, itemId: null },
+  );
+}
+
 /** What `exportData` is handed: the store's three reads, already in hand. */
 export function buildPantrySection(
   data: PantryExport,
@@ -83,12 +102,10 @@ export function buildPantrySection(
   return {
     version: PANTRY_SECTION_VERSION,
     data,
-    shopping: shopping.map((line) => ({
-      name: line.name,
-      quantity: line.quantity,
-      unit: line.unit,
-      itemId: line.itemId,
-    })),
+    shopping: withCarriedLinks(
+      shopping.map(({ name, quantity, unit, itemId }) => ({ name, quantity, unit, itemId })),
+      data,
+    ),
     settings: { expiryWindowDays: settings.expiryWindowDays },
   };
 }
@@ -113,7 +130,10 @@ export function parsePantrySection(value: unknown): PantrySection {
   if (rawShopping.length > MAX_SHOPPING_LINES) {
     throw new Error(`Pantry data: at most ${MAX_SHOPPING_LINES} shopping lines may be restored.`);
   }
-  const shopping = rawShopping.map((entry, index) => asShoppingLine(entry, index));
+  const shopping = withCarriedLinks(
+    rawShopping.map((entry, index) => asShoppingLine(entry, index)),
+    data,
+  );
 
   const settings = asRecord(record.settings, "settings");
   const window = settings.expiryWindowDays;
@@ -127,15 +147,6 @@ export function parsePantrySection(value: unknown): PantrySection {
     throw new Error(
       `Pantry data: an expiry window must be a whole number of days in 1..${MAX_PANTRY_EXPIRY_WINDOW_DAYS}.`,
     );
-  }
-
-  const itemIds = new Set(data.items.map((item) => item.id));
-  for (const [index, line] of shopping.entries()) {
-    if (line.itemId !== null && !itemIds.has(line.itemId)) {
-      throw new Error(
-        `Pantry data: "shopping[${index}].itemId" names "${line.itemId}", which the archive does not carry.`,
-      );
-    }
   }
 
   return { version: PANTRY_SECTION_VERSION, data, shopping, settings: { expiryWindowDays: window } };

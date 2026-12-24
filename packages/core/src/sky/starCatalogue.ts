@@ -47,13 +47,12 @@
  * themselves are not shipped - they are not this part's data, and an anchor is
  * the only thing a name needs.
  *
- * **The licence position, stated rather than implied.** The IAU and IAU WGSN
- * material is IAU-produced content, released under Creative Commons
- * Attribution; the Serbian names come from Wikipedia under CC BY-SA 4.0. Both
- * ask for credit, which this header gives. Whether a data pack carrying BY-SA
- * content may ship inside an Apache-2.0 repository is one of the R11 report's
- * open questions for the maintainer, and no licence text is invented here to
- * close it.
+ * **The licences.** The IAU and IAU WGSN material is released under Creative
+ * Commons Attribution 4.0, and the Serbian names come from Wikipedia under
+ * CC BY-SA 4.0. Both ask for a credit the user can see: it is in the application
+ * under Settings → Licences, from `apps/desktop/build/licences/third-party.json`,
+ * with the licences' texts. The table of names stays under its own licence; the
+ * code that reads it is Apache-2.0.
  */
 /** One star, five numbers: `[hr, raDeg, decDeg, magnitude, colourIndex]`, all J2000 (FK5) except the last, which is `NaN` for the 53 stars V/50 lists no B-V for. */
 export const STAR_TABLE: readonly number[] = [

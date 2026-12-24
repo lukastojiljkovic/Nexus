@@ -149,12 +149,18 @@ line).
 - **Move in / move out** (PRIV-009): explicit typed-confirm both ways, copy
   stating consequences. IN: seal a copy → hard-delete the public note through
   a path that also detaches note-derived cards (the AK-dialog rule), removes
-  versions/updates/FTS rows, moves attachment bytes and decrements shared-blob
-  refcounts — then `rebuildSearchIndex()` runs once to scrub FTS token residue
-  (hazard 8; the action is rare, the rebuild is honest). Checklist-forked
+  versions/updates/FTS rows and the assistant's passages of the note and its
+  files, moves attachment bytes and decrements shared-blob refcounts — then
+  `rebuildSearchIndex()`, `mergeSearchIndex()` and `mergeKnowledgeIndex()` run
+  once to scrub FTS token residue (hazard 8; the action is rare, the rebuild is
+  honest).
+  The note has moved by then, so a file that cannot be deleted or an index that
+  cannot be rebuilt is logged and does not fail the move. Checklist-forked
   tasks REMAIN and the dialog says so (they were copies by design). OUT:
-  decrypt → create a normal note via the normal create path (triggers index
-  it) → destroy sealed rows.
+  decrypt → save the files → in one transaction, create a normal note via the
+  normal create path (triggers index it) and destroy the sealed rows. A file
+  above the 50 MB a public note may carry is refused before anything is written,
+  and a move that fails leaves nothing of the note public.
 - **Clipboard guard** (PRIV-012): copying inside PRIV offers the 30 s
   auto-clear; renderer-side, best-effort, honestly labeled.
 

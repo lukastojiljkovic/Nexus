@@ -71,7 +71,7 @@ export function assertSinglePrebuild({ unpackedDir, platform, arch }) {
  * electron-builder.yml is where that name is declared and a second copy of it in
  * this file would be a second place for it to drift.
  */
-function resourcesDir(unpackedDir, platform) {
+export function resourcesDir(unpackedDir, platform) {
   if (platform !== "darwin") return join(unpackedDir, "resources");
 
   let bundles;

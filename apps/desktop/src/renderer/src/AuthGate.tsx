@@ -3,6 +3,7 @@ import type { Dispatch, FormEvent, SetStateAction } from "react";
 import { Button, Card, Checkbox, ListRow, StarField, TextField } from "@nexus/ui";
 import { MAX_ACCOUNT_LABEL_LENGTH, PASSCODE_MIN_LENGTH } from "../../shared/ipc.js";
 import type { AccountSummary, AuthErrorReason, AuthStatus } from "../../shared/ipc.js";
+import { CopyCode } from "./CopyCode.js";
 import { strings } from "./strings.js";
 
 /**
@@ -10,7 +11,9 @@ import { strings } from "./strings.js";
  * share one account-gate shell, mirroring the auth card structure so
  * the first thing a user ever sees matches the second: (a) create an account,
  * (b) the one-time Recovery Kit, (c) unlock, (d) recovery, and (e) the account
- * picker that comes ahead of (c) whenever this device holds more than one.
+ * picker that comes ahead of (c) whenever this device holds more than one. On a
+ * Mac there is one more, in place of (c): the Keychain did not give the
+ * account's key in this run, and behind it (d) with that reason.
  * `App` renders this instead of the app shell whenever
  * `status.state !== "unlocked"`.
  */
@@ -20,7 +23,7 @@ export interface AuthGateProps {
   onUnlocked: () => void;
 }
 
-type Screen = "picker" | "create" | "recoveryKit" | "unlock" | "recovery";
+type Screen = "picker" | "create" | "recoveryKit" | "unlock" | "recovery" | "keychain" | "keychainKit";
 
 /**
  * No accounts at all is the only "create" case — everything else opens on the
@@ -30,11 +33,18 @@ type Screen = "picker" | "create" | "recoveryKit" | "unlock" | "recovery";
 function initialScreen(status: AuthStatus): Screen {
   if (status.accounts.length === 0) return "create";
   if (status.accounts.length > 1) return "picker";
+  return accountScreen(status);
+}
+
+/** The selected account's own screen. */
+function accountScreen(status: AuthStatus): Screen {
+  if (status.keychainRefused) return "keychain";
   return status.requiresRecovery ? "recovery" : "unlock";
 }
 
 /** The one line under an account's label in the picker: why it cannot simply be opened, in the order that decides what the user has to do about it. */
 function accountStateLine(account: AccountSummary): string {
+  if (account.keychainRefused) return strings.auth.picker.stateKeychain;
   if (account.requiresRecovery) return strings.auth.picker.stateRecovery;
   if (!account.requiresPasscode) return strings.auth.picker.stateNoPasscode;
   return strings.auth.picker.stateLocked;
@@ -74,6 +84,16 @@ export function authErrorMessage(reason: AuthErrorReason): string {
       return messages.otherDevice;
     case "corruptKeychain":
       return messages.corruptKeychain;
+    case "keychainRefused":
+      return messages.keychainRefused;
+    case "privateLocked":
+      return messages.privateLocked;
+    case "privateNeedsCode":
+      return messages.privateNeedsCode;
+    case "privateInSeveralProfiles":
+      return messages.privateInSeveralProfiles;
+    case "privateOtherCode":
+      return messages.privateOtherCode;
     default:
       return messages.generic;
   }
@@ -87,7 +107,7 @@ export function formatCountdown(ms: number): string {
   return `${minutes}:${seconds.toString().padStart(2, "0")}`;
 }
 
-export interface RecoveryKitPanelProps {
+interface RecoveryKitPanelProps {
   code: string;
   /** Enabled only once the confirm checkbox is ticked — the code is never shown again after this. */
   onContinue: () => void;
@@ -96,36 +116,32 @@ export interface RecoveryKitPanelProps {
 /**
  * The one-time Recovery Kit display: a selectable monospace code block, a
  * clipboard button, and a confirm checkbox gating the continue action. Used
- * both here (screen b, right after account creation) and by `SettingsPage`'s
- * "Novi kod za oporavak" action — one component, so the two never drift.
+ * both here (screen b, right after account creation) and for a code made
+ * later (`newRecoveryCode.tsx`) — one component, so the two never drift.
  */
-export function RecoveryKitPanel({ code, onContinue }: RecoveryKitPanelProps) {
+export function RecoveryKitCode({ code, onContinue }: RecoveryKitPanelProps) {
   const [confirmed, setConfirmed] = useState(false);
-  const [copied, setCopied] = useState(false);
-
-  async function copy(): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-    } catch (error) {
-      console.error("Nexus: failed to copy the recovery code:", error);
-    }
-  }
 
   return (
-    <div className="auth__recovery-kit">
-      <h1 className="auth__title">{strings.auth.recoveryKit.title}</h1>
-      <p className="nx-hint nx-hint--prose">{strings.auth.recoveryKit.description}</p>
+    <>
       <pre className="auth__code">{code}</pre>
-      <Button size="sm" onClick={() => void copy()}>
-        {copied ? strings.auth.recoveryKit.copied : strings.auth.recoveryKit.copy}
-      </Button>
+      <CopyCode code={code} />
       <Checkbox checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)}>
         {strings.auth.recoveryKit.confirmCheckbox}
       </Checkbox>
       <Button variant="primary" disabled={!confirmed} onClick={onContinue}>
         {strings.auth.recoveryKit.continue}
       </Button>
+    </>
+  );
+}
+
+function RecoveryKitPanel(props: RecoveryKitPanelProps) {
+  return (
+    <div className="auth__recovery-kit">
+      <h1 className="auth__title">{strings.auth.recoveryKit.title}</h1>
+      <p className="nx-hint nx-hint--prose">{strings.auth.recoveryKit.description}</p>
+      <RecoveryKitCode {...props} />
     </div>
   );
 }
@@ -152,7 +168,8 @@ function CreateForm({ status, additional, onBack, onCreated }: CreateFormProps) 
   const [label, setLabel] = useState("");
   const [passcode, setPasscode] = useState("");
   const [confirm, setConfirm] = useState("");
-  const [usePasscode, setUsePasscode] = useState(status.keystoreAvailable);
+  // On a Mac the vault is only silent for this run, and the key lies in a file until it answers: the passcode stays the default.
+  const [usePasscode, setUsePasscode] = useState(status.keystoreAvailable || status.keychainSilent);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -215,7 +232,9 @@ function CreateForm({ status, additional, onBack, onCreated }: CreateFormProps) 
         {strings.auth.create.passcodeToggle}
       </Checkbox>
       {!status.keystoreAvailable && (
-        <p className="nx-hint nx-hint--prose">{strings.auth.create.ownerFileNote}</p>
+        <p className="nx-hint nx-hint--prose">
+          {status.keychainSilent ? strings.auth.create.keychainSilentNote : strings.auth.create.ownerFileNote}
+        </p>
       )}
       {usePasscode && (
         <>
@@ -284,7 +303,9 @@ interface AccountPickerProps {
  * account you are NOT in, from the one screen that lists them all. Its gate is
  * typing the account's own label — no passcode, because an account that
  * `requiresRecovery` could never answer one on this device, and the accounts
- * users most want gone are exactly those.
+ * users most want gone are exactly those. The one exception is an account whose
+ * key the Mac's Keychain did not give in this run: a new start opens it, so
+ * deleting it is not offered beside that.
  */
 function AccountPicker({ status, onStatusChange, onSelected, onAdd, onEmptied }: AccountPickerProps) {
   const [renaming, setRenaming] = useState<AccountSummary | null>(null);
@@ -448,17 +469,19 @@ function AccountPicker({ status, onStatusChange, onSelected, onAdd, onEmptied }:
                 >
                   {strings.auth.picker.rename}
                 </Button>
-                <Button
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => {
-                    setDeleting(account);
-                    setDraftConfirm("");
-                    setError(null);
-                  }}
-                >
-                  {strings.auth.picker.delete}
-                </Button>
+                {!account.keychainRefused && (
+                  <Button
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => {
+                      setDeleting(account);
+                      setDraftConfirm("");
+                      setError(null);
+                    }}
+                  >
+                    {strings.auth.picker.delete}
+                  </Button>
+                )}
               </span>
             }
           >
@@ -599,15 +622,83 @@ function UnlockForm({
   );
 }
 
+interface KeychainScreenProps {
+  onUseKit: () => void;
+  /** `UnlockFormProps.onOtherAccount`. */
+  onOtherAccount: (() => void) | null;
+}
+
+/**
+ * macOS only, in place of the passcode form: the Keychain did not give Nexus the key of this account in this run. Nothing
+ * is wrong with the account, and a new start asks again, so that comes first. The recovery kit stands behind it with a
+ * screen of its own, and there is no way to delete the account from here.
+ */
+function KeychainScreen({ onUseKit, onOtherAccount }: KeychainScreenProps) {
+  const [failed, setFailed] = useState(false);
+
+  async function restart(): Promise<void> {
+    setFailed(false);
+    try {
+      await window.nexus.relaunchApp();
+    } catch (error) {
+      setFailed(true);
+      console.error("Nexus: failed to restart from the lock screen:", error);
+    }
+  }
+
+  return (
+    <div className="auth__form">
+      <h1 className="auth__title">{strings.auth.keychain.title}</h1>
+      <p className="nx-hint nx-hint--prose">{strings.auth.keychain.description}</p>
+      <p className="nx-hint nx-hint--prose">{strings.auth.keychain.steps}</p>
+      {failed && (
+        <p className="auth__error" role="alert">
+          {strings.auth.keychain.restartError}
+        </p>
+      )}
+      <Button variant="primary" onClick={() => void restart()}>
+        {strings.auth.keychain.restart}
+      </Button>
+      <Button variant="ghost" size="sm" onClick={onUseKit}>
+        {strings.auth.keychain.useKit}
+      </Button>
+      {onOtherAccount != null && (
+        <Button variant="ghost" size="sm" onClick={onOtherAccount}>
+          {strings.auth.unlock.otherAccount}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Why the code is asked for: the passcode is forgotten; the data comes from another device, where the passcode form was
+ * never an option, so there is no way back (ADR-018's device-migration case); or the Mac's Keychain refused, and the
+ * account is to open without it.
+ */
+type RecoveryReason = "forgotten" | "otherDevice" | "keychain";
+
 interface RecoveryFormProps {
-  /** True when reached because `status.requiresRecovery` forced it — the passcode form was never an option, so there is no back link and the copy explains why (ADR-018's device-migration case). */
-  forced: boolean;
+  reason: RecoveryReason;
   onBack: () => void;
   onUnlocked: () => void;
 }
 
-/** Screen (d): recovery-code + new passcode + confirm. */
-function RecoveryForm({ forced, onBack, onUnlocked }: RecoveryFormProps) {
+function recoveryDescription(reason: RecoveryReason): string {
+  switch (reason) {
+    case "forgotten":
+      return strings.auth.recovery.descriptionForgot;
+    case "otherDevice":
+      return strings.auth.recovery.descriptionOtherDevice;
+    case "keychain":
+      return strings.auth.keychain.kitDescription;
+  }
+}
+
+/** Screen (d): recovery-code + new passcode + confirm. Without the Keychain, also a yes to where the key goes then. */
+export function RecoveryForm({ reason, onBack, onUnlocked }: RecoveryFormProps) {
+  const withoutKeychain = reason === "keychain";
+  const [fileAccepted, setFileAccepted] = useState(false);
   const [code, setCode] = useState("");
   const [passcode, setPasscode] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -616,7 +707,7 @@ function RecoveryForm({ forced, onBack, onUnlocked }: RecoveryFormProps) {
 
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (submitting) return;
+    if (submitting || (withoutKeychain && !fileAccepted)) return;
     setError(null);
     if (!passcodeMeetsPolicy(passcode)) {
       setError(strings.auth.validation.tooWeak);
@@ -628,7 +719,7 @@ function RecoveryForm({ forced, onBack, onUnlocked }: RecoveryFormProps) {
     }
     setSubmitting(true);
     try {
-      const result = await window.nexus.unlockWithRecovery(code, passcode);
+      const result = await window.nexus.unlockWithRecovery(code, passcode, withoutKeychain);
       if (result.ok) {
         onUnlocked();
         return;
@@ -644,10 +735,10 @@ function RecoveryForm({ forced, onBack, onUnlocked }: RecoveryFormProps) {
 
   return (
     <form className="auth__form" onSubmit={(event) => void submit(event)}>
-      <h1 className="auth__title">{strings.auth.recovery.title}</h1>
-      <p className="nx-hint nx-hint--prose">
-        {forced ? strings.auth.recovery.descriptionOtherDevice : strings.auth.recovery.descriptionForgot}
-      </p>
+      <h1 className="auth__title">
+        {withoutKeychain ? strings.auth.keychain.kitTitle : strings.auth.recovery.title}
+      </h1>
+      <p className="nx-hint nx-hint--prose">{recoveryDescription(reason)}</p>
       <TextField
         label={strings.auth.recovery.codeLabel}
         placeholder={strings.auth.recovery.codePlaceholder}
@@ -672,17 +763,25 @@ function RecoveryForm({ forced, onBack, onUnlocked }: RecoveryFormProps) {
         required
         onChange={(event) => setConfirm(event.target.value)}
       />
+      {withoutKeychain && (
+        <>
+          <p className="nx-hint nx-hint--prose">{strings.auth.keychain.fileNote}</p>
+          <Checkbox checked={fileAccepted} onChange={(event) => setFileAccepted(event.target.checked)}>
+            {strings.auth.keychain.fileConfirm}
+          </Checkbox>
+        </>
+      )}
       {error != null && (
         <p className="auth__error" role="alert">
           {error}
         </p>
       )}
-      <Button type="submit" variant="primary" disabled={submitting}>
+      <Button type="submit" variant="primary" disabled={submitting || (withoutKeychain && !fileAccepted)}>
         {strings.auth.recovery.submit}
       </Button>
-      {!forced && (
+      {reason !== "otherDevice" && (
         <Button variant="ghost" size="sm" type="button" onClick={onBack}>
-          {strings.auth.recovery.back}
+          {withoutKeychain ? strings.auth.keychain.back : strings.auth.recovery.back}
         </Button>
       )}
     </form>
@@ -715,7 +814,7 @@ export function AuthGate({ status: initialStatus, onUnlocked }: AuthGateProps) {
     setStatus(next);
     setLockedForMs(next.lockedForMs);
     setRecoveryForced(next.requiresRecovery);
-    setScreen(next.requiresRecovery ? "recovery" : "unlock");
+    setScreen(accountScreen(next));
   }
 
   return (
@@ -770,7 +869,20 @@ export function AuthGate({ status: initialStatus, onUnlocked }: AuthGateProps) {
             />
           )}
           {screen === "recovery" && (
-            <RecoveryForm forced={recoveryForced} onBack={() => setScreen("unlock")} onUnlocked={onUnlocked} />
+            <RecoveryForm
+              reason={recoveryForced ? "otherDevice" : "forgotten"}
+              onBack={() => setScreen("unlock")}
+              onUnlocked={onUnlocked}
+            />
+          )}
+          {screen === "keychain" && (
+            <KeychainScreen
+              onUseKit={() => setScreen("keychainKit")}
+              onOtherAccount={multipleAccounts ? () => setScreen("picker") : null}
+            />
+          )}
+          {screen === "keychainKit" && (
+            <RecoveryForm reason="keychain" onBack={() => setScreen("keychain")} onUnlocked={onUnlocked} />
           )}
         </div>
       </Card>

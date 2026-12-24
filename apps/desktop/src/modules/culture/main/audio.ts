@@ -16,9 +16,10 @@ import { MAX_CULTURE_DURATION_MS, MAX_CULTURE_YEAR, MIN_CULTURE_YEAR } from "@ne
  * `music-metadata` 13 chooses its parser from the bytes and reads the type it
  * is given only when the bytes say nothing. A file is sniffed at its first byte
  * except after an ID3v2 tag, which says nothing about the audio behind it. So
- * the sniff looks past the tags too, and refuses a file whose tags lead to
- * anything but MPEG frames or a FLAC stream. Without that, a crafted `.mp3`
- * could reach the library's Matroska, ASF or WavPack parser in main.
+ * the sniff looks past the tags too, exactly as far as the library does, and
+ * refuses a file whose tags lead to anything but MPEG frames or a FLAC stream.
+ * Without that, a crafted `.mp3` could reach the library's Matroska, ASF or
+ * WavPack parser in main.
  *
  * **`music-metadata` is given the decoded container, and is asked not to
  * parse cover art** (`skipCovers`): the cover is another megabyte of somebody
@@ -86,16 +87,17 @@ function isMpegFrame(bytes: Uint8Array, offset: number): boolean {
 /**
  * Where the audio begins: past every ID3v2 tag at the start of the file and the
  * zero bytes some taggers leave after one, or null when a tag's length is not
- * one. The length is ten bytes of header, ten of footer when flag 0x10 says so,
- * and a size stored seven bits to a byte.
+ * one. The length is ten bytes of header and a size stored seven bits to a byte,
+ * and in ID3v2.4 ten bytes of footer when flag 0x10 says so. The older versions
+ * have no footer, and the library ignores the bit there.
  */
 function afterId3Tags(bytes: Uint8Array): number | null {
   let offset = 0;
   while (startsWith(bytes, ID3, offset)) {
     const size = bytes.subarray(offset + 6, offset + 10);
     if (size.length < 4 || size.some((byte) => byte >= 0x80)) return null;
-    const footer = ((bytes[offset + 5] ?? 0) & 0x10) === 0 ? 0 : 10;
-    offset += 10 + footer + size.reduce((total, byte) => total * 128 + byte, 0);
+    const hasFooter = bytes[offset + 3] === 4 && ((bytes[offset + 5] ?? 0) & 0x10) !== 0;
+    offset += 10 + (hasFooter ? 10 : 0) + size.reduce((total, byte) => total * 128 + byte, 0);
     while (bytes[offset] === 0) offset += 1;
   }
   return offset;
@@ -118,7 +120,9 @@ export function sniffAudioMime(bytes: Uint8Array): CultureAudioMime | null {
   if (isMpegFrame(bytes, 0)) return "audio/mpeg";
   if (startsWith(bytes, FLAC)) return "audio/flac";
   if (startsWith(bytes, OGG)) return "audio/ogg";
-  if (startsWith(bytes, FTYP, 4)) return "audio/mp4";
+  // The four bytes in front of `ftyp` are its box's length, so the first is zero.
+  // Another format's signature there is what the library would go by.
+  if (bytes[0] === 0 && startsWith(bytes, FTYP, 4)) return "audio/mp4";
   if (startsWith(bytes, RIFF) && startsWith(bytes, WAVE, 8)) return "audio/wav";
   return null;
 }

@@ -1,8 +1,9 @@
+import { hostname } from "node:os";
 import { describe, expect, it } from "vitest";
 import {
   BACKUP_ARCHIVE_EXTENSION,
   backupFileName,
-  backupFilePrefix,
+  backupOwner,
   backupProfileSlug,
   backupTimestamp,
   isBackupDue,
@@ -43,67 +44,78 @@ describe("backupTimestamp", () => {
   });
 });
 
-describe("backupFileName / backupFilePrefix", () => {
-  it("composes prefix + timestamp + the manual encrypted export's exact extension", () => {
-    expect(backupFileName("Luka", AT)).toBe("nexus-auto-luka-20260708-090507.nexus");
-    expect(backupFilePrefix("Luka")).toBe("nexus-auto-luka-");
+const PROFILE = "01a29ff6-2681-7000-8826-4f82d9ec428b";
+const LUKA = backupOwner(PROFILE, "RADNI-STO");
+
+describe("backupOwner", () => {
+  it("is the same for one profile on one computer, and differs for another of either", () => {
+    expect(backupOwner(PROFILE, "RADNI-STO")).toBe(LUKA);
+    expect(LUKA).toMatch(/^[0-9a-f]{10}$/);
+    expect(backupOwner(PROFILE, "LAPTOP")).not.toBe(LUKA);
+    expect(backupOwner("01a29ff6-2681-7000-8826-4f82d9ec428c", "RADNI-STO")).not.toBe(LUKA);
+  });
+
+  it("takes this computer when none is named", () => {
+    expect(backupOwner(PROFILE)).toBe(backupOwner(PROFILE, hostname()));
+  });
+});
+
+describe("backupFileName", () => {
+  it("composes name, owner, timestamp and the manual encrypted export's exact extension", () => {
+    expect(backupFileName("Luka", LUKA, AT)).toBe(`nexus-auto-luka-${LUKA}-20260708-090507.nexus`);
     expect(BACKUP_ARCHIVE_EXTENSION).toBe(".nexus");
   });
 });
 
 describe("selectBackupsToDelete", () => {
-  const own = (timestamp: string): string => `nexus-auto-luka-${timestamp}${BACKUP_ARCHIVE_EXTENSION}`;
+  const file = (owner: string, day: number, name = "Luka"): string =>
+    backupFileName(name, owner, new Date(2026, 6, day, 9, 0, 0));
 
   it("returns the oldest files beyond keepLast, oldest first", () => {
-    const names = [
-      own("20260705-090000"),
-      own("20260701-090000"),
-      own("20260704-090000"),
-      own("20260702-090000"),
-      own("20260703-090000"),
-    ];
-    expect(selectBackupsToDelete(names, "Luka", 3)).toEqual([
-      own("20260701-090000"),
-      own("20260702-090000"),
-    ]);
+    const names = [5, 1, 4, 2, 3].map((day) => file(LUKA, day));
+    expect(selectBackupsToDelete(names, LUKA, 3, file(LUKA, 5))).toEqual([file(LUKA, 1), file(LUKA, 2)]);
   });
 
   it("returns nothing while the folder holds keepLast files or fewer", () => {
-    const names = [own("20260701-090000"), own("20260702-090000")];
-    expect(selectBackupsToDelete(names, "Luka", 2)).toEqual([]);
-    expect(selectBackupsToDelete([], "Luka", 2)).toEqual([]);
+    expect(selectBackupsToDelete([file(LUKA, 1), file(LUKA, 2)], LUKA, 2, file(LUKA, 2))).toEqual([]);
+    expect(selectBackupsToDelete([], LUKA, 2, file(LUKA, 2))).toEqual([]);
   });
 
-  it("never touches anything but this profile's own exact-pattern files", () => {
+  it("leaves the backups of another profile and another computer that carry the same name", () => {
+    const others = [
+      backupOwner(PROFILE, "LAPTOP"),
+      backupOwner("01a29ff6-2681-7000-8826-4f82d9ec428c", "RADNI-STO"),
+    ].flatMap((owner) => [1, 2, 3].map((day) => file(owner, day)));
+    const names = [...others, file(LUKA, 4), file(LUKA, 5), file(LUKA, 6)];
+    expect(selectBackupsToDelete(names, LUKA, 2, file(LUKA, 6))).toEqual([file(LUKA, 4)]);
+  });
+
+  it("leaves what does not say whose it is, and everything that is not a finished backup", () => {
     const names = [
-      own("20260701-090000"),
-      own("20260702-090000"),
-      own("20260703-090000"),
-      // Another profile's backups — a different slug is a different prefix.
-      "nexus-auto-ana-20260101-090000.nexus",
-      // A crashed run's partial: never a plausible archive, never swept.
-      `${own("20260630-090000")}.partial`,
-      // A manual export and arbitrary neighbours in the same folder.
+      // Written before the owner was in the name.
+      "nexus-auto-luka-20260101-090000.nexus",
+      // A crashed run's partial, a manual export, arbitrary neighbours.
+      `${file(LUKA, 1)}.partial`,
       "nexus-export-2026-07-01.nexus",
       "porodica.jpg",
       // Near-misses: a malformed timestamp and a foreign extension.
-      "nexus-auto-luka-2026-07-01.nexus",
-      "nexus-auto-luka-20260629-090000.nexus.zip",
+      `nexus-auto-luka-${LUKA}-2026-07-01.nexus`,
+      `nexus-auto-luka-${LUKA}-20260629-090000.nexus.zip`,
     ];
-    expect(selectBackupsToDelete(names, "Luka", 2)).toEqual([own("20260701-090000")]);
+    expect(selectBackupsToDelete([...names, file(LUKA, 8), file(LUKA, 9)], LUKA, 2, file(LUKA, 9))).toEqual([]);
   });
 
-  it("cannot cross profiles whose slug extends this one — the strict timestamp anchor refuses the remainder", () => {
-    const names = [
-      // Profile "Luka 2"'s file: for profile "Luka" the remainder after its own
-      // prefix is "2-20260701-090000", which is not a bare timestamp.
-      "nexus-auto-luka-2-20260701-090000.nexus",
-      own("20260628-090000"),
-      own("20260629-090000"),
-      own("20260630-090000"),
-    ];
-    expect(selectBackupsToDelete(names, "Luka", 2)).toEqual([own("20260628-090000")]);
-    expect(selectBackupsToDelete(names, "Luka 2", 2)).toEqual([]);
+  it("counts the files a renamed profile wrote under its earlier name", () => {
+    const names = [file(LUKA, 1, "Ana"), file(LUKA, 2, "Žika"), file(LUKA, 3)];
+    expect(selectBackupsToDelete(names, LUKA, 2, file(LUKA, 3))).toEqual([file(LUKA, 1, "Ana")]);
+  });
+
+  it("never returns the file just written, even beside files dated after it", () => {
+    const names = [20, 21, 22].map((day) => file(LUKA, day));
+    expect(selectBackupsToDelete([...names, file(LUKA, 8)], LUKA, 2, file(LUKA, 8))).toEqual([
+      file(LUKA, 20),
+      file(LUKA, 21),
+    ]);
   });
 });
 

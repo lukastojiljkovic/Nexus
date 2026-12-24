@@ -36,11 +36,12 @@ const api: NexusApi = {
   deleteAccount: (accountId) => ipcRenderer.invoke(IpcChannel.authDeleteAccount, { accountId }),
   unlockWithPasscode: (passcode) => ipcRenderer.invoke(IpcChannel.authUnlock, { passcode }),
   openWithoutPasscode: () => ipcRenderer.invoke(IpcChannel.authOpenWithoutPasscode),
-  unlockWithRecovery: (recoveryCode, newPasscode) =>
-    ipcRenderer.invoke(IpcChannel.authRecover, { recoveryCode, newPasscode }),
+  unlockWithRecovery: (recoveryCode, newPasscode, withoutKeychain = false) =>
+    ipcRenderer.invoke(IpcChannel.authRecover, { recoveryCode, newPasscode, withoutKeychain }),
   changePasscode: (currentPasscode, nextPasscode) =>
     ipcRenderer.invoke(IpcChannel.authChangePasscode, { currentPasscode, nextPasscode }),
-  regenerateRecoveryCode: () => ipcRenderer.invoke(IpcChannel.authRegenerateRecovery),
+  regenerateRecoveryCode: (codeLoss) =>
+    ipcRenderer.invoke(IpcChannel.authRegenerateRecovery, { codeLoss }),
   getUnlockPolicy: () => ipcRenderer.invoke(IpcChannel.authUnlockPolicy),
   setUnlockPolicy: (setting, passcode) =>
     ipcRenderer.invoke(IpcChannel.authSetUnlockPolicy, { setting, passcode }),
@@ -775,7 +776,8 @@ const api: NexusApi = {
     ipcRenderer.invoke(IpcChannel.imexRestorePreview, { profileId, passphrase }),
   applyRestore: (profileId, token) =>
     ipcRenderer.invoke(IpcChannel.imexRestoreApply, { profileId, token }),
-  undoRestore: (profileId) => ipcRenderer.invoke(IpcChannel.imexRestoreUndo, { profileId }),
+  undoRestore: (profileId, discardWritten) =>
+    ipcRenderer.invoke(IpcChannel.imexRestoreUndo, { profileId, discardWritten }),
   restoreStatus: (profileId) => ipcRenderer.invoke(IpcChannel.imexRestoreStatus, { profileId }),
   cancelRestore: () => ipcRenderer.invoke(IpcChannel.imexRestoreCancel),
   pickImportArchive: () => ipcRenderer.invoke(IpcChannel.imexImportPick),
@@ -842,16 +844,21 @@ const api: NexusApi = {
     ipcRenderer.invoke(IpcChannel.backupSetPassphrase, { profileId, passphrase }),
   runBackupNow: (profileId) => ipcRenderer.invoke(IpcChannel.backupRunNow, { profileId }),
   privStatus: (profileId) => ipcRenderer.invoke(IpcChannel.privStatus, { profileId }),
-  privSetup: (profileId, credential, usesAccountPasscode, regenerateKit) =>
+  privSetup: (profileId, credential, usesAccountPasscode, regenerateKit, codeLoss) =>
     ipcRenderer.invoke(IpcChannel.privSetup, {
       profileId,
       credential,
       usesAccountPasscode,
       regenerateKit,
+      codeLoss,
     }),
   privUnlock: (profileId, credential) =>
     ipcRenderer.invoke(IpcChannel.privUnlock, { profileId, credential }),
+  privReopen: (profileId, input) =>
+    ipcRenderer.invoke(IpcChannel.privReopen, { profileId, ...input }),
   privLock: () => ipcRenderer.invoke(IpcChannel.privLock),
+  privClipboardCopied: () => ipcRenderer.invoke(IpcChannel.privClipboardCopied),
+  privClipboardKeep: () => ipcRenderer.invoke(IpcChannel.privClipboardKeep),
   privList: (profileId) => ipcRenderer.invoke(IpcChannel.privList, { profileId }),
   privRead: (profileId, id) => ipcRenderer.invoke(IpcChannel.privRead, { profileId, id }),
   privWrite: (profileId, id, envelope) =>
@@ -900,15 +907,17 @@ const api: NexusApi = {
     // re-validated here rather than trusted: anything that is not a positive
     // safe integer is not a request main made, and is dropped.
     const handler = (_event: unknown, payload: unknown): void => {
-      const requestId = (payload as { requestId?: unknown } | null)?.requestId;
+      const request = payload as { requestId?: unknown; closing?: unknown } | null;
+      const requestId = request?.requestId;
       if (typeof requestId === "number" && Number.isSafeInteger(requestId) && requestId >= 1) {
-        listener(requestId);
+        listener(requestId, request?.closing === true);
       }
     };
     ipcRenderer.on(IpcChannel.editorsFlushRequested, handler);
     return () => ipcRenderer.removeListener(IpcChannel.editorsFlushRequested, handler);
   },
-  editorsFlushed: (requestId) => ipcRenderer.invoke(IpcChannel.editorsFlushed, { requestId }),
+  editorsFlushed: (requestId, saving) =>
+    ipcRenderer.invoke(IpcChannel.editorsFlushed, { requestId, saving }),
   // Sync. One-line shims like every other method here: the whole protocol — the
   // derivations, both sign-ins, the step-up, the mint or the recovery unwrap,
   // and the byte-for-byte readback — happens in main, and what crosses this
@@ -971,6 +980,7 @@ const api: NexusApi = {
   packsDownloadResume: (id) => ipcRenderer.invoke(IpcChannel.packsDownloadResume, { id }),
   packsDownloadCancel: (id) => ipcRenderer.invoke(IpcChannel.packsDownloadCancel, { id }),
   openExternal: (url) => ipcRenderer.invoke(IpcChannel.externalOpen, { url }),
+  engineRuntimeMissing: (engine) => ipcRenderer.invoke(IpcChannel.engineRuntimeMissing, { engine }),
   onPacksChanged: (listener) => {
     // Carries a payload, so it is typed at the boundary like `onUpdateChanged`:
     // a hint to draw the new list, not a fact the renderer acts on unchecked.

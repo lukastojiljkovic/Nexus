@@ -20,11 +20,18 @@
  * anyway and the exit goes ahead; the cost of a renderer that never answers is
  * the grace and nothing else. And `request` never rejects, so no caller has to
  * remember that a failed ask must not stop the lock.
+ *
+ * **A recording gets longer, once.** Closing the window ends a running recording
+ * and stores it, and storing hours of sound does not fit an editor's grace. The
+ * renderer then says so (`saving`), and that request alone waits up to
+ * `savingGraceMs`. A renderer that says nothing is still given `graceMs`.
  */
 
 export interface EditorFlush {
-  /** Asks the renderer for what its open editors owe; resolves when it answers, or after the grace. Never rejects. */
-  request(): Promise<void>;
+  /** Asks the renderer for what its open editors owe; resolves when it answers, or after the grace. Never rejects. `closing` says that the window closes next, so a recording has to be ended and saved too. */
+  request(closing?: boolean): Promise<void>;
+  /** The renderer is storing a recording for request `requestId`: that one waits longer. An unknown id is ignored. */
+  saving(requestId: number): void;
   /** The renderer's answer to request `requestId`. An unknown or stale id is ignored. */
   acknowledge(requestId: number): void;
 }
@@ -34,20 +41,21 @@ export interface EditorFlush {
  * there is nobody to ask — no window, or one already destroyed.
  */
 export function createEditorFlush(
-  send: (requestId: number) => boolean,
+  send: (requestId: number, closing: boolean) => boolean,
   graceMs: number,
+  savingGraceMs: number,
 ): EditorFlush {
   let lastId = 0;
-  /** Requests waiting for their answer, each with the way to resolve it. */
-  const pending = new Map<number, () => void>();
+  /** Requests waiting for their answer, each with the way to resolve it and the way to wait longer. */
+  const pending = new Map<number, { done: () => void; saving: () => void }>();
 
   return {
-    request: () =>
+    request: (closing = false) =>
       new Promise<void>((resolve) => {
         const requestId = ++lastId;
         let sent = false;
         try {
-          sent = send(requestId);
+          sent = send(requestId, closing);
         } catch (error) {
           console.error("Nexus: could not ask the window to flush its editors:", error);
         }
@@ -55,18 +63,21 @@ export function createEditorFlush(
           resolve();
           return;
         }
-        const timer = setTimeout(() => {
+        const done = (): void => {
+          clearTimeout(grace);
+          clearTimeout(savingGrace);
           pending.delete(requestId);
           resolve();
-        }, graceMs);
-        pending.set(requestId, () => {
-          clearTimeout(timer);
-          pending.delete(requestId);
-          resolve();
-        });
+        };
+        const grace = setTimeout(done, graceMs);
+        const savingGrace = setTimeout(done, savingGraceMs);
+        pending.set(requestId, { done, saving: () => clearTimeout(grace) });
       }),
+    saving: (requestId) => {
+      pending.get(requestId)?.saving();
+    },
     acknowledge: (requestId) => {
-      pending.get(requestId)?.();
+      pending.get(requestId)?.done();
     },
   };
 }

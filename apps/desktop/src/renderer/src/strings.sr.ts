@@ -256,10 +256,10 @@ export const sr = {
       "Nexus ne otvara nijednu vezu ka internetu. Ništa ne napušta ovaj računar — ni tvoji podaci, ni provera nove verzije.",
     updatesTitle: "Bez mreže + provere ažuriranja",
     updatesBody:
-      "Nexus se javlja samo GitHub-u, i to isključivo da proveri i preuzme novu verziju sebe. Tvoje beleške i podaci ne napuštaju računar; GitHub vidi tvoju IP adresu, kao i svaki sajt.",
+      "Nexus se javlja GitHub-u da proveri i preuzme novu verziju sebe; GitHub vidi tvoju IP adresu, kao i svaki sajt. Tvoje beleške i podaci se nigde ne šalju. Ako u asistentu uključiš pretragu weba, svaki upit koji potvrdiš ide provajderu koji izabereš.",
     downloadsTitle: "Bez mreže + provere ažuriranja + preuzimanja",
     downloadsBody:
-      "Sve što dozvoljava režim „Bez mreže + provere ažuriranja“, i preuzimanja koja pokreneš. Ništa se ne preuzima samo — preuzimanje počinje kad ga pokreneš, i to samo sa adresa ugrađenih u aplikaciju, a ono što stigne proverava se pre nego što Nexus to upotrebi.",
+      "Sve što dozvoljava režim „Bez mreže + provere ažuriranja“, i preuzimanja koja pokreneš. Ništa se ne preuzima samo — preuzimanje počinje kad ga pokreneš, i to samo sa adresa ugrađenih u aplikaciju. Paketi, biblioteke i modeli proveravaju se potpisom ili kontrolnim zbirom, a isečen region mape po veličini.",
     chooseConfirm: "Nastavi",
     chooseHint:
       "Ako zatvoriš prozor bez izbora, Nexus ostaje u režimu „Samo bez mreže“ i pitaće te ponovo pri sledećem pokretanju.",
@@ -329,6 +329,8 @@ export const sr = {
       passcodeToggle: "Zaštiti nalog pristupnim kodom",
       ownerFileNote:
         "Na ovom računaru nema upotrebljivog sistemskog trezora. Nexus će čuvati ključ uređaja za nalog u datoteci koju može da čita samo tvoj korisnički nalog operativnog sistema. To štiti od drugih korisnika, ali ne od programa koji već rade kao ti.",
+      keychainSilentNote:
+        "Keychain ovog puta nije odgovorio Nexusu. Nalog možeš da napraviš i sada: njegov ključ ide u datoteku koju može da čita samo tvoj korisnički nalog, a Nexus ga prebacuje u Keychain čim on odgovori. Ili zatvori Nexus, otvori ga ponovo i izaberi „Always Allow“.",
       noPasscodeNote:
         "Bez pristupnog koda naloga, svako ko može da koristi ovu sesiju operativnog sistema može da otvori nalog. Privatne beleške i dalje traže sopstveni pristupni kod.",
       submit: "Napravi nalog",
@@ -339,6 +341,7 @@ export const sr = {
         "Ovaj kod se prikazuje samo jednom. Zapiši ga i sačuvaj odvojeno od računara — ako ikada zaboraviš pristupni kod, ovo je jedini način da ponovo uđeš u svoje podatke.",
       copy: "Kopiraj",
       copied: "Kopirano",
+      copyFailed: "Kod nije kopiran. Klikni na njega da se označi i kopiraj ga tastaturom, ili ga prepiši.",
       // Gender-neutral by construction: Serbian past participles agree with the
       // speaker, and "Zapisao sam" would address only half the users.
       confirmCheckbox: "Kod je zapisan i sačuvan",
@@ -363,6 +366,7 @@ export const sr = {
       description: "Na ovom računaru postoji više naloga. Svaki ima svoj pristupni kod i svoje podatke.",
       stateLocked: "Zaključan",
       stateRecovery: "Traži Kit za oporavak",
+      stateKeychain: "Keychain nije odgovorio",
       stateNoPasscode: "Bez pristupnog koda naloga",
       rename: "Preimenuj",
       renameFieldLabel: "Novo ime naloga",
@@ -399,12 +403,32 @@ export const sr = {
         "Ovi podaci dolaze sa drugog računara ili Windows naloga, pa pristupni kod odavde ne važi. Otključaj ih Kitom za oporavak izdatim pri pravljenju naloga i postavi novi pristupni kod za ovaj uređaj.",
       codeLabel: "Kod za oporavak",
       codePlaceholder: "Upiši kod za oporavak",
+      /** Where a new code is about to take its place. */
+      presentCodeLabel: "Sadašnji kod za oporavak",
       newPasscodeLabel: "Novi pristupni kod",
       newPasscodePlaceholder: "Najmanje 8 karaktera, slovo i cifra",
       confirmLabel: "Potvrdi novi pristupni kod",
       confirmPlaceholder: "Ponovi novi pristupni kod",
       submit: "Otključaj",
       back: "Nazad na otključavanje",
+    },
+    /** macOS only: the Keychain did not give Nexus the account's key in this run. "Always Allow" and "Nexus Safe Storage" stand as macOS shows them. */
+    keychain: {
+      title: "Keychain nije odgovorio",
+      description:
+        "Nexus čuva ključ ovog naloga u Keychainu na tvom Macu, a macOS mu ovog puta nije dozvolio da ga pročita. Podaci su sačuvani i ništa se nije promenilo.",
+      steps:
+        "Zatvori Nexus i otvori ga ponovo. Kad macOS pita za „Nexus Safe Storage“, upiši lozinku svog Maca i izaberi „Always Allow“.",
+      restart: "Zatvori i otvori ponovo",
+      restartError: "Nexus se nije ponovo pokrenuo. Zatvori ga i otvori ručno.",
+      useKit: "Otvori Kitom za oporavak",
+      kitTitle: "Otvaranje bez Keychaina",
+      kitDescription:
+        "Ovo koristi samo ako Keychain odbija i pošto se Nexus ponovo otvori. Kod iz tvog Kita za oporavak otvara nalog bez njega, a ovde postavljaš novi pristupni kod.",
+      fileNote:
+        "Nexus tada čuva ključ ovog Maca u datoteci koju može da čita samo tvoj korisnički nalog. To štiti od drugih korisnika ovog Maca, ali ne od programa koji već rade kao ti. Kad Keychain ponovo odgovori, Nexus vraća ključ u njega i briše datoteku.",
+      fileConfirm: "Ključ do tada može da stoji u datoteci",
+      back: "Nazad",
     },
     /** AuthErrorReason → Serbian, one sentence each; `generic` is the exhaustive-switch fallback. */
     error: {
@@ -418,6 +442,17 @@ export const sr = {
       passcodeNotSet: "Nalog trenutno nema pristupni kod.",
       otherDevice: "Ovi podaci dolaze sa drugog računara ili Windows naloga — otključaj Kitom za oporavak.",
       corruptKeychain: "Fajl sa ključevima je oštećen i ne može se pročitati.",
+      keychainRefused:
+        "Keychain nije dao Nexusu ključ ovog naloga. Zatvori Nexus, otvori ga ponovo i izaberi „Always Allow“.",
+      /** The four `PrivCodeLoss` reasons, shown as a question. A field for the present code stands below all but the last. */
+      privateLocked:
+        "Novi kod ne bi otvarao privatne beleške koje su sada zaključane. Prvo ih otvori ili ispod unesi sadašnji kod za oporavak. Ako novi kod napraviš bez toga, otvara ih samo njihova lozinka. Ako ih ona ne otvara na ovom računaru, izgubljene su.",
+      privateNeedsCode:
+        "Privatne beleške na ovom računaru otvara samo sadašnji kod za oporavak. Unesi ga ispod, pa će ih otvarati i novi. Ako novi kod napraviš bez njega, ovde više nikada neće moći da se otvore.",
+      privateInSeveralProfiles:
+        "Kod za oporavak otvara privatne beleške u više profila. Unesi ispod sadašnji kod, pa će ih novi otvarati sve. Ako novi kod napraviš bez njega, otvaraće samo one koje su sada otključane. Ostale tada otvara samo njihova lozinka. Ako ih ona ne otvara na ovom računaru, izgubljene su.",
+      privateOtherCode:
+        "Kod je ispravan, ali ne otvara privatne beleške u svim profilima. Prvo otvori ostale, njihovom lozinkom ili ranijim kodom za oporavak. Ako novi kod napraviš sada, otvara ih samo njihova lozinka. Ako ih ona ne otvara na ovom računaru, izgubljene su.",
       generic: "Radnja nije uspela. Pokušaj ponovo.",
     },
     lockAction: "Zaključaj",
@@ -1350,7 +1385,7 @@ export const sr = {
       attach: "Priloži datoteku",
       /** „Pregledaj" (DOC / ADR-064) — the NOTE panel's word, offered only on rows the app can render itself. */
       preview: "Pregledaj",
-      open: "Otvori",
+      open: "Otvori kopiju",
       saveAs: "Sačuvaj kao…",
       remove: "Ukloni prilog",
       /** The per-attachment „⋯“ menu, mirroring `tags.menuLabel`'s shape. */
@@ -1787,7 +1822,7 @@ export const sr = {
     attach: "Priloži datoteku",
     /** „Pregledaj" (DOC / ADR-064) — offered only on rows the app can render itself; the dialog's own copy lives in `attachmentPreview` below. */
     attachmentPreview: "Pregledaj",
-    attachmentOpen: "Otvori",
+    attachmentOpen: "Otvori kopiju",
     attachmentSaveAs: "Sačuvaj kao…",
     attachmentRemove: "Ukloni prilog",
     attachmentMenuLabel: "Radnje nad prilogom",
@@ -1991,7 +2026,7 @@ export const sr = {
       action: "Premesti u Privatno",
       title: "Premeštanje u Privatno",
       warning:
-        "Beleška se šifruje i nestaje iz Beleški, pretrage, izvoza i rezervnih kopija — istorija verzija i veze sa drugim beleškama se brišu.",
+        "Beleška se šifruje i nestaje iz Beleški, pretrage, izvoza i rezervnih kopija — istorija verzija i veze sa drugim beleškama se brišu. Posle premeštanja možda više nećeš moći da opozoveš nedavni uvoz ili vraćanje podataka.",
       /** The two things that deliberately SURVIVE the move, said before the field. */
       keepNote:
         "Kartice za učenje nastale iz beleške ostaju u svom špilu, bez veze sa njom; zadaci napravljeni iz njene liste ostaju u Zadacima.",
@@ -2073,6 +2108,29 @@ export const sr = {
       wrongCredential: "Pogrešna lozinka.",
       wrongPasscode: "Pogrešan pristupni kod.",
       error: "Otključavanje nije uspelo. Pokušaj ponovo.",
+      /** A lock came while the key was being worked out: the panic shortcut or a minimised window. */
+      lockedMeanwhile: "Privatne beleške su zaključane dok su se otvarale. Otvori ih ponovo.",
+      /** Shown with a second field after a refused account passcode: a section that a release before 3.0.1 left on the passcode from before the change. */
+      previousLabel: "Prethodni pristupni kod naloga",
+      previousPlaceholder: "Kod koji je važio pre promene",
+      previousHint:
+        "Ako je pristupni kod naloga menjan, ove beleške možda još otvara prethodni. Upiši i njega ovde, a od tada ih otvara sadašnji.",
+      wrongPreviousPasscode: "Beleške se ne otvaraju tim prethodnim kodom.",
+      /** The way in with the recovery code. */
+      useCode: "Otvori kodom za oporavak",
+      codeTitle: "Otvori privatne beleške kodom za oporavak",
+      codeDescription:
+        "Unesi kod iz svog Kita za oporavak. Isti kod otvara i nalog i ove beleške, i ostaje važeći.",
+      codeDescriptionOtherComputer:
+        "Privatne beleške su još zaključane ključem sa prethodnog računara, pa njihova lozinka ovde ne važi. Unesi kod za oporavak jednom; posle toga ih otvara ono što upišeš ispod.",
+      newPasswordLabel: "Nova lozinka za privatne beleške",
+      noRecoveryCode: "Za ove beleške nije podešen kod za oporavak.",
+      recoveryRecordUnusable:
+        "Ovo je kod za oporavak naloga, ali ne otvara privatne beleške: zaključane su nekim ranijim kodom ili je njihov zapis oštećen. Ako imaš raniji kod za oporavak, probaj njega.",
+      otherComputerNoCode:
+        "Privatne beleške su zaključane ključem sa prethodnog računara, pa njihova lozinka ovde ne važi. Kod za oporavak za njih nije podešen, pa se otvaraju samo u Nexusu na tom računaru.",
+      keychainRefused:
+        "Privatne beleške su još zaključane ključem koji je u Keychainu tvog Maca, a Keychain ovog puta nije odgovorio. Zatvori Nexus, otvori ga ponovo i izaberi „Always Allow“; posle toga se ponovo otvaraju.",
     },
     /** The unlocked section: header, list, search, delete. */
     section: {
@@ -2128,13 +2186,13 @@ export const sr = {
       },
     },
     /**
-     * The best-effort clipboard guard (PRIV-012): copying inside the section
-     * offers a 30-second auto-clear. Honest about its own reach — clearing
-     * needs the app focused at that moment, and another copy elsewhere
-     * replaces the content anyway.
+     * After a copy or a cut inside the section (PRIV-012): main takes that text
+     * off the clipboard after 30 seconds, and leaves anything copied since.
      */
     clipboard: {
-      notice: "Kopirano — klipbord se briše za 30 s ako je Nexus tada u prvom planu.",
+      notice: "Kopirano. Nexus briše ovaj tekst iz klipborda za 30 sekundi.",
+      /** When main could not read the clipboard, so it cannot tell this text from another program's. */
+      noticeStays: "Kopirano, ali Nexus ne može da obriše ovaj tekst iz klipborda. Kad ti tamo više ne treba, kopiraj nešto drugo.",
       cancel: "Zadrži u klipbordu",
       dismiss: "Zatvori",
     },
@@ -2152,12 +2210,13 @@ export const sr = {
     moveOutDialog: {
       title: "Premeštanje u Beleške",
       warning:
-        "Beleška se dešifruje i postaje obična beleška — vidljiva u Beleškama, u pretrazi, u izvozima i rezervnim kopijama.",
+        "Beleška se dešifruje i postaje obična beleška — vidljiva u Beleškama, u pretrazi, u izvozima i rezervnim kopijama. Posle premeštanja možda više nećeš moći da opozoveš nedavni uvoz ili vraćanje podataka.",
       confirmLabel: "Naslov beleške za potvrdu",
       confirmPlaceholder: "Upiši tačan naslov",
       submit: "Premesti",
       cancel: "Otkaži",
       tooLarge: "Beleška je prevelika da bi se premestila odjednom.",
+      fileTooLarge: "Beleška ima prilog veći od 50 MB, a toliko najviše može da nosi beleška van Privatnog. Ostaje privatna.",
       error: "Premeštanje nije uspelo. Ništa nije promenjeno — pokušaj ponovo.",
     },
   },
@@ -2686,7 +2745,7 @@ export const sr = {
     /** The „⋯" menu on a row or a card, mirroring `study.materials.menuLabel`. */
     menuLabel: "Radnje nad datotekom",
     preview: "Pregledaj",
-    open: "Otvori",
+    open: "Otvori kopiju",
     /**
      * The copy-out, spelled exactly as the note, task and subject panels spell
      * it — this page borrows their three write channels, so it must not invent
@@ -2857,7 +2916,7 @@ export const sr = {
       empty: "Nema materijala za ovaj predmet.",
       /** „Pregledaj" (DOC / ADR-064) — the attachment panels' word, offered only on rows the app can render itself. */
       preview: "Pregledaj",
-      open: "Otvori",
+      open: "Otvori kopiju",
       saveAs: "Sačuvaj kao…",
       remove: "Ukloni materijal",
       /** The per-material „⋯“ menu, mirroring `tasks.attachments.menuLabel`. */
@@ -3480,7 +3539,7 @@ export const sr = {
       delete: "Obriši",
       /** The row's „⋯" — everything that can be DONE to an account, behind one control. */
       menuLabel: "Radnje nad računom",
-      deletedNotice: "Račun je obrisan, zajedno sa svojim transakcijama.",
+      deletedNotice: "Račun je obrisan. Njegove transakcije ostaju u knjizi.",
       /** The invitation a profile with no accounts sees — never a sample row. */
       emptyTitle: "Još nema računa",
       emptyDescription:
@@ -5577,6 +5636,12 @@ export const sr = {
     /** The resolve failed, so the cards on screen have no titles to show. Named separately from `saveError`: nothing is at risk here, only unreadable. */
     cardsError: "Kartice nisu učitane, pa im se ne vide naslovi.",
     /**
+     * A paste or a dropped drawing carried an image that is not inside it but
+     * names a file somewhere else (`dropForeignImages`), so the image is not
+     * loaded.
+     */
+    foreignImagesRefused: "Slike koje pokazuju na fajl van ovog računara nisu učitane.",
+    /**
      * „Dodaj karticu"'s picker (CANV slice c) — the profile's beleške, zadaci
      * and događaji, over the search channels the palette already uses.
      *
@@ -5824,7 +5889,7 @@ export const sr = {
       removePasscode: "Ukloni pristupni kod naloga",
       removePasscodeTitle: "Uklanjanje pristupnog koda naloga",
       removePasscodeQuestion:
-        "Nalog će se na ovom uređaju otvarati bez pristupnog koda. Privatne beleške i dalje traže sopstveni pristupni kod.",
+        "Nalog će se na ovom uređaju otvarati bez pristupnog koda. Privatne beleške ostaju zaključane: ako ih otvara pristupni kod naloga, i dalje ih otvara ovaj sadašnji.",
       removePasscodeConfirm: "Ukloni pristupni kod",
       passcodeRemoved: "Pristupni kod naloga je uklonjen.",
       cancel: "Otkaži",
@@ -5832,6 +5897,8 @@ export const sr = {
       recoveryWarning:
         "Pravljenje novog koda odmah poništava stari — ako je stari negde zapisan, prepiši preko njega novi.",
       regenerate: "Napravi novi kod za oporavak",
+      /** Offered only beside the four `PrivCodeLoss` sentences of `auth.error`, here and in the setup of private notes. */
+      regenerateAnyway: "Ipak napravi novi kod",
       autoLockTitle: "Automatsko zaključavanje",
       autoLockHint: "Nexus se sam zaključava posle ovoliko neaktivnosti.",
       /** AUTO_LOCK_MINUTES values as select option labels, keyed by the numeric value as a string. */
@@ -6270,6 +6337,16 @@ export const sr = {
       plaintextConfirmLabel:
         "Razumem da arhiva neće biti šifrovana i da je može otvoriti svako ko dođe do fajla.",
       exportButton: "Izvezi sve podatke…",
+      /** Shown when nothing was written because a restore would refuse the archive (`exportRefusalText`); the ones that end in a colon are followed by a name. */
+      unreadable:
+        "Ništa nije sačuvano: arhiva ne bi mogla da se pročita, pa ni da se vrati. Ranije kopije su ostale netaknute.",
+      unreadableRecord:
+        "Ništa nije sačuvano: arhiva ne bi mogla da se pročita zbog jednog zapisa. Izmeni ga ili obriši, pa ponovi izvoz. Zapis:",
+      unreadableModule:
+        "Ništa nije sačuvano: arhiva ne bi mogla da se pročita zbog podataka jednog modula. Izmeni ih ili obriši, pa ponovi izvoz. Modul:",
+      unreadableTooLarge:
+        "Ništa nije sačuvano: arhiva bi bila veća nego što vraćanje može da otvori. Izaberi manje modula pod „Šta se izvozi“ ili obriši velike fajlove (snimci, muzika, slike i knjige uvek idu u arhivu), pa ponovi izvoz.",
+      unreadableTooLargeModule: "Prevelik je modul:",
       savedPrefix: "Sačuvano:",
       savedEncryptedSuffix: "šifrovano",
       /** "N zapis"/"N zapisa" — Serbian numeral agreement via `dayUnit`. */
@@ -6314,7 +6391,7 @@ export const sr = {
     autoBackup: {
       title: "Automatska rezervna kopija",
       description:
-        "Nexus sam pravi šifrovanu arhivu celog profila u izabranoj fascikli — dnevno ili nedeljno, dok je aplikacija otključana. Propušten termin se nadoknađuje pri prvom sledećem otključavanju.",
+        "Nexus sam pravi šifrovanu arhivu profila u izabranoj fascikli — dnevno ili nedeljno, dok je aplikacija otključana. Propušten termin se nadoknađuje pri prvom sledećem otključavanju. Privatne beleške nisu u njoj: za njihovu kopiju otključaj privatnu sekciju, pa napravi ručni izvoz sa lozinkom.",
       enableLabel: "Uključi automatsku rezervnu kopiju",
       /** Shown while the toggle is disabled — names the two prerequisites instead of leaving a dead checkbox unexplained. */
       enableHint: "Pre uključivanja izaberi fasciklu i postavi lozinku.",
@@ -6354,6 +6431,9 @@ export const sr = {
       runErrors: {
         "folder-unreachable": "fascikla nije dostupna",
         "passphrase-unreadable": "sačuvanu lozinku nije moguće pročitati",
+        "archive-unreadable": "arhiva ne bi mogla da se vrati — ručni izvoz kaže zašto",
+        "files-missing":
+          "nekih priloga nema na ovom uređaju; kopija je sačuvana bez njih, a nijedna starija nije obrisana",
         "write-failed": "pisanje arhive nije uspelo",
         unknown: "nepoznata greška",
       } satisfies Record<string, string>,
@@ -6421,6 +6501,9 @@ export const sr = {
        */
       replaceWarningPrefix: "Sve što je sada u profilu",
       replaceWarningSuffix: "biće obrisano i zamenjeno sadržajem arhive.",
+      /** What a restore empties and no archive fills again: the rows of `unarchived.ts` (`@nexus/db`) a user can miss. */
+      notInArchive:
+        "Nijedna arhiva ne nosi pozajmice iz Biblioteke, karte iz Kulture, raspored recepata po zbirkama u Kuvarici, istoriju čitanja iz Referenci, ni izabrani model asistenta i njegove opcije. Vraćanje briše i njih, a „Opozovi“ ih vraća.",
       /**
        * Row labels of the current-vs-incoming table, keyed by
        * `RestoreModuleCounts`'s own five keys — deliberately NOT
@@ -6472,6 +6555,16 @@ export const sr = {
       corruptBlobsUnitMany: "priloga",
       corruptBlobsSuffix: "sa oštećenim sadržajem — te datoteke neće biti vraćene.",
       /**
+       * The records whose parent the archive does not have (`RestoreSettledGroup`):
+       * one sentence for those that come back on their own, one for those that
+       * cannot. Each opens a list of modules, counts and the user's own names.
+       */
+      settledKept: "Vraćaju se samostalno, jer je ono čemu su pripadali obrisano pre nego što je arhiva napravljena:",
+      settledSkipped: "Ne vraćaju se, jer je ono čemu su pripadali obrisano pre nego što je arhiva napravljena:",
+      settledPrivate: "Privatne beleške",
+      /** The profile's own facts in the same lists, as if they were a module. */
+      profileItself: "Ime, slika i podešavanja profila",
+      /**
        * Privatne beleške u pregledu (ADR-057 §6). The carries line renders as
        * „… (N).“ — the count in parentheses, one form for every count (the
        * export block's own arrangement) — and is shown WHENEVER the archive
@@ -6499,6 +6592,17 @@ export const sr = {
       undoButton: "Opozovi",
       undoDismiss: "Sakrij obaveštenje",
       undoError: "Opoziv nije uspeo. Pokušaj ponovo.",
+      /** Asked before an undo that would also take away what was written since (`UndoWrittenDialog`). */
+      undoWritten: {
+        title: "Opozovi i obriši noviji rad?",
+        question:
+          "Opoziv vraća profil na stanje pre uvoza ili vraćanja podataka. Sve što je ovde navedeno dodato je ili izmenjeno od tada, i bilo bi trajno izgubljeno.",
+        /** Instead of `question`, with no list, when the two states could not be compared. */
+        questionUnknown:
+          "Opoziv vraća profil na stanje pre uvoza ili vraćanja podataka. Nije bilo moguće proveriti šta je od tada dodato ili izmenjeno, a to bi bilo trajno izgubljeno.",
+        keep: "Zadrži",
+        discard: "Opozovi i obriši",
+      },
       /** One sentence per `ArchiveReadErrorCode`: the archive could not be opened at all. */
       unreadable: {
         "not-an-archive": "Ovaj fajl nije Nexus arhiva.",
@@ -6530,6 +6634,8 @@ export const sr = {
         "invalid-ydoc": "Sadržaj beleške u arhivi nije ispravan.",
         "missing-ydoc": "Belešci u arhivi nedostaje sadržaj.",
         "missing-blob": "Prilogu nedostaje datoteka u arhivi — zapis se vraća bez nje.",
+        "foreign-image":
+          "Tabla iz arhive ima sliku koja pokazuje na fajl van ovog računara — tabla se vraća bez nje.",
         // ADR-058: arhiva se vraća samo u profil svoje vrste (lični ↔ poslovni).
         "profile-kind-mismatch":
           "Arhiva pripada drugoj vrsti profila (lični/poslovni) i ne može se vratiti u ovaj profil — izaberi profil iste vrste.",
@@ -7621,8 +7727,9 @@ export const sr = {
      *                  database through SQLCipher (`PRAGMA cipher`/`key`), and
      *                  `main/auth.ts` unwraps that key from the passcode
      *                  (Argon2id → AES-GCM, ADR-018).
-     *  - `noTelemetry` — there is no telemetry or analytics dependency, and no
-     *                  such code, anywhere in the tree.
+     *  - `noTelemetry` — no code of ours collects any, and the one dependency
+     *                  that contains telemetry, ONNX Runtime, is started with
+     *                  its sending switched off (`voice/host.ts`).
      *  - `offline`   — the only socket in the tree is `net.fetch` in
      *                  `main/sync/electronFetch.ts`, which `check:egress` pins
      *                  to that one file, and it is unreachable unless the cloud
@@ -7829,9 +7936,12 @@ export const sr = {
      */
     licences: {
       caption:
-        "Nexus je napravljen i na tuđem radu — na bibliotekama otvorenog koda i na fontovima. Njihove licence traže jedno: da obaveštenje o autorstvu putuje zajedno sa programom. Ovde je, doslovno i u celini.",
+        "Nexus je napravljen i na tuđem radu — na bibliotekama otvorenog koda, na fontovima i na javnim podacima. Njihove licence traže jedno: da obaveštenje o autorstvu putuje zajedno sa programom. Ovde je, doslovno i u celini.",
       packagesTitle: "Biblioteke",
       fontsTitle: "Fontovi",
+      dataTitle: "Podaci",
+      dataCaption:
+        "Zvezde, gradovi, namirnice, mape i jezici u Nexusu potiču iz ovih izvora. Uz svaki piše šta je preuzeto i šta je izmenjeno.",
       /**
        * The one thing about the fonts a user could not check for themselves:
        * they are files in the installer, not a web request that happens to be
@@ -7839,7 +7949,7 @@ export const sr = {
        * lists the fonts is where it gets stated about them.
        */
       fontsCaption:
-        "Fontovi za crtanje isporučuju se u samoj aplikaciji i učitavaju se sa diska — nijedan se ne preuzima sa mreže.",
+        "Fontovi se isporučuju u samoj aplikaciji i učitavaju se sa diska — nijedan se ne preuzima sa mreže.",
       /** Per-row hint on the button that opens one entry's notice; `aria-expanded` carries the state itself. */
       expand: "Prikaži tekst licence",
       collapse: "Sakrij tekst licence",
@@ -7856,7 +7966,7 @@ export const sr = {
       notEstablished:
         "Licenca nije utvrđena ni iz jednog fajla koji se isporučuje. Ispod je sve što sam fajl o sebi navodi.",
       /**
-       * The notices are ~650 KB of text and arrive as their own chunk when this
+       * The notices are ~1.8 MB of text and arrive as their own chunk when this
        * card first mounts (see `LicencesSection`), so there is a moment — short,
        * but real — with nothing to show. Said rather than left blank, because a
        * card that renders its title and then nothing reads as broken.
@@ -8019,6 +8129,17 @@ export const sr = {
   attachmentPreview: {
     close: "Zatvori",
     error: "Pregled priloga nije uspeo. Pokušaj ponovo.",
+  },
+
+  /**
+   * A local engine (translation, the assistant) that cannot start on Windows because
+   * Microsoft's runtime is missing or too old. The package's name is Microsoft's own, so it
+   * is the same in both languages and finds the right entry on Microsoft's page.
+   */
+  engines: {
+    runtimeMissing:
+      "Za ovo je potreban Microsoft Visual C++ Redistributable (x64), koji na ovom računaru nedostaje ili je zastareo: instaliraj ga, pa ponovo pokreni Nexus.",
+    runtimePage: "Otvori Microsoftovu stranicu za preuzimanje",
   },
 
   /**

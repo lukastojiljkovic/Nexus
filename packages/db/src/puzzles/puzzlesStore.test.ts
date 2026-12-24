@@ -1,8 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createBrojPuzzle, createMahjongGame, generateSudoku, TURTLE_SLOTS } from "@nexus/core";
+import {
+  createBrojPuzzle,
+  createMahjongGame,
+  FORTRESS_SLOTS,
+  generateSudoku,
+  mahjongGameFrom,
+  solveMahjong,
+} from "@nexus/core";
 import {
   MAX_PUZZLE_ELAPSED_SECONDS,
   PUZZLE_IDS,
@@ -175,6 +182,7 @@ describe("the puzzles store", () => {
   it("holds a mahjong board to the layout's tile count and to tiles that still pair up", () => {
     const game = createMahjongGame(11);
     const state = {
+      layout: "fortress",
       faces: [...game.faces],
       remaining: [...game.remaining],
       shuffles: 0,
@@ -187,7 +195,7 @@ describe("the puzzles store", () => {
       elapsedSeconds: 30,
     };
     expect(store.saveProgress(save, NOW).state).toEqual(state);
-    expect(TURTLE_SLOTS).toHaveLength(144);
+    expect(FORTRESS_SLOTS).toHaveLength(144);
 
     // One tile lifted out of a pair leaves an odd count in its group, which no
     // arrangement of the faces can clear — the invariant `mahjongShuffle`
@@ -210,6 +218,49 @@ describe("the puzzles store", () => {
     expect(() =>
       store.saveProgress({ ...save, state: { ...state, faces } }, NOW),
     ).toThrow(/is not a mahjong tile/);
+  });
+
+  // The fixture is a save version 3.0.0 wrote: its state names no layout, and its
+  // empty places are positions of the layout that version had. Thirty pairs are gone.
+  it("opens a mahjong game saved on the layout of 3.0.0, with the same tiles left and a way to clear them", () => {
+    const written = readFileSync(
+      new URL("./fixtures/mahjong-save-3.0.0.json", import.meta.url),
+      "utf8",
+    );
+    const old = JSON.parse(written) as { faces: string[]; remaining: boolean[]; shuffles: number };
+    db.raw
+      .prepare(
+        `INSERT INTO puzzles_saves (profile_id, puzzle, variant, seed, state_json, elapsed_seconds, created_at, updated_at)
+         VALUES (?, 'mahjong', 'turtle', 11, ?, 412, ?, ?)`,
+      )
+      .run(profileId, written, NOW, NOW);
+    const left = (state: { faces: readonly string[]; remaining: readonly boolean[] }): string[] =>
+      state.faces.filter((_, index) => state.remaining[index] === true).sort();
+    expect(left(old)).toHaveLength(84);
+
+    const [save] = store.listSaves();
+    expect(save).toMatchObject({ puzzle: "mahjong", variant: "turtle", seed: 11, elapsedSeconds: 412 });
+    const state = save?.state as {
+      layout: string;
+      faces: string[];
+      remaining: boolean[];
+      shuffles: number;
+    };
+    expect(state.layout).toBe("fortress");
+    expect(state.shuffles).toBe(old.shuffles);
+    expect(left(state)).toEqual(left(old));
+    const game = mahjongGameFrom({ slots: FORTRESS_SLOTS, ...state });
+    expect(solveMahjong(game).solved).toBe(true);
+
+    // The page and the assistant read the row separately, so both get one board.
+    expect(store.listSaves()[0]?.state).toEqual(state);
+    // The next save writes the layout down, and from then on nothing is laid out again.
+    const saved = store.saveProgress(
+      { puzzle: "mahjong", variant: "turtle", seed: 11, state, elapsedSeconds: 413 },
+      LATER,
+    );
+    expect(saved.state).toEqual(state);
+    expect(store.listSaves()[0]?.state).toEqual(state);
   });
 
   it("keeps a nonogram's picture through a save and a list, and reads a save without one as before", () => {

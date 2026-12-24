@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   createBrojPuzzle,
   createMahjongGame,
+  MAHJONG_LAYOUT,
   mahjongLegalPairs,
   mahjongRemove,
 } from "@nexus/core";
@@ -115,7 +116,12 @@ function mahjongState(): MahjongStateView {
   const [a, b] = mahjongLegalPairs(game)[0] as readonly [number, number];
   const after = mahjongRemove(game, a, b);
   if (after === null) throw new Error("the engine refused its own legal pair");
-  return { faces: [...after.faces], remaining: [...after.remaining], shuffles: 0 };
+  return {
+    layout: MAHJONG_LAYOUT,
+    faces: [...after.faces],
+    remaining: [...after.remaining],
+    shuffles: 0,
+  };
 }
 
 function brojState(): BrojStateView {
@@ -225,7 +231,7 @@ describe("the puzzles handler surface", () => {
 describe("a game saved and resumed, puzzle by puzzle", () => {
   /**
    * The four boards, each with the grade the store accepts for it: the sudoku at
-   * an easy grade, a five-by-five nonogram, the turtle, and Broj's six numbers.
+   * an easy grade, a five-by-five nonogram, the fortress, and Broj's six numbers.
    */
   const boards = [
     { puzzle: "sudoku", variant: "easy", seed: SUDOKU_SEED, state: sudokuState },

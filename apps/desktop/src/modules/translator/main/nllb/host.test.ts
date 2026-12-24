@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 
 import type { UtilityProcess } from "electron";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createNllbHost, NllbError, type NllbJob } from "./host.js";
 
@@ -31,15 +31,35 @@ class FakeWorker extends EventEmitter {
 
 function harness() {
   const workers: FakeWorker[] = [];
-  const host = createNllbHost("worker.js", () => {
+  // Two values and never the whole environment: a failing assertion prints what it compares.
+  const started: unknown[] = [];
+  const host = createNllbHost("worker.js", (_modulePath, _args, { env }) => {
     const worker = new FakeWorker();
     workers.push(worker);
+    started.push([env["ORT_DISABLE_TELEMETRY"], env["NEXUS_TEST_INHERITED"]]);
     return worker as unknown as UtilityProcess;
   });
-  return { host, workers };
+  return { host, workers, started };
 }
 
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 describe("the translator worker's host", () => {
+  it("starts every worker with ONNX Runtime's telemetry off, and the rest of the environment inherited", () => {
+    vi.stubEnv("NEXUS_TEST_INHERITED", "kept");
+    const { host, workers, started } = harness();
+    void host.load({ directory: JOB.directory }).catch(() => undefined);
+    workers[0]!.emit("exit", 1);
+    void host.load({ directory: JOB.directory }).catch(() => undefined);
+
+    expect(started).toEqual([
+      ["1", "kept"],
+      ["1", "kept"],
+    ]);
+  });
+
   it("hands each sentence over as it arrives, then resolves, and ignores what is not a reply", async () => {
     const { host, workers } = harness();
     const seen: [number, string][] = [];

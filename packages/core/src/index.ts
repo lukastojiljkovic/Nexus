@@ -176,6 +176,7 @@ export {
   CANVAS_SCENE_TYPE,
   MAX_CANVAS_SCENE_LENGTH,
   emptyCanvasScene,
+  foreignCanvasFiles,
   parseCanvasScene,
   serializeCanvasScene,
   validateCanvasScene,
@@ -610,6 +611,7 @@ export type {
   CsvFinanceTranslation,
 } from "./imex/csvFinance.js";
 
+export { cleanFileName, fileNameForType } from "./files/fileName.js";
 export {
   extensionForMime,
   isInlineImageMime,
@@ -720,7 +722,14 @@ export type {
   ProfileData,
 } from "./imex/exportArchive.js";
 
-export { INTERCHANGE_SCHEMA_VERSION, parseImportArchive } from "./imex/importArchive.js";
+export {
+  INTERCHANGE_SCHEMA_VERSION,
+  archiveModuleOf,
+  archiveRecordName,
+  parseImportArchive,
+  recordName,
+  settleProfileReferences,
+} from "./imex/importArchive.js";
 export type {
   ArchiveRecordType,
   ImportArchiveInput,
@@ -731,6 +740,7 @@ export type {
   ImportMode,
   ImportProblem,
   ImportProblemCode,
+  SettledRow,
 } from "./imex/importArchive.js";
 
 export {
@@ -2740,11 +2750,12 @@ export type {
 } from "./games/nonogram/nonogram.js";
 
 export {
+  FORTRESS,
+  FORTRESS_LAYER_COUNTS,
+  FORTRESS_SLOTS,
   MAHJONG_FACES,
+  MAHJONG_LAYOUT,
   MAHJONG_SOLVER_NODE_BUDGET,
-  TURTLE,
-  TURTLE_LAYER_COUNTS,
-  TURTLE_SLOTS,
   createMahjongDeal,
   createMahjongGame,
   isMahjongFree,
@@ -2759,6 +2770,7 @@ export {
   mahjongShuffle,
   mahjongUndo,
   mahjongWon,
+  relayMahjong,
   solveMahjong,
 } from "./games/mahjong/mahjong.js";
 export type {

@@ -25,7 +25,6 @@ import {
   NOTE_ATTACHMENT_MAX_BYTES,
   NOTE_CARDS_MAX_COUNT,
   NOTE_LINKS_MAX_COUNT,
-  NOTE_UPDATE_MAX_BYTES,
   type Deck,
   type NoteAttachment,
   type NoteCardSpec,
@@ -38,6 +37,13 @@ import { attachmentPreviewKind, type AttachmentPreviewKind } from "./attachmentP
 import { Callout } from "./noteCallout.js";
 import { collator, numberFormat } from "./intl.js";
 import { createNoteFindExtension, NoteFindBar } from "./noteFindBar.js";
+import {
+  carryNoteChange,
+  NoteChanges,
+  OversizeUpdateError,
+  sendNoteChange,
+  type NoteChange,
+} from "./noteChanges.js";
 import { countEditorCards, NoteFlashcard } from "./noteFlashcard.js";
 import { NoteLink, NoteLinkProvider } from "./noteLink.js";
 import { createNoteLinkExtension, NoteLinkMenu, type NoteLinkRenderState } from "./noteLinkMenu.js";
@@ -72,37 +78,9 @@ import { reportUnsavedExit } from "./unsavedExits.js";
 /** Debounce after the last keystroke before a batch of updates is sent. */
 const FLUSH_DEBOUNCE_MS = 800;
 
-/** A single collected update that alone exceeds the wire cap (e.g. a giant paste). */
-class OversizeUpdateError extends Error {}
-
-/** What a write owes: the updates, and the title they leave the note with. */
-interface OwedNote {
-  readonly updates: readonly Uint8Array[];
+/** What a write owes: the change, and the title it leaves the note with. */
+interface OwedNote extends NoteChange {
   readonly title: string;
-}
-
-/**
- * Persists a batch of Yjs updates. The batch is merged into one blob when it
- * fits the wire cap; otherwise the individual updates are sent in order. A lone
- * update that still exceeds the cap cannot be persisted — surfaced honestly
- * rather than dropped. Yjs updates are idempotent, so a retry that re-sends an
- * already-stored update never corrupts the document.
- */
-async function sendBatch(
-  profileId: string,
-  noteId: string,
-  batch: readonly Uint8Array[],
-  title: string,
-): Promise<void> {
-  const merged = Y.mergeUpdates([...batch]);
-  if (merged.byteLength <= NOTE_UPDATE_MAX_BYTES) {
-    await window.nexus.appendNoteUpdate(profileId, noteId, merged, title);
-    return;
-  }
-  for (const update of batch) {
-    if (update.byteLength > NOTE_UPDATE_MAX_BYTES) throw new OversizeUpdateError();
-    await window.nexus.appendNoteUpdate(profileId, noteId, update, title);
-  }
 }
 
 /**
@@ -151,15 +129,18 @@ function deriveTitle(doc: Y.Doc | null): string {
 async function resendOwed(
   profileId: string,
   noteId: string,
-  updates: readonly Uint8Array[],
+  owed: OwedNote,
 ): Promise<void> {
   const stored = await window.nexus.loadNote(profileId, noteId);
   const doc = new Y.Doc();
   try {
     if (stored.snapshot !== null) Y.applyUpdate(doc, stored.snapshot);
     for (const update of stored.updates) Y.applyUpdate(doc, update);
-    for (const update of updates) Y.applyUpdate(doc, update);
-    await sendBatch(profileId, noteId, updates, deriveTitle(doc));
+    for (const update of owed.updates) Y.applyUpdate(doc, update);
+    const title = deriveTitle(doc);
+    await sendNoteChange(owed, (update) =>
+      window.nexus.appendNoteUpdate(profileId, noteId, update, title),
+    );
   } finally {
     doc.destroy();
   }
@@ -303,7 +284,6 @@ export function NoteEditor({
   // below for the refresh-on-edit-entry policy.
   const [templates, setTemplates] = useState<TemplateEntry[]>([]);
 
-  const pendingRef = useRef<Uint8Array[]>([]);
   const timerRef = useRef<number | null>(null);
   /**
    * Whether this editor is still on screen. A write that fails after it is not
@@ -319,13 +299,11 @@ export function NoteEditor({
   const [writes] = useState(
     () =>
       new OwedWrites<OwedNote>({
-        carry: (failed, next) => ({
-          updates: [...failed.updates, ...next.updates],
-          title: next.title,
-        }),
+        carry: carryNoteChange,
         onFailed: (owed, error) => failedRef.current(owed, error),
       }),
   );
+  const [changes] = useState(() => new NoteChanges());
   const docRef = useRef<Y.Doc | null>(null);
   const flushRef = useRef<() => Promise<void>>(() => Promise.resolve());
   const editorRef = useRef<Editor | null>(null);
@@ -638,7 +616,7 @@ export function NoteEditor({
           tooLarge ? strings.app.unsavedExit.noteTooLarge : strings.app.unsavedExit.note,
           { title: owed.title === "" ? strings.notes.untitled : owed.title },
         ),
-        retry: tooLarge ? null : () => resendOwed(profileId, noteId, owed.updates),
+        retry: tooLarge ? null : () => resendOwed(profileId, noteId, owed),
       });
     },
     [profileId, noteId],
@@ -650,11 +628,10 @@ export function NoteEditor({
 
   const flush = useCallback((): Promise<void> => {
     const liveDoc = docRef.current;
-    if (liveDoc === null || (pendingRef.current.length === 0 && !writes.owesFailure)) {
+    if (liveDoc === null || (changes.empty && !writes.owesFailure)) {
       return writes.settled();
     }
-    const updates = pendingRef.current;
-    pendingRef.current = [];
+    const change = changes.take(liveDoc);
     // Everything the write reports — the title, the outbound link ids AND the
     // generated card set — is taken here, with the batch, while the doc is
     // alive: the cleanup flush on unmount destroys it on the next line, and a
@@ -668,8 +645,11 @@ export function NoteEditor({
     // Edits made while a write is out each scheduled a flush of their own, and
     // it now queues behind that write instead of returning. A failure is
     // carried onto the next write by `OwedWrites`, so nothing is put back here.
-    return writes.send({ updates, title }, async (owed) => {
-      await sendBatch(profileId, noteId, owed.updates, owed.title);
+    return writes.send({ ...change, title }, async (owed) => {
+      await sendNoteChange(owed, (update) =>
+        window.nexus.appendNoteUpdate(profileId, noteId, update, owed.title),
+      );
+      changes.landed(owed);
       if (openRef.current) {
         setSaveError(null);
         setSavedAt(new Date().toISOString());
@@ -706,7 +686,7 @@ export function NoteEditor({
         }
       }
     });
-  }, [profileId, noteId, writes, loadMeta]);
+  }, [profileId, noteId, changes, writes, loadMeta]);
 
   useEffect(() => {
     flushRef.current = flush;
@@ -729,7 +709,6 @@ export function NoteEditor({
     setDoc(null);
     setLoadFailed(false);
     setSaveError(null);
-    pendingRef.current = [];
     lastSentLinksRef.current = null;
     lastSentCardsRef.current = null;
 
@@ -741,7 +720,7 @@ export function NoteEditor({
         if (payload.snapshot !== null) Y.applyUpdate(next, payload.snapshot);
         for (const update of payload.updates) Y.applyUpdate(next, update);
         handler = (update: Uint8Array) => {
-          pendingRef.current.push(update);
+          changes.add(update);
           scheduleFlush();
         };
         next.on("update", handler);
@@ -771,7 +750,7 @@ export function NoteEditor({
       if (created !== null) created.destroy();
       if (docRef.current === created) docRef.current = null;
     };
-  }, [profileId, noteId, scheduleFlush]);
+  }, [profileId, noteId, scheduleFlush, changes]);
 
   if (loadFailed) {
     return (

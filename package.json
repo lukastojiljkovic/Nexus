@@ -45,7 +45,7 @@
     "check:risk": "node scripts/check-risk.mjs",
     "check:pro-math": "node scripts/check-pro-math.mjs",
     "check:pro-flags": "node scripts/check-pro-flags.mjs",
-    "check:licences": "node apps/desktop/scripts/generate-licences.mjs --check",
+    "check:licences": "node apps/desktop/scripts/generate-licences.mjs --check && node scripts/check-notices.mjs",
     "check:unpack": "node scripts/check-unpack.mjs",
     "check:rls": "node supabase/scripts/check-rls-wall.mjs",
     "check:migrations": "node scripts/check-migrations.mjs",

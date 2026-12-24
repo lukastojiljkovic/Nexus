@@ -9,8 +9,8 @@ keywords: [network, mode, offline, update, github, download]
 The three modes:
 
 1. "Offline only" — Nexus opens no connection to the internet. Nothing leaves this computer.
-2. "Offline + update checks" — Nexus contacts GitHub only, and only to check for and download a new version of itself. Your notes and data never leave this computer.
-3. "Offline + update checks + downloads" — everything the previous mode allows, plus downloads you start yourself, only from the addresses built into the app.
+2. "Offline + update checks" — Nexus contacts GitHub to check for and download a new version of itself. Your notes and data are not sent anywhere. If you turn on the assistant's web search, each query you confirm goes to the provider you chose.
+3. "Offline + update checks + downloads" — everything the previous mode allows, plus downloads you start yourself, only from the addresses built into the app. Packs, libraries and models are checked against a signature or a checksum; a cut map region is checked by size.
 
 How to change it and what follows:
 

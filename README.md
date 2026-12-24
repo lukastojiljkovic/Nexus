@@ -16,9 +16,13 @@ Nexus is a desktop application that keeps your tasks, calendar, notes, documents
 | `Nexus-Setup-<version>.exe` | Windows 10 or 11, x64 — per-user NSIS installer |
 | `Nexus-<version>-x86_64.AppImage` | Linux x64 with glibc — mark it executable and run it |
 | `nexus-<version>-linux-x64.tar.gz` | Linux x64 — the payload the Gentoo ebuild installs |
-| `Nexus-<version>-arm64.dmg` | macOS on Apple silicon — unsigned, so open it the first time with right-click → Open |
+| `Nexus-<version>-arm64.dmg` | macOS 13 or newer on Apple silicon (M1 or newer; there is no Intel version) |
 
-Every release also carries `SHA256SUMS.txt` with its Ed25519 signature `SHA256SUMS.txt.sig`, a CycloneDX SBOM, the rendered `THIRD-PARTY-NOTICES.md`, and build-provenance attestations. On Linux the app uses the Secret Service when one is available and falls back to an owner-only local guard when it is not. Code signing is paused for now, so SmartScreen warns on first run; the source is all here for anyone who wants to check what the installer does, and the attestations tie each file to the commit and workflow that built it. The macOS build is unsigned and has no update path yet: a new version is installed by downloading the next `.dmg`.
+**The first start on a Mac.** Nexus has no Apple Developer ID, so macOS stops it once. Drag it into Applications, open it and close the message with **Done**. Then open System Settings → Privacy & Security, scroll to Security, choose **Open Anyway** next to Nexus and confirm with your Mac's password. After every update macOS also asks once whether Nexus may use its own keychain entry, “Nexus Safe Storage”: enter your Mac's password and choose **Always Allow**.
+
+Every release also carries `SHA256SUMS.txt` with its Ed25519 signature `SHA256SUMS.txt.sig`, a CycloneDX SBOM, the rendered `THIRD-PARTY-NOTICES.md`, and build-provenance attestations. On Linux the app uses the Secret Service when one is available and falls back to an owner-only local guard when it is not. Code signing is paused for now, so SmartScreen warns on first run; the source is all here for anyone who wants to check what the installer does, and the attestations tie each file to the commit and workflow that built it. The macOS build has no update path yet: a new version is installed by downloading the next `.dmg`.
+
+On Windows, the translator and the assistant need [Microsoft Visual C++ Redistributable (x64)](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist), which Nexus does not include: without it, or with an old version, they do not start, and the app says so.
 
 ## What it does
 
@@ -40,9 +44,9 @@ Public content arrives as **content packs**: signed folders, each with its own l
 ## Privacy and security, briefly
 
 - **Local by default.** Your data is one encrypted SQLite database on your own device. The local path cannot reach the network, and that is enforced in CI rather than promised in copy.
-- **Offline is the default, and every connection is opt-in.** On first start Nexus asks whether it may use the network at all: **Offline only** makes no network call of any kind; **Offline + update checks** contacts GitHub for one purpose — checking for and downloading a new version of Nexus itself; **Downloads** adds the content you choose to fetch — content packs, map regions, Kiwix libraries and models from Hugging Face — each from a short, compiled-in list of hosts. Your notes and data never leave the computer. Updates and content packs are verified against a key compiled into the app. Change the mode any time in **Settings → Privacy → Network and updates**.
+- **Offline is the default, and every connection is opt-in.** On first start Nexus asks whether it may use the network at all: **Offline only** makes no network call of any kind; **Offline + update checks** contacts GitHub for one purpose — checking for and downloading a new version of Nexus itself; **Downloads** adds the content you choose to fetch — content packs, map regions, Kiwix libraries and models from Hugging Face — each from a short, compiled-in list of hosts. Your notes and data are not sent anywhere; if you turn on the assistant's web search, which needs one of the last two modes, each query you confirm goes to the provider you chose. Updates and content packs are verified against a key compiled into the app, libraries and models against a checksum, and a cut map region by its size. Change the mode any time in **Settings → Privacy → Network and updates**.
 - **No telemetry, no analytics, no crash reporting.**
-- **No online account, no server, nothing leaves the device.** The local account may use a passcode or explicit device-convenience mode; Private notes always keep their own credential. To move to another computer, export everything into one archive, protected with a password if you like, and import it there.
+- **No online account and no server.** The local account may use a passcode or explicit device-convenience mode; Private notes always keep their own credential. To move to another computer, export everything into one archive, protected with a password if you like, and import it there.
 
 Read [PRIVACY.md](PRIVACY.md) for exactly what is stored where, and
 [SECURITY.md](SECURITY.md) to report a vulnerability privately.
@@ -55,7 +59,7 @@ The repository holds the full working record, and a reader can follow it end to 
 - **Specification and PRDs** — [docs/SPECIFICATION.md](docs/SPECIFICATION.md) and [docs/prd/](docs/prd/): 37 numbered requirements documents plus a glossary; `prd/00-overview.md` is the module registry.
 - **Architecture and the ADR index** — [docs/architecture/overview.md](docs/architecture/overview.md), with [one table for every decision and its status](docs/architecture/adr/README.md).
 - **The engineering journal** — [docs/log/README.md](docs/log/README.md): four months of entries, kept by month, recording why each decision was made.
-- **The defect ledger and the gates** — [docs/defect-classes.md](docs/defect-classes.md): 149 recurring failure shapes, and the 30 `check:` scripts that enforce the ones a static check can answer.
+- **The defect ledger and the gates** — [docs/defect-classes.md](docs/defect-classes.md): 153 recurring failure shapes, and the 30 `check:` scripts that enforce the ones a static check can answer.
 - **The security baseline** — [docs/security/baseline.md](docs/security/baseline.md): the binding `SEC-*` rules.
 - **Threat models and signed deviations** — [docs/security/threat-models/](docs/security/threat-models/) and [docs/deviations.md](docs/deviations.md).
 - **The design direction** — [docs/design/direction-brief.md](docs/design/direction-brief.md); the direction that won is now the token set in `packages/tokens`.
@@ -75,10 +79,14 @@ request. Participation is covered by
 
 Apache License 2.0. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
 
-Third-party notices are generated from the shipped dependency tree, never
-written by hand: they are shown inside the application under **Settings →
+Third-party notices are generated from the shipped dependency tree and from
+[`third-party.json`](apps/desktop/build/licences/third-party.json), which records
+what a package cannot say about itself: the parts inside native libraries, the
+fonts and the data tables. They are shown inside the application under **Settings →
 Licences**, attached to each release as `THIRD-PARTY-NOTICES.md`, and regenerated
-with `pnpm --filter @nexus/desktop licences`.
+with `pnpm --filter @nexus/desktop licences`. The source code of libvips, of the
+LGPL and MPL libraries built into it, of the AppImage's start program and of the
+Windows installer's LGPL plug-ins is attached to each release too.
 
 ---
 

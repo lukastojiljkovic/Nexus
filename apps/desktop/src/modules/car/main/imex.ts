@@ -1,4 +1,5 @@
 import {
+  assertCarExport,
   DEFAULT_DUE_SOON_DAYS,
   DEFAULT_DUE_SOON_DISTANCE,
   MAX_DUE_SOON_DAYS,
@@ -23,12 +24,12 @@ import {
  * field is the module's ONE preference, which is not content and therefore not
  * part of that value: `CarSettings` says why, and `apply` says where it lands.
  *
- * **Why `version` is checked and the rows are not, here.** `importData` hands
- * the whole value to `CarStore.importData`, which validates EVERY row -- ids,
- * enums, every number, every date, every reference between rows, and the one
- * rule a single row cannot state -- before it writes anything, inside the host's
- * one restore transaction. Re-checking a row here would be a second definition
- * of what a car archive is, and the two would drift. What this half owns is what
+ * **Why the rows are checked by the store, here.** `parse` runs at the preview,
+ * before the user confirms a restore that replaces the profile, so everything
+ * that can be refused has to be refused by it. `assertCarExport` is the store's
+ * own reading of the value -- ids, enums, every number, every date, every
+ * reference between rows, and the one rule a single row cannot state -- so there
+ * is no second definition of what a car archive is. What this half owns is what
  * the store cannot see: the payload's own shape, its version, and the preference
  * that rides beside the content.
  */
@@ -105,6 +106,7 @@ export function parseCarExportPayload(value: unknown): CarExportPayload {
       throw new Error(`Car data: "${field}" must be an array.`);
     }
   }
+  assertCarExport(record);
   const settings = asRecord(record.settings, "settings");
   const dueSoonDays = asThreshold(
     settings.dueSoonDays,

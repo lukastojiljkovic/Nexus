@@ -1,32 +1,29 @@
 /**
- * Mahjong solitaire — the traditional 144-tile set, the traditional turtle
- * layout, deals that are solvable because they were built backwards, the
- * free-tile rule, and the solver that checks all of it from the outside.
+ * Mahjong solitaire — the traditional 144-tile set, the fortress layout, deals
+ * that are solvable because they were built backwards, the free-tile rule, and
+ * the solver that checks all of it from the outside.
  *
- * **The tiles and the layout are data, and both are cited.** The set is the
- * standard 144 mahjong tiles — three suits of nine ranks in four copies (108),
- * four winds in four copies (16), three dragons in four copies (12), four
- * flowers (4) and four seasons (4) — the composition described in Wikipedia's
- * "Mahjong tiles" and "Mahjong solitaire" articles, where the flowers and the
- * seasons are one of each and match WITHIN their group rather than by face. The
- * turtle is the layout Wikipedia's article calls "the turtle" and calls the
- * default; `TURTLE_ROWS` below is that layout, transcribed from KMahjongg's
- * `layouts/default.layout` (the KDE game, GPL-2.0-or-later) and kept as rows of
- * coordinates rather than 144 pairs so a reader can check it against the picture.
+ * **The tiles and the layout are data.** The set is the standard 144 mahjong
+ * tiles — three suits of nine ranks in four copies (108), four winds in four
+ * copies (16), three dragons in four copies (12), four flowers (4) and four
+ * seasons (4) — the composition described in Wikipedia's "Mahjong tiles" and
+ * "Mahjong solitaire" articles, where the flowers and the seasons are one of
+ * each and match WITHIN their group rather than by face. The game fixes no
+ * layout, and the fortress was drawn for this one: a wall all round, a tower on
+ * each corner, and a keep in the courtyard. `FORTRESS_ROWS` below holds it as
+ * rows of coordinates rather than 144 places so a reader can draw it from them.
  *
  * **Coordinates are quarter tiles and a tile is two of them.** A tile at
  * `(x, y, z)` occupies quarters `x..x+1` across and `y..y+1` down, so two tiles
  * in the same layer that overlap one quarter are half a tile apart, and a tile
  * one layer up at `x ± 1, y ± 1` rests across four of them. The layer counts the
- * layout must come to are 87, 36, 16, 4 and 1 — 144 — and the test asserts them,
- * which is what proves the transcription rather than trusting it.
+ * layout must come to are 96, 32, 12 and 4 — 144 — and the test asserts them.
  *
- * **The free-tile rule is KMahjongg's `GameScene::isSelectable`.** A tile may be
- * taken when nothing in the layer above sits within one quarter of it in BOTH
- * axes (a three-by-three neighbourhood, which is the four tiles it can rest on
- * plus the diagonals), and it has an open left or right side: no tile of its own
- * layer two quarters away with any vertical overlap. Left or right, not both,
- * which is the "open or exposed" rule the game is played by.
+ * **The free-tile rule is the game's.** A tile may be taken when nothing in the
+ * layer above rests on any part of it, which is a tile within one quarter of it
+ * in BOTH axes, and it has an open left or right side: no tile of its own layer
+ * two quarters away with any vertical overlap. Left or right, not both, which is
+ * the "open or exposed" rule the game is played by.
  *
  * **Deals are built backwards, and that is the whole trick.** A removal order is
  * searched over the LAYOUT alone — two free slots at a time, no faces involved
@@ -54,48 +51,57 @@ export interface MahjongSlot {
 }
 
 /**
- * The turtle, one entry per row of tiles: `[layer, y, first x, last x]`, with the
- * tiles of a row two quarters apart. Five layers, 87 + 36 + 16 + 4 + 1 = 144
- * tiles, and the middle row of the base layer carries the head at x=1 and the
- * two-tile tail at x=27 and x=29 that give the turtle its shape.
+ * The fortress, one entry per run of tiles: `[layer, y, first x, last x]`, with
+ * the tiles of a run two quarters apart. Four layers, 96 + 32 + 12 + 4 = 144
+ * tiles, the same from the left as from the right and from above as from below.
  */
-const TURTLE_ROWS: readonly (readonly [number, number, number, number])[] = [
-  // The base layer: a wide slab, with the head and tail on its middle row.
-  [0, 0, 3, 25],
-  [0, 2, 7, 21],
-  [0, 4, 5, 23],
-  [0, 6, 3, 25],
-  [0, 7, 1, 1],
-  [0, 7, 27, 29],
-  [0, 8, 3, 25],
-  [0, 10, 5, 23],
-  [0, 12, 7, 21],
-  [0, 14, 3, 25],
-  // Four stepped layers above it.
-  [1, 2, 9, 19],
-  [1, 4, 9, 19],
-  [1, 6, 9, 19],
-  [1, 8, 9, 19],
-  [1, 10, 9, 19],
-  [1, 12, 9, 19],
-  [2, 4, 11, 17],
-  [2, 6, 11, 17],
-  [2, 8, 11, 17],
-  [2, 10, 11, 17],
-  [3, 6, 13, 15],
-  [3, 8, 13, 15],
-  [4, 7, 14, 14],
+const FORTRESS_ROWS: readonly (readonly [number, number, number, number])[] = [
+  // The wall: two rows along the top and the bottom, three tiles deep at the sides.
+  [0, 0, 0, 26],
+  [0, 2, 0, 26],
+  ...[4, 6, 8, 10].flatMap((y): [number, number, number, number][] => [
+    [0, y, 0, 4],
+    // The foot of the keep, with the courtyard on either side of it.
+    [0, y, 10, 16],
+    [0, y, 22, 26],
+  ]),
+  [0, 12, 0, 26],
+  [0, 14, 0, 26],
+  // The towers on the corners and the keep's first storey.
+  ...[0, 2, 12, 14].flatMap((y): [number, number, number, number][] => [
+    [1, y, 0, 2],
+    [1, y, 24, 26],
+  ]),
+  ...[4, 6, 8, 10].map((y): [number, number, number, number] => [1, y, 10, 16]),
+  // A roof across the four tiles of each tower, and the keep's second storey.
+  [2, 1, 1, 1],
+  [2, 1, 25, 25],
+  ...[4, 6, 8, 10].map((y): [number, number, number, number] => [2, y, 12, 14]),
+  [2, 13, 1, 1],
+  [2, 13, 25, 25],
+  // The top of the keep.
+  [3, 6, 12, 14],
+  [3, 8, 12, 14],
 ];
 
-/** The tiles of the turtle, in layer then row order. */
-export const TURTLE_SLOTS: readonly MahjongSlot[] = TURTLE_ROWS.flatMap(([z, y, first, last]) => {
-  const row: MahjongSlot[] = [];
-  for (let x = first; x <= last; x += 2) row.push({ x, y, z });
-  return row;
-});
+/** The tiles of the fortress, in layer then row order. */
+export const FORTRESS_SLOTS: readonly MahjongSlot[] = FORTRESS_ROWS.flatMap(
+  ([z, y, first, last]) => {
+    const row: MahjongSlot[] = [];
+    for (let x = first; x <= last; x += 2) row.push({ x, y, z });
+    return row;
+  },
+);
 
-/** How many tiles each layer of the turtle must hold. 87 + 36 + 16 + 4 + 1 = 144. */
-export const TURTLE_LAYER_COUNTS: readonly number[] = [87, 36, 16, 4, 1];
+/** How many tiles each layer of the fortress must hold. 96 + 32 + 12 + 4 = 144. */
+export const FORTRESS_LAYER_COUNTS: readonly number[] = [96, 32, 12, 4];
+
+/**
+ * The name a saved board carries for its layout. A save's faces and flags are
+ * stored by slot index, so they only mean something beside the layout they were
+ * written on; `relayMahjong` is for a save that names another one, or none.
+ */
+export const MAHJONG_LAYOUT = "fortress";
 
 /** The three-by-three-above and two-to-the-side lookups a free-tile question needs. */
 export interface MahjongNeighbourhood {
@@ -139,8 +145,8 @@ export function mahjongBoard(slots: readonly MahjongSlot[]): MahjongBoard {
   return { slots, neighbours: { above, left, right } };
 }
 
-/** The turtle as the engine uses it. */
-export const TURTLE: MahjongBoard = mahjongBoard(TURTLE_SLOTS);
+/** The fortress as the engine uses it. */
+export const FORTRESS: MahjongBoard = mahjongBoard(FORTRESS_SLOTS);
 
 /**
  * Whether a tile may be taken: nothing resting on it, and one of its sides open.
@@ -223,13 +229,13 @@ export function mahjongFacesMatch(left: string, right: string): boolean {
 }
 
 /**
- * The fifty faces paired the way a deal needs them: two copies of each suit,
- * wind and dragon rank, and two pairs drawn from the flowers and two from the
- * seasons. Seventy-two pairs, which is the 144 tiles taken two at a time.
+ * Faces paired the way a deal needs them, group by group. The whole set gives two
+ * pairs of each suit, wind and dragon rank, two of the flowers and two of the
+ * seasons: seventy-two, which is the 144 tiles taken two at a time.
  */
-function facePairs(): [string, string][] {
+function facePairs(faces: readonly string[], caller: string): [string, string][] {
   const byGroup = new Map<string, string[]>();
-  for (const face of MAHJONG_FACES) {
+  for (const face of faces) {
     const group = mahjongGroupOf(face);
     const held = byGroup.get(group);
     if (held) held.push(face);
@@ -237,6 +243,9 @@ function facePairs(): [string, string][] {
   }
   const pairs: [string, string][] = [];
   for (const group of byGroup.values()) {
+    if (group.length % 2 !== 0) {
+      throw new RangeError(`${caller}: the faces left do not pair up`);
+    }
     for (let index = 0; index + 1 < group.length; index += 2) {
       pairs.push([group[index] as string, group[index + 1] as string]);
     }
@@ -407,10 +416,10 @@ function removalOrder(board: MahjongBoard, budget: number): readonly (readonly [
 }
 
 /**
- * A solvable deal: a removal order for the turtle, then the faces handed out in
+ * A solvable deal: a removal order for the fortress, then the faces handed out in
  * that order. Deterministic for a seed.
  */
-export function createMahjongDeal(seed: number, board: MahjongBoard = TURTLE): MahjongDeal {
+export function createMahjongDeal(seed: number, board: MahjongBoard = FORTRESS): MahjongDeal {
   const random = createSeededRandom(seed);
   const { faces, witness } = dealFrom(board, random);
   return { faces, witness, seed };
@@ -422,7 +431,7 @@ function dealFrom(
   random: SeededRandom,
 ): { faces: string[]; witness: readonly (readonly [number, number])[] } {
   const witness = removalOrder(board, MAHJONG_CONSTRUCTION_NODE_BUDGET);
-  const pairs = shuffled(facePairs(), random);
+  const pairs = shuffled(facePairs(MAHJONG_FACES, "createMahjongDeal"), random);
   if (pairs.length * 2 !== board.slots.length) {
     throw new RangeError(
       `createMahjongDeal: a ${board.slots.length}-slot layout needs ${board.slots.length / 2} pairs, the set holds ${pairs.length}`,
@@ -438,7 +447,7 @@ function dealFrom(
 }
 
 /** A game on top of a deal, or on top of a board a test built by hand. */
-export function createMahjongGame(seed: number, board: MahjongBoard = TURTLE): MahjongGame {
+export function createMahjongGame(seed: number, board: MahjongBoard = FORTRESS): MahjongGame {
   const random = createSeededRandom(seed);
   const { faces } = dealFrom(board, random);
   return {
@@ -561,23 +570,7 @@ export function mahjongShuffle(game: MahjongGame, seed?: number): MahjongGame {
   for (let index = 0; index < game.faces.length; index += 1) {
     if (game.remaining[index] === true) held.push(game.faces[index] as string);
   }
-  const byGroup = new Map<string, string[]>();
-  for (const face of held) {
-    const group = mahjongGroupOf(face);
-    const list = byGroup.get(group);
-    if (list) list.push(face);
-    else byGroup.set(group, [face]);
-  }
-  const pairs: [string, string][] = [];
-  for (const group of byGroup.values()) {
-    if (group.length % 2 !== 0) {
-      throw new RangeError("mahjongShuffle: the faces left do not pair up");
-    }
-    for (let index = 0; index + 1 < group.length; index += 2) {
-      pairs.push([group[index] as string, group[index + 1] as string]);
-    }
-  }
-  const shuffledPairs = shuffled(pairs, random);
+  const shuffledPairs = shuffled(facePairs(held, "mahjongShuffle"), random);
   const faces = [...game.faces];
   result.order.forEach(([a, b], index) => {
     const pair = shuffledPairs[index] as [string, string];
@@ -585,6 +578,38 @@ export function mahjongShuffle(game: MahjongGame, seed?: number): MahjongGame {
     faces[b] = pair[1];
   });
   return { ...game, faces, rngState: random.state, shuffles: game.shuffles + 1 };
+}
+
+/**
+ * A game saved on another layout, laid out on this one: the same tiles left, the
+ * same tiles taken, and a board that can be cleared. A slot index means another
+ * place on another layout, so the empty places cannot be carried over. The board
+ * is the one a player reaches by taking the first pairs of this layout's removal
+ * order, and the tiles left are dealt along the rest of that order, as a new deal
+ * is. One seed gives one board, whoever reads the save and however often.
+ */
+export function relayMahjong(
+  faces: readonly string[],
+  remaining: readonly boolean[],
+  seed: number,
+  board: MahjongBoard = FORTRESS,
+): { faces: string[]; remaining: boolean[] } {
+  if (faces.length !== board.slots.length) {
+    throw new RangeError(
+      `relayMahjong: ${board.slots.length} slots need ${board.slots.length} faces, got ${faces.length}`,
+    );
+  }
+  const order = removalOrder(board, MAHJONG_CONSTRUCTION_NODE_BUDGET);
+  const gone = faces.filter((_, index) => remaining[index] !== true);
+  const left = facePairs(faces.filter((_, index) => remaining[index] === true), "relayMahjong");
+  const dealt = [...gone, ...shuffled(left, createSeededRandom(seed)).flat()];
+  const laid = new Array<string>(board.slots.length);
+  const present = new Array<boolean>(board.slots.length);
+  order.flat().forEach((slot, index) => {
+    laid[slot] = dealt[index] as string;
+    present[slot] = index >= gone.length;
+  });
+  return { faces: laid, remaining: present };
 }
 
 export interface MahjongSolution {

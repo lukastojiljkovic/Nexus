@@ -248,9 +248,9 @@ function seedProfile(profileId: string, label: string): void {
   const document = documents.create({ docType: "pasos", label: `${label} document`, expiryDate: "2027-01-01" });
   documents.renew(document.id, "2028-01-01");
 
-  const subject = subjects.create({ name: `${label} subject` });
+  const subject = subjects.create({ name: `${label} subject`, targetRetention: 0.85 });
   const exam = exams.create({ subjectId: subject.id, examType: "pismeni", examDate: "2030-01-01" });
-  const deck = decks.create({ subjectId: subject.id, name: `${label} deck` });
+  const deck = decks.create({ subjectId: subject.id, name: `${label} deck`, targetRetention: 0.95 });
   const card = cards.create({ deckId: deck.id, front: "Q", back: "A" }, t0);
   cards.review(card.id, 3, "2026-01-02T00:00:00.000Z");
   // A cloze card (ADR-042), so the plan carries the three `kind` columns and the
@@ -565,6 +565,11 @@ describe("ForeignImportStore", () => {
       for (const card of plan.data.cards) expect(afterCardIds.has(card.id)).toBe(true);
       const afterFolderIds = new Set(after.noteFolders.map((row) => row.id));
       for (const folder of plan.data.noteFolders) expect(afterFolderIds.has(folder.id)).toBe(true);
+
+      // The retention that a subject or a deck was given comes with it.
+      const retentions = (rows: readonly { name: string; targetRetention?: number | null }[]) => rows.map(({ name, targetRetention }) => [name, targetRetention]);
+      expect(retentions(after.subjects)).toEqual([["S subject", 0.85], ["T subject", 0.85]]);
+      expect(retentions(after.decks)).toEqual([["S deck", 0.95], ["T deck", 0.95]]);
 
       // Counts add up on every module: the target's own rows plus the plan's.
       expect(after.tasks).toHaveLength(before.tasks.length + plan.data.tasks.length);

@@ -14,7 +14,7 @@
  * path that depends on this be exercised under plain Node/Vitest.
  */
 
-import { extractNoteLinkTargets, mergeNoteState } from "@nexus/core";
+import { extractNoteLinkTargets, mergeNoteState, settleProfileReferences } from "@nexus/core";
 import type {
   ExportNote,
   ExportCanvasBoard,
@@ -246,8 +246,27 @@ function gatherNotes(
  * profile) speak. Synchronous, because every store read here is synchronous
  * SQLite; only the feature flags are async, which is why settings are gathered
  * separately below.
+ *
+ * The stores answer one table at a time, so a live row can come back without the
+ * row it points at. A deleted subject or account rides along as archived for the
+ * decks, exams and transactions it left behind (`listForExport`), and
+ * `settleProfileReferences` sees to every other such row last, over the whole of
+ * it: an archive or an undo snapshot that carried one could not be put back.
  */
 export function gatherProfileData(deps: ProfileDataDeps, profileId: string): ProfileData {
+  return settleProfileReferences({
+    ...gatherStoredRows(deps, profileId),
+    subjects: deps.subjectStore(profileId).listForExport(),
+    finAccounts: deps.finAccountStore(profileId).listForExport(),
+  });
+}
+
+/**
+ * Every live row of one profile exactly as it is stored: no deleted row, and no
+ * reference settled. This is what tells whether the user changed a row since an
+ * earlier read; only `gatherProfileData` may go into an archive or an undo.
+ */
+export function gatherStoredRows(deps: ProfileDataDeps, profileId: string): ProfileData {
   const documentsStore = deps.documentStore(profileId);
   const documents = documentsStore.listActive();
 
@@ -277,7 +296,7 @@ export function gatherProfileData(deps: ProfileDataDeps, profileId: string): Pro
 
   // Subject materials are read one subject at a time too (migration 035's store
   // is scoped through its subject, exactly as the task one is through its task),
-  // so the live subject list is read once and reused for the fan-out below.
+  // over the live subjects: the store answers for no other.
   const subjects = deps.subjectStore(profileId).listActive();
   const subjectAttachmentsStore = deps.subjectAttachmentStore(profileId);
 
@@ -598,8 +617,8 @@ interface GatheredFinanceData {
  * attachment stores), and a budget is read with its categories.
  *
  * Every store here already excludes soft-deleted rows — `listActive` on the
- * accounts and the transactions, and the categories have no soft delete —
- * so nothing extra is needed for ADR-022's "live rows only" rule. And nothing
+ * transactions, and the categories have no soft delete — so nothing extra is
+ * needed for ADR-022's "live rows only" rule. And nothing
  * DERIVED travels: an account's balance is computed from these rows on every
  * read, so an archive carrying one could only ever contradict them.
  */

@@ -13,6 +13,7 @@ import {
   requiredRecurrenceText,
   viewConfigText,
 } from "./columnText.js";
+import { putBackUnarchived, readUnarchived, type UnarchivedRow } from "./unarchived.js";
 
 type DatabaseHandle = Database.Database;
 
@@ -75,6 +76,12 @@ export interface RestoreProfileInput {
    * forgotten `ProfileData` member — loses nothing.
    */
   privateSealed?: RestoredPrivateRows | null;
+  /**
+   * What no archive carries (`UnarchivedRow`) and an undo puts back, each row only
+   * beside its record in `data`. Absent ⇒ the profile is left without any of it,
+   * which is what a restore from an archive does.
+   */
+  unarchived?: readonly UnarchivedRow[];
 }
 
 /**
@@ -96,14 +103,15 @@ export const RESTORE_WIPE_TABLES = [
   "document_renewals",
   "review_log",
   "cards",
-  "decks",
-  "exams",
+  // The blocks, then the topics their `topic_id` names, then the plans, and
+  // only then the exam all three hang off. Here the order is more than tidiness:
+  // two blocks of one day can differ in nothing but their topic, so migration
+  // 046's SET NULL would make them the same block, its unique index would refuse
+  // that, and the whole wipe with it.
   "study_blocks",
-  // After the blocks whose `topic_id` names them (children before parents —
-  // migration 046's SET NULL is never leaned on), before the plans beside
-  // which their exam cascade would otherwise be the only reach.
   "exam_topics",
   "study_plans",
+  "exams",
   "focus_sessions",
   "tracked_documents",
   // A subject's materials and its note links, before the subjects they hang off
@@ -111,7 +119,6 @@ export const RESTORE_WIPE_TABLES = [
   // before parents, never leaning on `ON DELETE CASCADE` to reach a row.
   "subject_attachments",
   "subject_note_links",
-  "subjects",
   "events",
   // Beside the events, and free to sit anywhere for migration 027's reason one
   // module over: a template hangs off nothing but `profiles` and nothing hangs
@@ -148,6 +155,10 @@ export const RESTORE_WIPE_TABLES = [
   // never leaned on here for the same reason the folder's is not.
   "note_categories",
   "note_templates",
+  // The decks after everything that names one - the cards, the topics and the
+  // notes a deck was made from - and the subjects after their exams and decks.
+  "decks",
+  "subjects",
   "feature_flags",
   "ntf_settings",
   "ntf_source_settings",
@@ -597,8 +608,8 @@ export class RestoreStore {
     );
     this.insertSubject = db.prepare(
       `INSERT INTO subjects
-         (id, profile_id, name, color, semester, archived, created_at, updated_at, deleted_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+         (id, profile_id, name, color, semester, archived, target_retention, created_at, updated_at, deleted_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
     );
     this.insertSubjectAttachment = db.prepare(
       `INSERT INTO subject_attachments (id, subject_id, file_name, mime, size_bytes, sha256, created_at)
@@ -613,8 +624,8 @@ export class RestoreStore {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
     );
     this.insertDeck = db.prepare(
-      `INSERT INTO decks (id, profile_id, subject_id, name, created_at, updated_at, deleted_at)
-       VALUES (?, ?, ?, ?, ?, ?, NULL)`,
+      `INSERT INTO decks (id, profile_id, subject_id, name, target_retention, created_at, updated_at, deleted_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
     );
     this.insertNote = db.prepare(
       `INSERT INTO notes
@@ -794,6 +805,11 @@ export class RestoreStore {
     );
   }
 
+  /** What this profile holds that no archive carries: an undo is given it back as `RestoreProfileInput.unarchived`. */
+  readUnarchived(): UnarchivedRow[] {
+    return readUnarchived(this.db, this.profileId);
+  }
+
   /**
    * Replaces this profile's entire stored content with `input.data`/`input.settings`
    * (ADR-023), rewrites the profile row's own facts — its name and its picture
@@ -804,8 +820,12 @@ export class RestoreStore {
    * and a note-sourced card's `source_note_id` is written before or after its note
    * depending on table order below — deferring every FK check to commit is what
    * makes insertion order matter for readability only, never correctness.
+   *
+   * `replaceModules` puts the modules' own tables back, which this store does not
+   * know. It runs last inside the same transaction, so a module that refuses its
+   * part undoes the whole replacement instead of leaving the profile half replaced.
    */
-  replaceProfileData(input: RestoreProfileInput, now: string): number {
+  replaceProfileData(input: RestoreProfileInput, now: string, replaceModules: () => void = () => {}): number {
     return this.db.transaction((): number => {
       this.db.pragma("defer_foreign_keys = ON");
 
@@ -902,7 +922,7 @@ export class RestoreStore {
       for (const subject of input.data.subjects) {
         this.insertSubject.run(
           subject.id, this.profileId, subject.name, subject.color, subject.semester,
-          subject.archived ? 1 : 0, subject.createdAt, subject.updatedAt,
+          subject.archived ? 1 : 0, subject.targetRetention ?? null, subject.createdAt, subject.updatedAt,
         );
         written += 1;
       }
@@ -938,7 +958,8 @@ export class RestoreStore {
 
       for (const deck of input.data.decks) {
         this.insertDeck.run(
-          deck.id, this.profileId, deck.subjectId, deck.name, deck.createdAt, deck.updatedAt,
+          deck.id, this.profileId, deck.subjectId, deck.name, deck.targetRetention ?? null,
+          deck.createdAt, deck.updatedAt,
         );
         written += 1;
       }
@@ -1662,6 +1683,8 @@ export class RestoreStore {
         }
       }
 
+      replaceModules();
+      putBackUnarchived(this.db, this.profileId, input.unarchived ?? []);
       return written;
     })();
   }

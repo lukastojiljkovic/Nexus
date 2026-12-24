@@ -12,6 +12,7 @@ import {
   type AsyncState,
 } from "@nexus/ui";
 import type { ModelEntry, ModelTier } from "@nexus/core";
+import { EngineFailure } from "../../../renderer/src/moduleKit/EngineFailure.js";
 import { ExternalLink } from "../../../renderer/src/moduleKit/ExternalLink.js";
 import { activeLocale, numberFormat } from "../../../renderer/src/moduleKit/moduleSurface.js";
 import type {
@@ -167,7 +168,11 @@ export function ModelPanel({
         <p className="nx-hint">{copy.setup.intro}</p>
         {probed === null ? (
           <p className="nx-hint" role="status">
-            {probe.status === "failed" ? copy.setup.probeFailed : copy.setup.probing}
+            {probe.status === "failed" ? (
+              <EngineFailure engine="llama" message={copy.setup.probeFailed} />
+            ) : (
+              copy.setup.probing
+            )}
           </p>
         ) : (
           <>

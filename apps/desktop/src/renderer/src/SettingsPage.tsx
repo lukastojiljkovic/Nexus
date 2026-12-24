@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -80,19 +80,22 @@ import type {
   MarkdownImportSource,
   NoteFolder,
   NotificationSource,
+  PrivCodeLossAnswer,
   PrivateNotesExportSkip,
   Profile,
   ProfileKind,
   RestoreModuleCounts,
   RestorePreview,
   RestoreProblem,
+  RestoreSettledGroup,
   Subject,
   TaskList,
   UnlockPolicy,
   UnlockSetting,
 } from "../../shared/ipc.js";
 import { SYNC_ON_HOLD } from "../../shared/syncHold.js";
-import { authErrorMessage, passcodeMeetsPolicy, RecoveryKitPanel } from "./AuthGate.js";
+import { authErrorMessage, passcodeMeetsPolicy } from "./AuthGate.js";
+import { answerTo, askedAfter, asksForCode, NOT_ASKED, PresentCodeField } from "./privCodeLoss.js";
 import { ALL_NOTIFICATION_SOURCES, NOTIFICATION_PRESETS } from "./notificationFormat.js";
 import { NotificationSettingsControls } from "./NotificationSettingsControls.js";
 import { DEFAULT_THEME_PREFERENCE, type ThemePreference } from "./theme.js";
@@ -150,7 +153,7 @@ import {
 } from "./llmImportPrefs.js";
 import { FinCsvImportSection } from "./FinCsvImport.js";
 import { collator } from "./intl.js";
-// Type-only, and that is load-bearing: a value import would pull ~650 KB of
+// Type-only, and that is load-bearing: a value import would pull ~1.8 MB of
 // notice text into the eager renderer chunk. `LicencesSection` reaches for the
 // data with `import()` instead. A type import is erased, so this line costs
 // nothing at runtime.
@@ -168,6 +171,8 @@ import { moduleName } from "./moduleName.js";
 import { formatArchiveInstant } from "./timeFormat.js";
 import { SyncSection } from "./SyncSettings.js";
 import { NetworkSettings } from "./NetworkSettings.js";
+import { exportRefusalText } from "./exportRefusal.js";
+import { RecordGroupList } from "./RecordGroupList.js";
 import { PacksSettings } from "./PacksSettings.js";
 import { PackLicences } from "./PackLicences.js";
 import { UpdateAbout } from "./UpdateAbout.js";
@@ -892,7 +897,10 @@ function BackupSection({ profileId }: BackupSectionProps) {
         encrypt ? passphrase : null,
         ARCHIVE_MODULES.filter((module) => modules.has(module)),
       );
-      if (!outcome.canceled) {
+      if (outcome.canceled) return;
+      if (outcome.refused) {
+        setError(exportRefusalText(outcome));
+      } else {
         setSaved({
           path: outcome.path,
           totalRecords: outcome.totalRecords,
@@ -1500,6 +1508,25 @@ function RestoreProblemRow({ problem, tone }: { problem: RestoreProblem; tone: "
   );
 }
 
+/**
+ * What a restore does with the records whose parent the archive does not have:
+ * one sentence for each of the two outcomes, then the modules they belong to and
+ * the names the user gave them.
+ */
+function RestoreSettledRows({ settled }: { settled: readonly RestoreSettledGroup[] }) {
+  const s = strings.settings.restore;
+  return [true, false].map((kept) => {
+    const groups = settled.filter((group) => group.kept === kept);
+    if (groups.length === 0) return null;
+    return (
+      <Fragment key={String(kept)}>
+        <p className="nx-hint">{kept ? s.settledKept : s.settledSkipped}</p>
+        <RecordGroupList groups={groups} />
+      </Fragment>
+    );
+  });
+}
+
 interface RestoreSectionProps {
   profileId: string;
   /** SET-014 search hits; the section reads only its own entry ids out of it. */
@@ -1719,6 +1746,7 @@ function RestoreSection({ profileId, hits }: RestoreSectionProps) {
             {s.replaceWarningPrefix} <strong>{state.preview.targetProfileName}</strong>{" "}
             {s.replaceWarningSuffix}
           </p>
+          <p className="nx-hint">{s.notInArchive}</p>
 
           <table className="set__restore-table">
             <thead>
@@ -1747,6 +1775,7 @@ function RestoreSection({ profileId, hits }: RestoreSectionProps) {
               ))}
             </ul>
           )}
+          <RestoreSettledRows settled={state.preview.settled} />
           {state.preview.corruptBlobs > 0 && (
             <p className="nx-hint">
               {s.corruptBlobsPrefix} {state.preview.corruptBlobs}{" "}
@@ -4672,20 +4701,23 @@ interface SecuritySectionProps {
   onAutoLockChange: (value: AutoLockMinutes) => void;
   /** SET-014 search hits; the section reads only its own entry ids out of it. */
   hits: ReadonlySet<string>;
+  /** Takes the recovery code that was just made: this page may be gone by then. */
+  onNewRecoveryCode: (code: string) => void;
 }
 
 /**
  * Sigurnost section (ADR-018 / AUTH): change the passcode, regenerate the
- * Recovery Kit (reusing `AuthGate`'s own panel — never a second one), and the
+ * Recovery Kit (shown above the page, see `newRecoveryCode.tsx`), and the
  * idle auto-lock preference. Auth is whole-account, not per-profile, so unlike
  * every other section here this one takes no `profileId`.
  */
-function SecuritySection({ autoLockMinutes, onAutoLockChange, hits }: SecuritySectionProps) {
+export function SecuritySection({ autoLockMinutes, onAutoLockChange, hits, onNewRecoveryCode }: SecuritySectionProps) {
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [currentPasscode, setCurrentPasscode] = useState("");
   const [nextPasscode, setNextPasscode] = useState("");
   const [confirmPasscode, setConfirmPasscode] = useState("");
-  const [changing, setChanging] = useState(false);
+  /** A new passcode or a new recovery code is being made. One at a time: each writes the whole key chain back as it was when it began. */
+  const [working, setWorking] = useState(false);
   const [changeMessage, setChangeMessage] = useState<SecurityMessage | null>(null);
   const [removingPasscode, setRemovingPasscode] = useState(false);
 
@@ -4703,7 +4735,7 @@ function SecuritySection({ autoLockMinutes, onAutoLockChange, hits }: SecuritySe
 
   async function submitChange(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (changing) return;
+    if (working) return;
     setChangeMessage(null);
     if (!passcodeMeetsPolicy(nextPasscode)) {
       setChangeMessage({ text: strings.auth.validation.tooWeak, failed: true });
@@ -4713,7 +4745,7 @@ function SecuritySection({ autoLockMinutes, onAutoLockChange, hits }: SecuritySe
       setChangeMessage({ text: strings.auth.validation.mismatch, failed: true });
       return;
     }
-    setChanging(true);
+    setWorking(true);
     try {
       const result = await window.nexus.changePasscode(
         authStatus?.requiresPasscode === false ? null : currentPasscode,
@@ -4732,13 +4764,14 @@ function SecuritySection({ autoLockMinutes, onAutoLockChange, hits }: SecuritySe
       setChangeMessage({ text: strings.auth.error.generic, failed: true });
       console.error("Nexus: failed to change the passcode:", error);
     } finally {
-      setChanging(false);
+      setWorking(false);
     }
   }
 
   async function removeAccountPasscode(): Promise<void> {
     setRemovingPasscode(false);
-    setChanging(true);
+    if (working) return;
+    setWorking(true);
     try {
       const result = await window.nexus.changePasscode(currentPasscode, null);
       if (result.ok) {
@@ -4752,30 +4785,32 @@ function SecuritySection({ autoLockMinutes, onAutoLockChange, hits }: SecuritySe
       setChangeMessage({ text: strings.auth.error.generic, failed: true });
       console.error("Nexus: failed to remove the account passcode:", error);
     } finally {
-      setChanging(false);
+      setWorking(false);
     }
   }
 
-  const [regenerating, setRegenerating] = useState(false);
-  const [newRecoveryCode, setNewRecoveryCode] = useState<string | null>(null);
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const [codeLoss, setCodeLoss] = useState(NOT_ASKED);
 
-  async function regenerate(): Promise<void> {
-    if (regenerating) return;
-    setRegenerating(true);
+  async function regenerate(answer: PrivCodeLossAnswer): Promise<void> {
+    if (working) return;
+    setWorking(true);
     setRecoveryError(null);
     try {
-      const result = await window.nexus.regenerateRecoveryCode();
+      const result = await window.nexus.regenerateRecoveryCode(answer);
       if (result.ok && result.recoveryCode) {
-        setNewRecoveryCode(result.recoveryCode);
-      } else {
-        setRecoveryError(result.ok ? strings.auth.error.generic : authErrorMessage(result.reason));
+        onNewRecoveryCode(result.recoveryCode);
+        setCodeLoss(NOT_ASKED);
+        return;
       }
+      const asked = result.ok ? null : askedAfter(codeLoss, result.reason);
+      if (asked !== null) setCodeLoss(asked);
+      else setRecoveryError(result.ok ? strings.auth.error.generic : authErrorMessage(result.reason));
     } catch (error) {
       setRecoveryError(strings.auth.error.generic);
       console.error("Nexus: failed to regenerate the recovery code:", error);
     } finally {
-      setRegenerating(false);
+      setWorking(false);
     }
   }
 
@@ -4819,7 +4854,7 @@ function SecuritySection({ autoLockMinutes, onAutoLockChange, hits }: SecuritySe
               onChange={(event) => setConfirmPasscode(event.target.value)}
             />
           </Field>
-          <Button type="submit" size="sm" variant="primary" disabled={changing}>
+          <Button type="submit" size="sm" variant="primary" disabled={working}>
             {authStatus?.requiresPasscode === false ? s.add : s.save}
           </Button>
           {authStatus?.requiresPasscode === true && (
@@ -4827,7 +4862,7 @@ function SecuritySection({ autoLockMinutes, onAutoLockChange, hits }: SecuritySe
               type="button"
               size="sm"
               variant="danger"
-              disabled={changing || currentPasscode === ""}
+              disabled={working || currentPasscode === ""}
               onClick={() => setRemovingPasscode(true)}
             >
               {s.removePasscode}
@@ -4843,17 +4878,37 @@ function SecuritySection({ autoLockMinutes, onAutoLockChange, hits }: SecuritySe
         <h3 className={labelClass("nx-eyebrow set__module-group-title", hits.has("security-recovery"))}>
           {s.recoveryTitle}
         </h3>
-        {newRecoveryCode != null ? (
-          <RecoveryKitPanel code={newRecoveryCode} onContinue={() => setNewRecoveryCode(null)} />
-        ) : (
-          <>
-            <p className="nx-hint">{s.recoveryWarning}</p>
-            <Button size="sm" variant="primary" disabled={regenerating} onClick={() => void regenerate()}>
-              {s.regenerate}
+        <p className="nx-hint">{s.recoveryWarning}</p>
+        {codeLoss.loss !== null && <Notice kind="danger" message={authErrorMessage(codeLoss.loss)} />}
+        <form
+          className="set__security-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void regenerate(answerTo(codeLoss));
+          }}
+        >
+          {asksForCode(codeLoss) && <PresentCodeField question={codeLoss} onChange={setCodeLoss} />}
+          <Button
+            type="submit"
+            size="sm"
+            variant="primary"
+            disabled={working || (asksForCode(codeLoss) && codeLoss.presentCode === "")}
+          >
+            {s.regenerate}
+          </Button>
+          {codeLoss.loss !== null && (
+            <Button
+              type="button"
+              size="sm"
+              variant="danger"
+              disabled={working}
+              onClick={() => void regenerate("accept")}
+            >
+              {s.regenerateAnyway}
             </Button>
-            {recoveryError != null && <Notice kind="danger" message={recoveryError} />}
-          </>
-        )}
+          )}
+        </form>
+        {recoveryError != null && <Notice kind="danger" message={recoveryError} />}
       </div>
 
       {/* One preference, so it is a ROW rather than a third block with a
@@ -5200,13 +5255,13 @@ interface LicenceGroupProps {
 }
 
 /**
- * One group of notices — the libraries, or the fonts — behind the card's own
- * disclosure idiom.
+ * One group of notices — the libraries, the fonts or the data — behind the
+ * card's own disclosure idiom.
  *
- * **Why the list is collapsible at all.** The library group is three hundred
+ * **Why the list is collapsible at all.** The library group is five hundred
  * rows. Every card on this page stays MOUNTED while filtered out (SET-014), so
  * an always-open list of that size would sit in the tree for the whole session
- * to serve a screen almost nobody opens twice. The fonts are eight rows and open
+ * to serve a screen almost nobody opens twice. The fonts are nine rows and open
  * by default: they are the group the user was most likely looking for, and the
  * sentence about them being bundled is the thing worth reading without a click.
  *
@@ -5291,19 +5346,20 @@ function LicenceGroup({ title, caption, entries, defaultOpen }: LicenceGroupProp
   );
 }
 
-/** Both groups of notices, once they have arrived. */
+/** The groups of notices, once they have arrived. */
 interface LoadedLicences {
   packages: readonly LicenceEntry[];
   fonts: readonly LicenceEntry[];
+  data: readonly LicenceEntry[];
 }
 
 /**
- * „Licence" (the card): the notices Nexus owes for the code and the fonts it
- * ships. No IPC and nothing to save — the only state is which row is open and
- * whether the data has arrived.
+ * „Licence" (the card): the notices Nexus owes for the code, the fonts and the
+ * data it ships. No IPC and nothing to save — the only state is which row is
+ * open and whether the notices have arrived.
  *
  * **The notices are fetched, not imported, and that is the whole point.**
- * `data/licences.json` is ~650 KB of licence text — three hundred packages'
+ * `data/licences.json` is ~1.8 MB of licence text — five hundred packages'
  * worth. A static import puts every character of it in the eager renderer
  * chunk, paid at startup by every session that ever runs, to serve a card most
  * people open once. `import()` makes it a chunk of its own that is read when
@@ -5311,7 +5367,7 @@ interface LoadedLicences {
  * open Nexus. The module it reaches for is the same one `licences.test.ts`
  * imports directly, so the gate on the data is unaffected.
  *
- * It is deliberately NOT deferred until a group is expanded: the two disclosure
+ * It is deliberately NOT deferred until a group is expanded: the disclosure
  * buttons show how many entries each holds, and a count is the one thing this
  * card says that is worth reading without a click.
  */
@@ -5324,7 +5380,9 @@ function LicencesSection() {
     let active = true;
     void import("./licences.js")
       .then((module) => {
-        if (active) setLoaded({ packages: module.LICENCE_PACKAGES, fonts: module.LICENCE_FONTS });
+        if (active) {
+          setLoaded({ packages: module.LICENCE_PACKAGES, fonts: module.LICENCE_FONTS, data: module.LICENCE_DATA });
+        }
       })
       .catch((error: unknown) => {
         if (active) setFailed(true);
@@ -5356,6 +5414,9 @@ function LicencesSection() {
             entries={loaded.fonts}
             defaultOpen
           />
+          {/* Open from the start: some of these licences ask for a credit every
+              reader of the page sees, not one behind a button. */}
+          <LicenceGroup title={s.dataTitle} caption={s.dataCaption} entries={loaded.data} defaultOpen />
         </>
       )}
     </>
@@ -5391,6 +5452,7 @@ export interface SettingsPageProps {
   registry: ModuleRegistry;
   autoLockMinutes: AutoLockMinutes;
   onAutoLockChange: (value: AutoLockMinutes) => void;
+  onNewRecoveryCode: (code: string) => void;
   /** Remapped shortcuts (ADR-040), owned by App the way `autoLockMinutes` is. */
   shortcutOverrides: ShortcutOverrides;
   onShortcutOverridesChange: (overrides: ShortcutOverrides) => void;
@@ -5474,6 +5536,7 @@ export function SettingsPage({
   registry,
   autoLockMinutes,
   onAutoLockChange,
+  onNewRecoveryCode,
   shortcutOverrides,
   onShortcutOverridesChange,
   globalShortcutTaken,
@@ -6057,6 +6120,7 @@ export function SettingsPage({
               autoLockMinutes={autoLockMinutes}
               onAutoLockChange={onAutoLockChange}
               hits={hits}
+              onNewRecoveryCode={onNewRecoveryCode}
             />
           </Card>
 

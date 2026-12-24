@@ -48,7 +48,7 @@ export const sr = {
       "20x20": "20 × 20",
     },
     mahjong: {
-      turtle: "Kornjača",
+      turtle: "Tvrđava",
     },
     broj: {
       six: "Šest brojeva",

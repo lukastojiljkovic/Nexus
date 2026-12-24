@@ -46,6 +46,7 @@ import {
   type ImportSkipReason as CoreImportSkipReason,
   type ExportPrivateNotes,
   type ImportProblem,
+  type SettledRow,
   type LlmAnswerReport,
   type LlmDeckChoice,
   type LlmRecords,
@@ -61,6 +62,7 @@ import type {
   RestoredNoteDerived,
   RestoredPrivateRows,
   RestoreStore,
+  UnarchivedRow,
 } from "@nexus/db";
 
 import { ApkgReadError, readApkg } from "./apkgReader.js";
@@ -68,7 +70,9 @@ import { ArchiveReadError, inspectArchiveFile, openArchive, type OpenedArchive }
 import { CsvReadError, readCsvText } from "./csvReader.js";
 import { BookmarksReadError, readBookmarksText } from "./bookmarksReader.js";
 import { IcsReadError, readIcsText } from "./icsReader.js";
+import { groupRecords } from "./recordGroups.js";
 import { shellStrings } from "./shellStrings.js";
+import { besideRecords, markProfile, writtenSince, type ProfileContent, type ProfileMark } from "./writtenSince.js";
 import { ModuleImportError, type ModuleImportBlob } from "./moduleIpc.js";
 import { cancelIdleCompactions } from "./notes.js";
 import type { PrivResealOutcome } from "./priv.js";
@@ -77,6 +81,7 @@ import {
   gatherPrivateSealedRows,
   gatherProfileData,
   gatherProfileSettings,
+  gatherStoredRows,
   type ProfileDataDeps,
 } from "./profileData.js";
 import type {
@@ -147,8 +152,11 @@ import type {
   RestorePreview,
   RestorePreviewResult,
   RestoreProblem,
+  RestoreRecordGroup,
+  RestoreSettledGroup,
   RestoreProblemCode,
   RestoreStatus,
+  RestoreUndoAnswer,
   RestoreUndoResult,
 } from "../shared/ipc.js";
 import { CSV_IMPORT_MAX_COLUMNS, CSV_IMPORT_SAMPLE_ROWS } from "../shared/ipc.js";
@@ -313,12 +321,22 @@ interface RestoreUndo {
    * loss.
    */
   privateSealed: RestoredPrivateRows | null;
+  /**
+   * What the profile held before a restore that no archive carries
+   * (`RestoreStore.readUnarchived`), so `snapshot` has nothing of it. Null after an
+   * import, which leaves all of it as it is.
+   */
+  unarchived: readonly UnarchivedRow[] | null;
   /** The fresh sealed private-blob files the restore's re-seal wrote — removed (best-effort, no refcount: the ids are random and never shared) when undone. */
   addedPrivateBlobs: readonly string[];
-  /** Every blob hash `applyRestore` actually wrote (`saveBlob`'s `created: true`) — the only ones undo may ever remove. */
+  /** Every blob hash `applyRestore` actually wrote (`saveBlob`'s `created: true`) — with `crossedFiles`, the only ones undo may ever remove. */
   addedBlobs: readonly string[];
+  /** The public files of the notes that crossed the private line since, by hash (`settleUndoAfterCrossing`). Written back before the rows that name them, and removed again when no row does. */
+  crossedFiles?: Map<string, Uint8Array>;
   appliedAt: string;
   summary: RestoreApplyResult;
+  /** What the profile held right after the operation: anything else in it later was written since (`writtenSinceUndoPoint`). Null when it could not be read. */
+  mark: ProfileMark | null;
 }
 
 /**
@@ -393,6 +411,8 @@ export interface RestoreDeps extends ProfileDataDeps {
    * it, with no module's rows written.
    */
   restoreModuleData(profileId: string, modules: readonly ExportModuleData[]): void;
+  /** `privMoveLeftovers.ts`'s `clearWordsOfGoneNotes`, over the whole database. */
+  clearWordsOfGoneNotes(): void;
   /**
    * Every blob the archive's kit-module section names, with the module that
    * names it (ADR-108). Injected because neither this module nor `@nexus/core`
@@ -531,6 +551,13 @@ function toRestoreProblem(problem: ImportProblem): RestoreProblem {
     ...(problem.line !== undefined ? { line: problem.line } : {}),
     ...(problem.detail !== undefined ? { detail: problem.detail } : {}),
   };
+}
+
+/** The rows the reader settled, one group per module and outcome. */
+function settledGroups(settled: readonly SettledRow[]): RestoreSettledGroup[] {
+  return [true, false].flatMap((kept) =>
+    groupRecords(settled.filter((row) => row.kept === kept)).map((group) => ({ ...group, kept })),
+  );
 }
 
 /**
@@ -769,8 +796,10 @@ export async function previewRestore(
     };
   }
   const incoming = countProfileModules(parsed.data);
+  // A reference the reader settled is told as a group (`settledGroups`), with the
+  // user's own names in it, rather than as one line per record.
   const warnings: RestoreProblem[] = parsed.problems
-    .filter((problem) => problem.severity === "warning")
+    .filter((problem) => problem.severity === "warning" && problem.code !== "unknown-reference")
     .map(toRestoreProblem);
   const token = randomBytes(16).toString("hex");
 
@@ -855,6 +884,7 @@ export async function previewRestore(
     current,
     incoming,
     warnings,
+    settled: settledGroups(parsed.settled),
     corruptBlobs: archive.corruptBlobNames.size,
     // ADR-057 §6: the archive carrying N private notes is stated whenever it
     // does, and `willRestore` is the section's gate as it stands NOW — the
@@ -879,7 +909,7 @@ export async function previewRestore(
  *    restore the subject it belonged to may not even exist anymore.
  * 2. Captures the undo snapshot — this profile's CURRENT state, gathered with
  *    the exact same functions the exporter uses — before a single row of it
- *    is touched.
+ *    is touched, but after step 3 and in one uninterrupted step with the write.
  * 3. Writes every attachment blob the archive can supply, ONE AT A TIME
  *    (never all resident at once), BEFORE the database transaction. This
  *    order is deliberate: if the write below then fails partway, this leaves
@@ -928,8 +958,6 @@ export async function applyRestore(
 
   const currentProfile = deps.getProfile(profileId);
   const undoSettings = await gatherProfileSettings(deps, profileId);
-  const undoData = gatherProfileData(deps, profileId);
-  const undoDerived = deriveRestoredNotes(undoData.notes);
 
   // Every distinct blob the restored rows reference AND the archive actually
   // carries (a missing one is counted below, never fetched). ALL THREE
@@ -1000,9 +1028,17 @@ export async function applyRestore(
     }
   }
 
+  // Read last, with nothing awaited between it and the replace: a note may cross
+  // the private line while the files above are written, and an undo with an older
+  // picture of the notes would lose it or make it public again.
+  const undoData = gatherProfileData(deps, profileId);
+  const undoDerived = deriveRestoredNotes(undoData.notes);
+
   const now = new Date().toISOString();
   const derived = deriveRestoredNotes(ready.data.notes);
-  const rowsWritten = deps.restoreStore(profileId).replaceProfileData(
+  const store = deps.restoreStore(profileId);
+  const undoUnarchived = store.readUnarchived();
+  const rowsWritten = store.replaceProfileData(
     {
       profileName: ready.profileName,
       profilePicture: ready.profilePicture,
@@ -1012,15 +1048,19 @@ export async function applyRestore(
       privateSealed,
     },
     now,
+    // The kit's section (ADR-090), applied last inside the same transaction. A kit
+    // module's tables are deliberately NOT on `RESTORE_WIPE_TABLES` (section 6 of
+    // the ADR says why), so the replace leaves them standing and THIS is what
+    // puts them where the archive says they belong: every adopted module runs,
+    // and one the section does not name is handed `undefined` and resets its own
+    // archived state to empty. A module that refuses leaves the profile untouched.
+    () => {
+      deps.restoreModuleData(profileId, ready.data.modules);
+      // A note the archive holds as private can have been an ordinary one until
+      // now, and its words must not stay where the search and the assistant look.
+      if (privateSealed !== null) deps.clearWordsOfGoneNotes();
+    },
   );
-
-  // The kit's section (ADR-090), applied immediately after the replace. A kit
-  // module's tables are deliberately NOT on `RESTORE_WIPE_TABLES` (section 6 of
-  // the ADR says why), so the replace above left them standing and THIS is what
-  // puts them where the archive says they belong: every adopted module runs,
-  // and one the section does not name is handed `undefined` and resets its own
-  // archived state to empty. All of it, or none of it, in one transaction.
-  deps.restoreModuleData(profileId, ready.data.modules);
 
   // Private attachment files the archive could not supply count beside the
   // content-addressed ones: both are attachment rows restored without their
@@ -1043,7 +1083,7 @@ export async function applyRestore(
     missingBlobs,
   };
 
-  undo = {
+  await offerUndo(deps, {
     kind: "restore",
     profileId,
     snapshot: {
@@ -1055,10 +1095,11 @@ export async function applyRestore(
     },
     privateSealed: undoPrivateSealed,
     addedPrivateBlobs,
+    unarchived: undoUnarchived,
     addedBlobs,
     appliedAt: now,
     summary,
-  };
+  });
 
   // Best-effort: the replace transaction above has already committed, so from
   // here on nothing may make this call report failure — telling the renderer
@@ -1098,8 +1139,13 @@ export async function undoRestore(deps: RestoreDeps, profileId: string): Promise
   deps.cancelFocusSession(profileId);
   cancelIdleCompactions();
 
+  const crossedFiles = toUndo.crossedFiles ?? new Map<string, Uint8Array>();
+  for (const bytes of crossedFiles.values()) await deps.saveBlob(bytes);
+
   const now = new Date().toISOString();
-  const rowsWritten = deps.restoreStore(profileId).replaceProfileData(
+  const store = deps.restoreStore(profileId);
+  const standing = store.readUnarchived();
+  const rowsWritten = store.replaceProfileData(
     {
       profileName: toUndo.snapshot.profileName,
       profilePicture: toUndo.snapshot.profilePicture,
@@ -1110,18 +1156,26 @@ export async function undoRestore(deps: RestoreDeps, profileId: string): Promise
       // the operation left the private tables untouched, so this undo leaves
       // them untouched too (edits made since must not be collateral).
       privateSealed: toUndo.privateSealed,
+      // What is the profile's own, its reading history and the assistant's
+      // settings, stays as the user has it now, also after a restore.
+      unarchived: toUndo.unarchived === null
+        ? standing
+        : [...standing.filter(({ parentId }) => parentId === null), ...toUndo.unarchived],
     },
     now,
+    // The kit's section is replayed on the same terms as every other member of
+    // the snapshot (ADR-090): the pre-operation payload goes in with the
+    // pre-operation rows, so undoing a restore - or a foreign import - puts the
+    // profile's modules back exactly where they were.
+    () => {
+      deps.restoreModuleData(profileId, toUndo.snapshot.data.modules);
+      // As in `applyRestore`: a note moved out since is private again.
+      if (toUndo.privateSealed !== null) deps.clearWordsOfGoneNotes();
+    },
   );
 
-  // The kit's section is replayed on the same terms as every other member of
-  // the snapshot (ADR-090): the pre-operation payload went in with the
-  // pre-operation rows, so undoing a restore - or a foreign import - puts the
-  // profile's modules back exactly where they were.
-  deps.restoreModuleData(profileId, toUndo.snapshot.data.modules);
-
   let blobsRemoved = 0;
-  for (const sha256 of toUndo.addedBlobs) {
+  for (const sha256 of new Set([...toUndo.addedBlobs, ...crossedFiles.keys()])) {
     const refCount = deps.blobRefCount(profileId, sha256);
     if (refCount === 0) blobsRemoved += 1;
     await deps.deleteBlobIfOrphaned(sha256, refCount);
@@ -1151,6 +1205,75 @@ export async function undoRestore(deps: RestoreDeps, profileId: string): Promise
 }
 
 /**
+ * The renderer's request to undo. The undo takes what was written since with it,
+ * so it runs only when nothing was, or when `discardWritten` says that the user has
+ * seen it and lets it go.
+ */
+export async function requestUndo(
+  deps: RestoreDeps,
+  profileId: string,
+  discardWritten: boolean,
+): Promise<RestoreUndoAnswer> {
+  if (!discardWritten) {
+    const written = await writtenSinceUndoPoint(deps, profileId);
+    if (written === null || written.length > 0) return { undone: false, written };
+  }
+  return { undone: true, ...(await undoRestore(deps, profileId)) };
+}
+
+/** Everything an undo puts back, as it stands now. The private rows are part of it only when the undo would replace them too. */
+async function contentNow(deps: RestoreDeps, profileId: string, withPrivate: boolean): Promise<ProfileContent> {
+  const { name, picture } = deps.getProfile(profileId);
+  return {
+    profileName: name,
+    profilePicture: picture,
+    settings: await gatherProfileSettings(deps, profileId),
+    data: gatherStoredRows(deps, profileId),
+    privateRows: withPrivate ? gatherPrivateSealedRows(deps.privateNoteStore(profileId)) : null,
+  };
+}
+
+/**
+ * Offers the undo of an operation that has just committed, and notes the profile
+ * for `writtenSinceUndoPoint`. In that order: a failure to note it must neither
+ * report the operation as failed nor cost its undo, and a lock while it is being
+ * noted clears the offer with everything else.
+ */
+async function offerUndo(deps: RestoreDeps, operation: Omit<RestoreUndo, "mark">): Promise<void> {
+  const offer: RestoreUndo = { ...operation, mark: null };
+  undo = offer;
+  try {
+    offer.mark = markProfile(await contentNow(deps, offer.profileId, offer.privateSealed !== null));
+  } catch (error) {
+    console.error("The profile could not be noted for its undo:", error);
+  }
+}
+
+/**
+ * What was added or changed in the profile since the operation `undoRestore`
+ * would take back, and would therefore go with it. Empty when there is nothing
+ * to undo: `undoRestore` is the one that refuses that. Null when the profile
+ * could not be read, now or after the operation, so nobody can say what is newer.
+ */
+export async function writtenSinceUndoPoint(
+  deps: RestoreDeps,
+  profileId: string,
+): Promise<RestoreRecordGroup[] | null> {
+  if (undo === null || undo.profileId !== profileId) return [];
+  const { mark, privateSealed, unarchived } = undo;
+  if (mark === null) return null;
+  try {
+    const content = await contentNow(deps, profileId, privateSealed !== null);
+    // A restore left none of it, so whatever stands beside a record was written since.
+    const added = unarchived === null ? [] : besideRecords(deps.restoreStore(profileId).readUnarchived(), content.data.modules);
+    return writtenSince(mark, content, added);
+  } catch (error) {
+    console.error("The profile could not be compared for its undo:", error);
+    return null;
+  }
+}
+
+/**
  * Whether the one undo slot could still put `profileId`'s SEALED private rows
  * back — true exactly while the last applied operation replaced those tables
  * and has not been undone (an import never touches them, so its snapshot
@@ -1160,6 +1283,23 @@ export async function undoRestore(deps: RestoreDeps, profileId: string): Promise
  */
 export function privateUndoPending(profileId: string): boolean {
   return undo !== null && undo.profileId === profileId && undo.privateSealed !== null;
+}
+
+/**
+ * What becomes of the undo on offer when a note has crossed between the public
+ * tables and the private ones. `files` are its attachments as the public store
+ * holds them, by hash.
+ *
+ * An undo that would put back the public tables alone ends here: replayed after
+ * the crossing it would take away a note that came out of the private section,
+ * its only copy, and make one that went in public again. The undo of a restore
+ * that replaced both halves stays, because it takes the crossing back whole. It
+ * keeps the files, which a note that went in no longer has on the disk.
+ */
+export function settleUndoAfterCrossing(profileId: string, files: ReadonlyMap<string, Uint8Array>): void {
+  if (undo === null || undo.profileId !== profileId) return;
+  if (undo.privateSealed === null) undo = null;
+  else undo.crossedFiles = new Map([...(undo.crossedFiles ?? []), ...files]);
 }
 
 /**
@@ -1533,7 +1673,8 @@ export function replanImport(
  * profile than `profileId` names. In order:
  *
  * 1. Captures the undo snapshot — this profile's CURRENT state, gathered with
- *    the exact same functions the exporter uses — before a single row is added.
+ *    the exact same functions the exporter uses — before a single row is added,
+ *    but after step 2 and in one uninterrupted step with the insert.
  * 2. Writes every attachment blob the archive can supply, ONE AT A TIME, BEFORE
  *    the database transaction, for the same reason `applyRestore` does: a
  *    failure below then leaves at most a few unreferenced files, where the
@@ -1572,8 +1713,6 @@ export async function applyImport(
 
   const currentProfile = deps.getProfile(profileId);
   const undoSettings = await gatherProfileSettings(deps, profileId);
-  const undoData = gatherProfileData(deps, profileId);
-  const undoDerived = deriveRestoredNotes(undoData.notes);
 
   // Exactly the blobs the plan's surviving attachment rows name AND the archive
   // actually carries — `blobNames` is the planner's own de-duplicated union over
@@ -1587,6 +1726,10 @@ export async function applyImport(
     const { created } = await deps.saveBlob(bytes);
     if (created) addedBlobs.push(sha256);
   }
+
+  // Read last, as in `applyRestore` and for the same reason.
+  const undoData = gatherProfileData(deps, profileId);
+  const undoDerived = deriveRestoredNotes(undoData.notes);
 
   const now = new Date().toISOString();
   const derived = deriveRestoredNotes(ready.plan.data.notes);
@@ -1608,7 +1751,7 @@ export async function applyImport(
     ).length,
   };
 
-  undo = {
+  await offerUndo(deps, {
     kind: "import",
     profileId,
     snapshot: {
@@ -1621,11 +1764,12 @@ export async function applyImport(
     // An import never touches the private tables (ADR-057 §6), so its undo
     // must not either — null is precisely that instruction.
     privateSealed: null,
+    unarchived: null,
     addedPrivateBlobs: [],
     addedBlobs,
     appliedAt: now,
     summary,
-  };
+  });
 
   // Best-effort from here on, exactly as in `applyRestore`: the insert has
   // committed, so nothing may still make this call report failure.
@@ -1915,11 +2059,12 @@ export async function applyApkgImport(
     missingBlobs: 0,
   };
 
-  undo = {
+  await offerUndo(deps, {
     kind: "apkg",
     profileId,
     // Never touches the private tables, so its undo must not either (ADR-057 §6).
     privateSealed: null,
+    unarchived: null,
     addedPrivateBlobs: [],
     snapshot: {
       profileName: currentProfile.name,
@@ -1931,7 +2076,7 @@ export async function applyApkgImport(
     addedBlobs: [],
     appliedAt: now,
     summary,
-  };
+  });
 
   pendingApkg = null;
 
@@ -2151,7 +2296,7 @@ async function applyForeignPlan(
     missingBlobs: 0,
   };
 
-  undo = {
+  await offerUndo(deps, {
     kind,
     profileId,
     snapshot: {
@@ -2164,11 +2309,12 @@ async function applyForeignPlan(
     // An import never touches the private tables (ADR-057 §6), so its undo
     // must not either — null is precisely that instruction.
     privateSealed: null,
+    unarchived: null,
     addedPrivateBlobs: [],
     addedBlobs: [],
     appliedAt: now,
     summary,
-  };
+  });
 
   setTimeout(() => deps.reloadRenderer(), 0);
 
@@ -2623,11 +2769,12 @@ export async function applyLlmImport(
     missingBlobs: 0,
   };
 
-  undo = {
+  await offerUndo(deps, {
     kind: "llm",
     profileId,
     // Never touches the private tables, so its undo must not either (ADR-057 §6).
     privateSealed: null,
+    unarchived: null,
     addedPrivateBlobs: [],
     snapshot: {
       profileName: currentProfile.name,
@@ -2639,7 +2786,7 @@ export async function applyLlmImport(
     addedBlobs: [],
     appliedAt: now,
     summary,
-  };
+  });
 
   pendingLlm = null;
 
@@ -3019,7 +3166,7 @@ export async function applyCsvImport(
     missingBlobs: 0,
   };
 
-  undo = {
+  await offerUndo(deps, {
     kind: "csv",
     profileId,
     snapshot: {
@@ -3032,11 +3179,12 @@ export async function applyCsvImport(
     // An import never touches the private tables (ADR-057 §6), so its undo
     // must not either — null is precisely that instruction.
     privateSealed: null,
+    unarchived: null,
     addedPrivateBlobs: [],
     addedBlobs: [],
     appliedAt: now,
     summary,
-  };
+  });
 
   pendingCsv = null;
 
@@ -3345,7 +3493,7 @@ export async function applyFinCsvImport(
     missingBlobs: 0,
   };
 
-  undo = {
+  await offerUndo(deps, {
     kind: "fin-csv",
     profileId,
     snapshot: {
@@ -3358,11 +3506,12 @@ export async function applyFinCsvImport(
     // An import never touches the private tables (ADR-057 §6), so its undo must
     // not either — null is precisely that instruction.
     privateSealed: null,
+    unarchived: null,
     addedPrivateBlobs: [],
     addedBlobs: [],
     appliedAt: now,
     summary,
-  };
+  });
 
   pendingFinCsv = null;
 
