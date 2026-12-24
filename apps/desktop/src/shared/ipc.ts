@@ -878,6 +878,7 @@ export const IpcChannel = {
   privStatus: "priv:status",
   privSetup: "priv:setup",
   privUnlock: "priv:unlock",
+  privReopen: "priv:reopen",
   privLock: "priv:lock",
   privList: "priv:list",
   privRead: "priv:read",
@@ -1130,7 +1131,35 @@ export type AuthErrorReason =
   | "keystoreUnavailable"
   | "passcodeNotSet"
   | "otherDevice"
-  | "corruptKeychain";
+  | "corruptKeychain"
+  /** Only from `regenerateRecoveryCode`. Nothing was changed. */
+  | PrivCodeLoss;
+
+/**
+ * Why a new recovery code would not open a private section that the present one opens. Each has another way out:
+ *
+ *  - `privateLocked`: the one section is locked, so its key is not at hand to be wrapped again. Unlocked first, it keeps
+ *    the code; else its password alone opens it.
+ *  - `privateNeedsCode`: on this computer only the present code opens it, so after a new one nothing does.
+ *  - `privateInSeveralProfiles`: only one section can be open at a time, so at most one of them keeps the code.
+ *  - `privateOtherCode`: the present code was given and is right, but a locked section was left on an earlier one.
+ *
+ * None says that a section's own password opens it: a section that an earlier release left shut on this computer cannot
+ * be told from one that is only locked.
+ */
+export const PRIV_CODE_LOSSES = [
+  "privateLocked",
+  "privateNeedsCode",
+  "privateInSeveralProfiles",
+  "privateOtherCode",
+] as const;
+export type PrivCodeLoss = (typeof PRIV_CODE_LOSSES)[number];
+
+/**
+ * What the person answers to a `PrivCodeLoss`: nothing yet, the present code, which opens the sections so that the new
+ * one opens them too, or that a new code is made although they lose it.
+ */
+export type PrivCodeLossAnswer = null | { presentCode: string } | "accept";
 
 /**
  * Minimum passcode length (founder decision 2026-07-26, ADR-018). Mirrors
@@ -6979,6 +7008,8 @@ export interface PrivStatus {
   usesAccountPasscode: boolean;
   /** Whether the Recovery Kit wrap exists (setup's `regenerateKit`, or a later regeneration while unlocked) — the Settings status line's one fact. False also before setup. */
   hasRecoveryKit: boolean;
+  /** The account was opened with its Recovery Kit on a device that has no key of the previous one, so the section's own password cannot open it here: only the recovery code can (`priv:reopen`), and only while `hasRecoveryKit`. */
+  needsRecoveryCode: boolean;
   autoLockMinutes: number;
   lockOnMinimize: boolean;
 }
@@ -7066,9 +7097,16 @@ export interface PrivNoteVersionMeta {
  * Why `priv:setup` was refused. `wrongPasscode`/`throttled` come from the
  * account-passcode verification (the SAME throttle counter the lock screen
  * charges — see `main/auth.ts`'s `verifyPasscode`); `weakCredential` is a
- * separate passphrase failing the account passcode's own 8+/letter-digit rule.
+ * separate passphrase failing the account passcode's own 8+/letter-digit rule. The new recovery code can be refused as
+ * in `regenerateRecoveryCode`, for the sections of the other profiles.
  */
-export type PrivSetupErrorReason = "alreadySetUp" | "weakCredential" | "wrongPasscode" | "throttled";
+export type PrivSetupErrorReason =
+  | "alreadySetUp"
+  | "weakCredential"
+  | "wrongPasscode"
+  | "throttled"
+  | "wrongRecoveryCode"
+  | PrivCodeLoss;
 
 export type PrivSetupResult =
   | {
@@ -7086,6 +7124,35 @@ export type PrivUnlockErrorReason = "notSetUp" | "wrongCredential" | "throttled"
 export type PrivUnlockResult =
   | { ok: true; status: PrivStatus }
   | { ok: false; reason: Exclude<PrivUnlockErrorReason, "throttled"> }
+  | { ok: false; reason: "throttled"; lockedForMs: number };
+
+/**
+ * The two ways into a section that its own credential does not open (`priv:reopen`), each with what opens it from then
+ * on. `newCredential` is the present ACCOUNT PASSCODE where the status says `usesAccountPasscode` (main proves it), and
+ * a new password of the section's own otherwise.
+ */
+export type PrivReopenInput =
+  | { with: "recoveryCode"; recoveryCode: string; newCredential: string }
+  | { with: "previousPasscode"; previousPasscode: string; newCredential: string };
+
+/**
+ * Why `priv:reopen` was refused. `recoveryRecordUnusable`: the code is the account's present one, but the section's
+ * record of it does not open (made with an earlier code, or damaged). `wrongPasscode` is about the present account
+ * passcode, `wrongPreviousPasscode` about the other field. The throttle is `priv:unlock`'s own.
+ */
+export type PrivReopenErrorReason =
+  | "notSetUp"
+  | "noRecoveryCode"
+  | "wrongRecoveryCode"
+  | "recoveryRecordUnusable"
+  | "wrongPreviousPasscode"
+  | "wrongPasscode"
+  | "weakCredential"
+  | "throttled";
+
+export type PrivReopenResult =
+  | { ok: true; status: PrivStatus }
+  | { ok: false; reason: Exclude<PrivReopenErrorReason, "throttled"> }
   | { ok: false; reason: "throttled"; lockedForMs: number };
 
 /**
@@ -9385,8 +9452,8 @@ export interface NexusApi {
   unlockWithRecovery(recoveryCode: string, newPasscode: string): Promise<AuthResult>;
   /** Rewraps the data key under a new passcode; never re-encrypts the database, never touches the Recovery Kit already written down. */
   changePasscode(currentPasscode: string | null, nextPasscode: string | null): Promise<AuthResult>;
-  /** Issues a fresh Recovery Kit code, invalidating the old one. Unlocked session only. */
-  regenerateRecoveryCode(): Promise<AuthResult>;
+  /** Issues a fresh Recovery Kit code, invalidating the old one. Unlocked session only. Refused with a `PrivCodeLoss` until `codeLoss` answers it. */
+  regenerateRecoveryCode(codeLoss: PrivCodeLossAnswer): Promise<AuthResult>;
   /** ADR-110: how often the app asks for the passcode, and whether this machine can honour that at all. */
   getUnlockPolicy(): Promise<UnlockPolicy>;
   /**
@@ -10732,16 +10799,21 @@ export interface NexusApi {
    * against the live session (charging the lock screen's own throttle);
    * otherwise it must pass the 8+/letter-digit rule. `regenerateKit` mints a
    * NEW Recovery Kit code that re-wraps BOTH the account data key and the
-   * PRIV DEK — returned once in the result, held nowhere. Ends unlocked.
+   * PRIV DEK — returned once in the result, held nowhere. Ends unlocked. Where
+   * another profile's section would lose the present code, nothing is set up
+   * until `codeLoss` answers that.
    */
   privSetup(
     profileId: string,
     credential: string,
     usesAccountPasscode: boolean,
     regenerateKit: boolean,
+    codeLoss: PrivCodeLossAnswer,
   ): Promise<PrivSetupResult>;
   /** Unlocks the private section: main derives, unwraps and HOLDS the DEK — nothing key-shaped ever crosses back. Wrong attempts pay an escalating in-memory delay. */
   privUnlock(profileId: string, credential: string): Promise<PrivUnlockResult>;
+  /** Opens the private section with the recovery code, or with the account passcode from before it was changed, and locks it with `newCredential` from then on. A refusal changes nothing; wrong attempts pay `privUnlock`'s delay. */
+  privReopen(profileId: string, input: PrivReopenInput): Promise<PrivReopenResult>;
   /** Drops the held PRIV DEK immediately — the renderer's panic path, and what every app lock also does on its own. */
   privLock(): Promise<void>;
   /** The unlocked section's notes, newest-touched first, each title freshly decrypted; a row that fails to open arrives as a named unreadable entry. */

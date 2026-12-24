@@ -396,6 +396,8 @@ export const en = {
         "This data comes from another computer or Windows account, so the passcode from here does not apply. Unlock it with the recovery kit issued when the account was created and set a new passcode for this device.",
       codeLabel: "Recovery code",
       codePlaceholder: "Enter the recovery code",
+      /** Where a new code is about to take its place. */
+      presentCodeLabel: "Present recovery code",
       newPasscodeLabel: "New passcode",
       newPasscodePlaceholder: "At least 8 characters, a letter and a digit",
       confirmLabel: "Confirm new passcode",
@@ -415,6 +417,15 @@ export const en = {
       passcodeNotSet: "This account currently has no account passcode.",
       otherDevice: "This data comes from another computer or Windows account — unlock it with a recovery kit.",
       corruptKeychain: "The key file is damaged and cannot be read.",
+      /** The four `PrivCodeLoss` reasons, shown as a question. A field for the present code stands below all but the last. */
+      privateLocked:
+        "The new code would not open private notes that are locked now. Open them first, or enter the present recovery code below. If you make the new code without that, only their password opens them. If it does not open them on this computer, they are lost.",
+      privateNeedsCode:
+        "On this computer, only the present recovery code opens private notes. Enter it below, and the new code will open them too. If you make the new code without it, they can never be opened here again.",
+      privateInSeveralProfiles:
+        "The recovery code opens private notes in more than one profile. Enter the present code below, and the new one will open all of them. If you make the new code without it, it opens only the ones that are unlocked now. The others then open only with their password. If it does not open them on this computer, they are lost.",
+      privateOtherCode:
+        "The code is right, but it does not open the private notes in every profile. Open the others first, with their password or an earlier recovery code. If you make the new code now, only their password opens them. If it does not open them on this computer, they are lost.",
       generic: "The action failed. Try again.",
     },
     lockAction: "Lock",
@@ -2070,6 +2081,27 @@ export const en = {
       wrongCredential: "Wrong password.",
       wrongPasscode: "Wrong passcode.",
       error: "Unlocking failed. Try again.",
+      /** A lock came while the key was being worked out: the panic shortcut or a minimised window. */
+      lockedMeanwhile: "Private notes were locked while they were being opened. Open them again.",
+      /** Shown with a second field after a refused account passcode: a section that a release before 3.0.1 left on the passcode from before the change. */
+      previousLabel: "Previous account passcode",
+      previousPlaceholder: "The passcode from before the change",
+      previousHint:
+        "If the account passcode was changed, these notes may still open with the previous one. Enter it here too, and from then on they open with the present one.",
+      wrongPreviousPasscode: "The notes do not open with that previous passcode.",
+      /** The way in with the recovery code. */
+      useCode: "Open with the recovery code",
+      codeTitle: "Open private notes with the recovery code",
+      codeDescription:
+        "Enter the code from your recovery kit. The same code opens the account and these notes, and it stays valid.",
+      codeDescriptionOtherComputer:
+        "Private notes are still locked with a key from the previous computer, so their password does not work here. Enter the recovery code once; after that, they open with what you enter below.",
+      newPasswordLabel: "New private notes password",
+      noRecoveryCode: "No recovery code was set for these notes.",
+      recoveryRecordUnusable:
+        "This is the account's recovery code, but it does not open the private notes: they were locked with an earlier code, or their record is damaged. If you have an earlier recovery code, try that one.",
+      otherComputerNoCode:
+        "Private notes are locked with a key from the previous computer, so their password does not work here. No recovery code was set for them, so they open only in Nexus on that computer.",
     },
     /** The unlocked section: header, list, search, delete. */
     section: {
@@ -5803,7 +5835,7 @@ export const en = {
       removePasscode: "Remove account passcode",
       removePasscodeTitle: "Remove the account passcode",
       removePasscodeQuestion:
-        "This account will open without a passcode on this device. Private Notes will still require its own passcode.",
+        "This account will open without a passcode on this device. Private notes stay locked: if they open with the account passcode, they go on opening with the present one.",
       removePasscodeConfirm: "Remove passcode",
       passcodeRemoved: "The account passcode was removed.",
       cancel: "Cancel",
@@ -5811,6 +5843,8 @@ export const en = {
       recoveryWarning:
         "Making a new code cancels the old one immediately — if the old one is written down anywhere, write the new one over it.",
       regenerate: "Make a new recovery code",
+      /** Offered only beside the four `PrivCodeLoss` sentences of `auth.error`, here and in the setup of private notes. */
+      regenerateAnyway: "Make a new code anyway",
       autoLockTitle: "Auto-lock",
       autoLockHint: "Nexus locks itself after this much inactivity.",
       /** AUTO_LOCK_MINUTES values as select option labels, keyed by the numeric value as a string. */

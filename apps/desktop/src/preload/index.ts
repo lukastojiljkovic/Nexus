@@ -40,7 +40,8 @@ const api: NexusApi = {
     ipcRenderer.invoke(IpcChannel.authRecover, { recoveryCode, newPasscode }),
   changePasscode: (currentPasscode, nextPasscode) =>
     ipcRenderer.invoke(IpcChannel.authChangePasscode, { currentPasscode, nextPasscode }),
-  regenerateRecoveryCode: () => ipcRenderer.invoke(IpcChannel.authRegenerateRecovery),
+  regenerateRecoveryCode: (codeLoss) =>
+    ipcRenderer.invoke(IpcChannel.authRegenerateRecovery, { codeLoss }),
   getUnlockPolicy: () => ipcRenderer.invoke(IpcChannel.authUnlockPolicy),
   setUnlockPolicy: (setting, passcode) =>
     ipcRenderer.invoke(IpcChannel.authSetUnlockPolicy, { setting, passcode }),
@@ -843,15 +844,18 @@ const api: NexusApi = {
     ipcRenderer.invoke(IpcChannel.backupSetPassphrase, { profileId, passphrase }),
   runBackupNow: (profileId) => ipcRenderer.invoke(IpcChannel.backupRunNow, { profileId }),
   privStatus: (profileId) => ipcRenderer.invoke(IpcChannel.privStatus, { profileId }),
-  privSetup: (profileId, credential, usesAccountPasscode, regenerateKit) =>
+  privSetup: (profileId, credential, usesAccountPasscode, regenerateKit, codeLoss) =>
     ipcRenderer.invoke(IpcChannel.privSetup, {
       profileId,
       credential,
       usesAccountPasscode,
       regenerateKit,
+      codeLoss,
     }),
   privUnlock: (profileId, credential) =>
     ipcRenderer.invoke(IpcChannel.privUnlock, { profileId, credential }),
+  privReopen: (profileId, input) =>
+    ipcRenderer.invoke(IpcChannel.privReopen, { profileId, ...input }),
   privLock: () => ipcRenderer.invoke(IpcChannel.privLock),
   privList: (profileId) => ipcRenderer.invoke(IpcChannel.privList, { profileId }),
   privRead: (profileId, id) => ipcRenderer.invoke(IpcChannel.privRead, { profileId, id }),

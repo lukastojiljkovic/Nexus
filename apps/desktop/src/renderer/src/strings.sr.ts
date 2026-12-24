@@ -399,6 +399,8 @@ export const sr = {
         "Ovi podaci dolaze sa drugog računara ili Windows naloga, pa pristupni kod odavde ne važi. Otključaj ih Kitom za oporavak izdatim pri pravljenju naloga i postavi novi pristupni kod za ovaj uređaj.",
       codeLabel: "Kod za oporavak",
       codePlaceholder: "Upiši kod za oporavak",
+      /** Where a new code is about to take its place. */
+      presentCodeLabel: "Sadašnji kod za oporavak",
       newPasscodeLabel: "Novi pristupni kod",
       newPasscodePlaceholder: "Najmanje 8 karaktera, slovo i cifra",
       confirmLabel: "Potvrdi novi pristupni kod",
@@ -418,6 +420,15 @@ export const sr = {
       passcodeNotSet: "Nalog trenutno nema pristupni kod.",
       otherDevice: "Ovi podaci dolaze sa drugog računara ili Windows naloga — otključaj Kitom za oporavak.",
       corruptKeychain: "Fajl sa ključevima je oštećen i ne može se pročitati.",
+      /** The four `PrivCodeLoss` reasons, shown as a question. A field for the present code stands below all but the last. */
+      privateLocked:
+        "Novi kod ne bi otvarao privatne beleške koje su sada zaključane. Prvo ih otvori ili ispod unesi sadašnji kod za oporavak. Ako novi kod napraviš bez toga, otvara ih samo njihova lozinka. Ako ih ona ne otvara na ovom računaru, izgubljene su.",
+      privateNeedsCode:
+        "Privatne beleške na ovom računaru otvara samo sadašnji kod za oporavak. Unesi ga ispod, pa će ih otvarati i novi. Ako novi kod napraviš bez njega, ovde više nikada neće moći da se otvore.",
+      privateInSeveralProfiles:
+        "Kod za oporavak otvara privatne beleške u više profila. Unesi ispod sadašnji kod, pa će ih novi otvarati sve. Ako novi kod napraviš bez njega, otvaraće samo one koje su sada otključane. Ostale tada otvara samo njihova lozinka. Ako ih ona ne otvara na ovom računaru, izgubljene su.",
+      privateOtherCode:
+        "Kod je ispravan, ali ne otvara privatne beleške u svim profilima. Prvo otvori ostale, njihovom lozinkom ili ranijim kodom za oporavak. Ako novi kod napraviš sada, otvara ih samo njihova lozinka. Ako ih ona ne otvara na ovom računaru, izgubljene su.",
       generic: "Radnja nije uspela. Pokušaj ponovo.",
     },
     lockAction: "Zaključaj",
@@ -2073,6 +2084,27 @@ export const sr = {
       wrongCredential: "Pogrešna lozinka.",
       wrongPasscode: "Pogrešan pristupni kod.",
       error: "Otključavanje nije uspelo. Pokušaj ponovo.",
+      /** A lock came while the key was being worked out: the panic shortcut or a minimised window. */
+      lockedMeanwhile: "Privatne beleške su zaključane dok su se otvarale. Otvori ih ponovo.",
+      /** Shown with a second field after a refused account passcode: a section that a release before 3.0.1 left on the passcode from before the change. */
+      previousLabel: "Prethodni pristupni kod naloga",
+      previousPlaceholder: "Kod koji je važio pre promene",
+      previousHint:
+        "Ako je pristupni kod naloga menjan, ove beleške možda još otvara prethodni. Upiši i njega ovde, a od tada ih otvara sadašnji.",
+      wrongPreviousPasscode: "Beleške se ne otvaraju tim prethodnim kodom.",
+      /** The way in with the recovery code. */
+      useCode: "Otvori kodom za oporavak",
+      codeTitle: "Otvori privatne beleške kodom za oporavak",
+      codeDescription:
+        "Unesi kod iz svog Kita za oporavak. Isti kod otvara i nalog i ove beleške, i ostaje važeći.",
+      codeDescriptionOtherComputer:
+        "Privatne beleške su još zaključane ključem sa prethodnog računara, pa njihova lozinka ovde ne važi. Unesi kod za oporavak jednom; posle toga ih otvara ono što upišeš ispod.",
+      newPasswordLabel: "Nova lozinka za privatne beleške",
+      noRecoveryCode: "Za ove beleške nije podešen kod za oporavak.",
+      recoveryRecordUnusable:
+        "Ovo je kod za oporavak naloga, ali ne otvara privatne beleške: zaključane su nekim ranijim kodom ili je njihov zapis oštećen. Ako imaš raniji kod za oporavak, probaj njega.",
+      otherComputerNoCode:
+        "Privatne beleške su zaključane ključem sa prethodnog računara, pa njihova lozinka ovde ne važi. Kod za oporavak za njih nije podešen, pa se otvaraju samo u Nexusu na tom računaru.",
     },
     /** The unlocked section: header, list, search, delete. */
     section: {
@@ -5831,7 +5863,7 @@ export const sr = {
       removePasscode: "Ukloni pristupni kod naloga",
       removePasscodeTitle: "Uklanjanje pristupnog koda naloga",
       removePasscodeQuestion:
-        "Nalog će se na ovom uređaju otvarati bez pristupnog koda. Privatne beleške i dalje traže sopstveni pristupni kod.",
+        "Nalog će se na ovom uređaju otvarati bez pristupnog koda. Privatne beleške ostaju zaključane: ako ih otvara pristupni kod naloga, i dalje ih otvara ovaj sadašnji.",
       removePasscodeConfirm: "Ukloni pristupni kod",
       passcodeRemoved: "Pristupni kod naloga je uklonjen.",
       cancel: "Otkaži",
@@ -5839,6 +5871,8 @@ export const sr = {
       recoveryWarning:
         "Pravljenje novog koda odmah poništava stari — ako je stari negde zapisan, prepiši preko njega novi.",
       regenerate: "Napravi novi kod za oporavak",
+      /** Offered only beside the four `PrivCodeLoss` sentences of `auth.error`, here and in the setup of private notes. */
+      regenerateAnyway: "Ipak napravi novi kod",
       autoLockTitle: "Automatsko zaključavanje",
       autoLockHint: "Nexus se sam zaključava posle ovoliko neaktivnosti.",
       /** AUTO_LOCK_MINUTES values as select option labels, keyed by the numeric value as a string. */

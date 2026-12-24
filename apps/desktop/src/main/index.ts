@@ -471,6 +471,7 @@ import {
   openWithoutPasscode,
   readDeviceSecret,
   readStatus,
+  isRecoveryCodeOf,
   regenerateRecoveryCode,
   setAccountPasscode,
   unlockWithPasscode,
@@ -489,11 +490,13 @@ import {
 } from "./rememberedUnlock.js";
 import {
   privAddAttachment,
+  privAfterAccountRecovery,
   privCaptureAndLock,
   privCapturePendingVersions,
   privCaptureVersion,
   privCollectForExport,
   privDelete,
+  privFollowPasscodeChange,
   privHandleMinimize,
   privHasPendingCaptures,
   privList,
@@ -503,6 +506,7 @@ import {
   privRead,
   privReadAttachmentForExport,
   privReadVersion,
+  privReopen,
   privResealForRestore,
   privSearch,
   privSessionBlobKey,
@@ -513,7 +517,7 @@ import {
   privUnlock,
   privUnlockedFor,
   privWrite,
-  rewrapPrivKitsForNewCode,
+  privRenewCode,
   type AccountPasscodeCheck,
   type PrivDeps,
 } from "./priv.js";
@@ -531,6 +535,7 @@ import {
   type AttachmentTextTarget,
 } from "./attachmentText.js";
 import { localToday } from "./clock.js";
+import { commitToDisk } from "./commitToDisk.js";
 import { toCircuitDocument, toWireDocument } from "./elecDocument.js";
 import { createElecRunner } from "./elecRunner.js";
 import { createElecRunnerIpc, type ElecRunnerIpc } from "./elecRunnerIpc.js";
@@ -839,11 +844,14 @@ import {
   PRIV_TITLE_MAX_BYTES,
   type PrivAttachmentPickResult,
   type PrivAttachmentRef,
+  type PrivCodeLossAnswer,
   type PrivMoveInResult,
   type PrivMoveOutResult,
   type PrivNoteEnvelopePayload,
   type PrivNoteListEntry,
   type PrivNoteVersionMeta,
+  type PrivReopenInput,
+  type PrivReopenResult,
   type PrivSetupResult,
   type PrivStatus,
   type PrivUnlockResult,
@@ -2427,6 +2435,33 @@ function asRecoveryCodeInput(value: unknown, field: string): string {
     );
   }
   return value;
+}
+
+/** The answer to a `PrivCodeLoss`, rebuilt so that nothing but the code travels on. */
+function asPrivCodeLossAnswer(value: unknown): PrivCodeLossAnswer {
+  if (value === null || value === "accept") return value;
+  return { presentCode: asRecoveryCodeInput(asRecord(value).presentCode, "presentCode") };
+}
+
+/** `priv:reopen`'s two ways in. Rebuilt field by field, so nothing but the named way's own secret travels on. */
+function asPrivReopenInput(body: Record<string, unknown>): PrivReopenInput {
+  const newCredential = asPasscode(body.newCredential, "newCredential");
+  switch (body.with) {
+    case "recoveryCode":
+      return {
+        with: "recoveryCode",
+        recoveryCode: asRecoveryCodeInput(body.recoveryCode, "recoveryCode"),
+        newCredential,
+      };
+    case "previousPasscode":
+      return {
+        with: "previousPasscode",
+        previousPasscode: asPasscode(body.previousPasscode, "previousPasscode"),
+        newCredential,
+      };
+    default:
+      throw new Error('Invalid IPC payload: "with" must be "recoveryCode" or "previousPasscode".');
+  }
 }
 
 /**
@@ -7282,7 +7317,7 @@ async function handleAuthOpenWithoutPasscode(): Promise<AuthResult> {
 
 async function handleAuthRecover(recoveryCode: string, newPasscode: string): Promise<AuthResult> {
   try {
-    const { dataKeyHex, clearedThrottle } = await unlockWithRecovery(
+    const { dataKeyHex, clearedThrottle, deviceChanged } = await unlockWithRecovery(
       activeAccountDir(),
       recoveryCode,
       newPasscode,
@@ -7296,6 +7331,7 @@ async function handleAuthRecover(recoveryCode: string, newPasscode: string): Pro
       await adoptUnlockedKey(dataKeyHex);
       startUnlockedServices();
     }
+    await privAfterAccountRecovery(privDeps(), { recoveryCode, newPasscode, deviceChanged });
     if (clearedThrottle !== null) {
       recordSecurityNotice({
         kind: "unlock-throttle",
@@ -7326,6 +7362,11 @@ async function handleAuthChangePasscode(
       currentPasscode,
       nextPasscode,
       dataKeyHex,
+      // A private section that uses the account passcode changes with it, in one
+      // transaction. An account that had no passcode has none to follow.
+      currentPasscode === null
+        ? undefined
+        : () => privFollowPasscodeChange(privDeps(), { from: currentPasscode, to: nextPasscode }),
     );
     // NTF-007, both facts: the change itself, and — before it — any
     // wrong-attempt burst this very call's success just wiped off the guard.
@@ -7348,7 +7389,7 @@ async function handleAuthChangePasscode(
   }
 }
 
-async function handleAuthRegenerateRecovery(): Promise<AuthResult> {
+async function handleAuthRegenerateRecovery(codeLoss: PrivCodeLossAnswer): Promise<AuthResult> {
   if (unlockedDataKeyHex === null) {
     // Only reachable via a renderer bug (the Settings action that calls this
     // does not exist while locked) — not a user-facing "expected refusal", so
@@ -7357,16 +7398,7 @@ async function handleAuthRegenerateRecovery(): Promise<AuthResult> {
     throw new Error("Cannot regenerate the recovery code while locked.");
   }
   try {
-    const recoveryCode = await regenerateRecoveryCode(activeAccountDir(), unlockedDataKeyHex);
-    // NTF-007. Always while unlocked (the guard above), so this is recorded and
-    // shown on the spot.
-    recordSecurityNotice({ kind: "recovery-kit-reissued", at: new Date().toISOString() });
-    // The PRIV half (ADR-057 §4): every profile whose private section keeps a
-    // kit wrap is settled against the new code — re-wrapped where the DEK is
-    // in hand, dropped to credential-only where it is sealed away — so no
-    // wrap the just-invalidated code still opens survives the reissue.
-    await rewrapPrivKitsForNewCode(privDeps(), recoveryCode);
-    return { ok: true, recoveryCode };
+    return await privRenewCode(privDeps(), codeLoss);
   } catch (error) {
     return authResultFromError(error, activeAccountDir());
   }
@@ -7799,17 +7831,21 @@ function privDeps(): PrivDeps {
         throw error;
       }
     },
-    regenerateRecoveryKit: async () => {
+    accountHasPasscode: () => readStatus(activeAccountDir()).requiresPasscode,
+    isAccountRecoveryCode: (recoveryCode) =>
+      isRecoveryCodeOf(activeAccountDir(), recoveryCode, requireUnlockedDataKeyHex()),
+    regenerateRecoveryKit: async (companion) => {
       const recoveryCode = await regenerateRecoveryCode(
         activeAccountDir(),
         requireUnlockedDataKeyHex(),
+        companion,
       );
-      // NTF-007, exactly as `auth:regenerate-recovery` records it: this IS a
-      // Recovery Kit reissue, whichever dialog asked for it.
+      // NTF-007, whichever dialog asked for it. Always while unlocked, so this is
+      // recorded and shown on the spot.
       recordSecurityNotice({ kind: "recovery-kit-reissued", at: new Date().toISOString() });
       return recoveryCode;
     },
-    runInTransaction: (write) => requireDb().raw.transaction(write)(),
+    runInTransaction: (write) => commitToDisk(requireDb().raw, write),
     // The orphan sweep's ordering gate (see `privSweepOrphanBlobs`): the one
     // undo slot `restore.ts` owns is the only thing that can put sealed rows
     // — and therefore blob references — back after they left the tables.
@@ -8106,9 +8142,9 @@ function registerIpc(): void {
     return handleAuthChangePasscode(currentPasscode, nextPasscode);
   });
 
-  ipcMain.handle(IpcChannel.authRegenerateRecovery, (event): Promise<AuthResult> => {
+  ipcMain.handle(IpcChannel.authRegenerateRecovery, (event, payload): Promise<AuthResult> => {
     assertTrustedSender(event);
-    return handleAuthRegenerateRecovery();
+    return handleAuthRegenerateRecovery(asPrivCodeLossAnswer(asRecord(payload).codeLoss));
   });
 
   ipcMain.handle(IpcChannel.authLock, async (event): Promise<void> => {
@@ -12618,8 +12654,14 @@ function registerIpc(): void {
     const credential = asPasscode(body.credential, "credential");
     const usesAccountPasscode = asBoolean(body.usesAccountPasscode, "usesAccountPasscode");
     const regenerateKit = asBoolean(body.regenerateKit, "regenerateKit");
+    const codeLoss = asPrivCodeLossAnswer(body.codeLoss);
     requireProfile(requireDb(), profileId);
-    return privSetup(privDeps(), profileId, { credential, usesAccountPasscode, regenerateKit });
+    return privSetup(privDeps(), profileId, {
+      credential,
+      usesAccountPasscode,
+      regenerateKit,
+      codeLoss,
+    });
   });
 
   ipcMain.handle(IpcChannel.privUnlock, async (event, payload): Promise<PrivUnlockResult> => {
@@ -12635,6 +12677,24 @@ function registerIpc(): void {
     // with the last session leaves files nothing names. Never awaited: an
     // unlock must not wait on housekeeping, and the sweep refuses on its own
     // while an undo could still bring rows back.
+    if (result.ok) {
+      void privSweepOrphanBlobs(privDeps(), profileId).catch((error: unknown) => {
+        console.error("Private orphan-blob sweep failed after unlock:", error);
+      });
+    }
+    return result;
+  });
+
+  // The other two ways in (the recovery code, the account passcode from before
+  // it was changed), each with the credential that opens the section from then
+  // on. The same sweep follows, for the same reason.
+  ipcMain.handle(IpcChannel.privReopen, async (event, payload): Promise<PrivReopenResult> => {
+    assertTrustedSender(event);
+    const body = asRecord(payload);
+    const profileId = asId(body.profileId, "profileId");
+    const input = asPrivReopenInput(body);
+    requireProfile(requireDb(), profileId);
+    const result = await privReopen(privDeps(), profileId, input);
     if (result.ok) {
       void privSweepOrphanBlobs(privDeps(), profileId).catch((error: unknown) => {
         console.error("Private orphan-blob sweep failed after unlock:", error);

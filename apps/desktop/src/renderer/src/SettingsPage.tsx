@@ -80,6 +80,7 @@ import type {
   MarkdownImportSource,
   NoteFolder,
   NotificationSource,
+  PrivCodeLossAnswer,
   PrivateNotesExportSkip,
   Profile,
   ProfileKind,
@@ -93,7 +94,8 @@ import type {
   UnlockSetting,
 } from "../../shared/ipc.js";
 import { SYNC_ON_HOLD } from "../../shared/syncHold.js";
-import { authErrorMessage, passcodeMeetsPolicy, RecoveryKitPanel } from "./AuthGate.js";
+import { authErrorMessage, passcodeMeetsPolicy } from "./AuthGate.js";
+import { answerTo, askedAfter, asksForCode, NOT_ASKED, PresentCodeField } from "./privCodeLoss.js";
 import { ALL_NOTIFICATION_SOURCES, NOTIFICATION_PRESETS } from "./notificationFormat.js";
 import { NotificationSettingsControls } from "./NotificationSettingsControls.js";
 import { DEFAULT_THEME_PREFERENCE, type ThemePreference } from "./theme.js";
@@ -4699,20 +4701,23 @@ interface SecuritySectionProps {
   onAutoLockChange: (value: AutoLockMinutes) => void;
   /** SET-014 search hits; the section reads only its own entry ids out of it. */
   hits: ReadonlySet<string>;
+  /** Takes the recovery code that was just made: this page may be gone by then. */
+  onNewRecoveryCode: (code: string) => void;
 }
 
 /**
  * Sigurnost section (ADR-018 / AUTH): change the passcode, regenerate the
- * Recovery Kit (reusing `AuthGate`'s own panel — never a second one), and the
+ * Recovery Kit (shown above the page, see `newRecoveryCode.tsx`), and the
  * idle auto-lock preference. Auth is whole-account, not per-profile, so unlike
  * every other section here this one takes no `profileId`.
  */
-function SecuritySection({ autoLockMinutes, onAutoLockChange, hits }: SecuritySectionProps) {
+export function SecuritySection({ autoLockMinutes, onAutoLockChange, hits, onNewRecoveryCode }: SecuritySectionProps) {
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [currentPasscode, setCurrentPasscode] = useState("");
   const [nextPasscode, setNextPasscode] = useState("");
   const [confirmPasscode, setConfirmPasscode] = useState("");
-  const [changing, setChanging] = useState(false);
+  /** A new passcode or a new recovery code is being made. One at a time: each writes the whole key chain back as it was when it began. */
+  const [working, setWorking] = useState(false);
   const [changeMessage, setChangeMessage] = useState<SecurityMessage | null>(null);
   const [removingPasscode, setRemovingPasscode] = useState(false);
 
@@ -4730,7 +4735,7 @@ function SecuritySection({ autoLockMinutes, onAutoLockChange, hits }: SecuritySe
 
   async function submitChange(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (changing) return;
+    if (working) return;
     setChangeMessage(null);
     if (!passcodeMeetsPolicy(nextPasscode)) {
       setChangeMessage({ text: strings.auth.validation.tooWeak, failed: true });
@@ -4740,7 +4745,7 @@ function SecuritySection({ autoLockMinutes, onAutoLockChange, hits }: SecuritySe
       setChangeMessage({ text: strings.auth.validation.mismatch, failed: true });
       return;
     }
-    setChanging(true);
+    setWorking(true);
     try {
       const result = await window.nexus.changePasscode(
         authStatus?.requiresPasscode === false ? null : currentPasscode,
@@ -4759,13 +4764,14 @@ function SecuritySection({ autoLockMinutes, onAutoLockChange, hits }: SecuritySe
       setChangeMessage({ text: strings.auth.error.generic, failed: true });
       console.error("Nexus: failed to change the passcode:", error);
     } finally {
-      setChanging(false);
+      setWorking(false);
     }
   }
 
   async function removeAccountPasscode(): Promise<void> {
     setRemovingPasscode(false);
-    setChanging(true);
+    if (working) return;
+    setWorking(true);
     try {
       const result = await window.nexus.changePasscode(currentPasscode, null);
       if (result.ok) {
@@ -4779,30 +4785,32 @@ function SecuritySection({ autoLockMinutes, onAutoLockChange, hits }: SecuritySe
       setChangeMessage({ text: strings.auth.error.generic, failed: true });
       console.error("Nexus: failed to remove the account passcode:", error);
     } finally {
-      setChanging(false);
+      setWorking(false);
     }
   }
 
-  const [regenerating, setRegenerating] = useState(false);
-  const [newRecoveryCode, setNewRecoveryCode] = useState<string | null>(null);
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const [codeLoss, setCodeLoss] = useState(NOT_ASKED);
 
-  async function regenerate(): Promise<void> {
-    if (regenerating) return;
-    setRegenerating(true);
+  async function regenerate(answer: PrivCodeLossAnswer): Promise<void> {
+    if (working) return;
+    setWorking(true);
     setRecoveryError(null);
     try {
-      const result = await window.nexus.regenerateRecoveryCode();
+      const result = await window.nexus.regenerateRecoveryCode(answer);
       if (result.ok && result.recoveryCode) {
-        setNewRecoveryCode(result.recoveryCode);
-      } else {
-        setRecoveryError(result.ok ? strings.auth.error.generic : authErrorMessage(result.reason));
+        onNewRecoveryCode(result.recoveryCode);
+        setCodeLoss(NOT_ASKED);
+        return;
       }
+      const asked = result.ok ? null : askedAfter(codeLoss, result.reason);
+      if (asked !== null) setCodeLoss(asked);
+      else setRecoveryError(result.ok ? strings.auth.error.generic : authErrorMessage(result.reason));
     } catch (error) {
       setRecoveryError(strings.auth.error.generic);
       console.error("Nexus: failed to regenerate the recovery code:", error);
     } finally {
-      setRegenerating(false);
+      setWorking(false);
     }
   }
 
@@ -4846,7 +4854,7 @@ function SecuritySection({ autoLockMinutes, onAutoLockChange, hits }: SecuritySe
               onChange={(event) => setConfirmPasscode(event.target.value)}
             />
           </Field>
-          <Button type="submit" size="sm" variant="primary" disabled={changing}>
+          <Button type="submit" size="sm" variant="primary" disabled={working}>
             {authStatus?.requiresPasscode === false ? s.add : s.save}
           </Button>
           {authStatus?.requiresPasscode === true && (
@@ -4854,7 +4862,7 @@ function SecuritySection({ autoLockMinutes, onAutoLockChange, hits }: SecuritySe
               type="button"
               size="sm"
               variant="danger"
-              disabled={changing || currentPasscode === ""}
+              disabled={working || currentPasscode === ""}
               onClick={() => setRemovingPasscode(true)}
             >
               {s.removePasscode}
@@ -4870,17 +4878,37 @@ function SecuritySection({ autoLockMinutes, onAutoLockChange, hits }: SecuritySe
         <h3 className={labelClass("nx-eyebrow set__module-group-title", hits.has("security-recovery"))}>
           {s.recoveryTitle}
         </h3>
-        {newRecoveryCode != null ? (
-          <RecoveryKitPanel code={newRecoveryCode} onContinue={() => setNewRecoveryCode(null)} />
-        ) : (
-          <>
-            <p className="nx-hint">{s.recoveryWarning}</p>
-            <Button size="sm" variant="primary" disabled={regenerating} onClick={() => void regenerate()}>
-              {s.regenerate}
+        <p className="nx-hint">{s.recoveryWarning}</p>
+        {codeLoss.loss !== null && <Notice kind="danger" message={authErrorMessage(codeLoss.loss)} />}
+        <form
+          className="set__security-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void regenerate(answerTo(codeLoss));
+          }}
+        >
+          {asksForCode(codeLoss) && <PresentCodeField question={codeLoss} onChange={setCodeLoss} />}
+          <Button
+            type="submit"
+            size="sm"
+            variant="primary"
+            disabled={working || (asksForCode(codeLoss) && codeLoss.presentCode === "")}
+          >
+            {s.regenerate}
+          </Button>
+          {codeLoss.loss !== null && (
+            <Button
+              type="button"
+              size="sm"
+              variant="danger"
+              disabled={working}
+              onClick={() => void regenerate("accept")}
+            >
+              {s.regenerateAnyway}
             </Button>
-            {recoveryError != null && <Notice kind="danger" message={recoveryError} />}
-          </>
-        )}
+          )}
+        </form>
+        {recoveryError != null && <Notice kind="danger" message={recoveryError} />}
       </div>
 
       {/* One preference, so it is a ROW rather than a third block with a
@@ -5424,6 +5452,7 @@ export interface SettingsPageProps {
   registry: ModuleRegistry;
   autoLockMinutes: AutoLockMinutes;
   onAutoLockChange: (value: AutoLockMinutes) => void;
+  onNewRecoveryCode: (code: string) => void;
   /** Remapped shortcuts (ADR-040), owned by App the way `autoLockMinutes` is. */
   shortcutOverrides: ShortcutOverrides;
   onShortcutOverridesChange: (overrides: ShortcutOverrides) => void;
@@ -5507,6 +5536,7 @@ export function SettingsPage({
   registry,
   autoLockMinutes,
   onAutoLockChange,
+  onNewRecoveryCode,
   shortcutOverrides,
   onShortcutOverridesChange,
   globalShortcutTaken,
@@ -6090,6 +6120,7 @@ export function SettingsPage({
               autoLockMinutes={autoLockMinutes}
               onAutoLockChange={onAutoLockChange}
               hits={hits}
+              onNewRecoveryCode={onNewRecoveryCode}
             />
           </Card>
 

@@ -50,6 +50,31 @@ dependency updates since 3.0.0.
   at once. It is now signed last, and every release checks the finished package on a Mac before it is
   published. The first start needs **Open Anyway** in System Settings → Privacy &
   Security; the README has the steps.
+- **Private notes refused their own password after the account was opened with
+  its recovery kit on another computer, and the recovery code, which was meant to
+  open them too, was asked for nowhere.** The Private lock screen now takes the
+  recovery code and lets you set a new password; after a move to a new computer it
+  asks for the code at once. If you made a new recovery code while private notes
+  were locked, use their password: that code does not open them.
+- **Private notes that open with the account passcode kept the old one after you
+  changed it.** They now change with the account. If yours still open only with the
+  previous passcode, enter the present one, then the previous one in the field that
+  appears, and they are set right.
+- **A new recovery code made while private notes were locked took their recovery
+  away without a word.** Nexus now says so first. Enter the present code there, and
+  the new one opens the private notes of every profile. Setting up private notes in
+  a second profile asks the same.
+- **A new recovery code could vanish from the screen before it was written down,**
+  as soon as the window lost and got back the focus, or when its page was left while
+  the code was being made. The code from before opened nothing any more by then.
+  Nexus now shows the new one above every page until you press "Continue". If this has
+  happened to you, make another new code in Settings.
+- **A lock that came while private notes were being unlocked could leave them
+  open:** at once after their own lock or a minimised window, and after a lock of
+  Nexus at its next unlock, without their own password. They now stay locked.
+- **A new passcode and a new recovery code made at the same moment could undo each
+  other,** so that the one Nexus had just shown did not open the account. Settings now
+  finishes one before it starts the other.
 - **Backups that named a deleted Culture venue or a removed pantry item could
   not be restored.** A visit or plan whose venue was deleted, or a shopping line
   whose pantry item was removed, kept its link in the backup, and restoring

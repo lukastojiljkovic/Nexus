@@ -74,6 +74,8 @@ function makePrivDeps(): PrivDeps {
     deviceSecret: () => DEVICE_SECRET,
     kdfParams: () => FAST_KDF_PARAMS,
     verifyAccountPasscode: async () => ({ ok: true }),
+    accountHasPasscode: () => true,
+    isAccountRecoveryCode: async () => false,
     regenerateRecoveryKit: async () => generateRecoveryCode(),
     runInTransaction: (write) => db.raw.transaction(write)(),
     privBlobs: {

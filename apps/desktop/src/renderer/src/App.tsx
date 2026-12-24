@@ -110,6 +110,7 @@ import { ShortcutsDialog } from "./ShortcutsDialog.js";
 import { UndoWrittenDialog } from "./UndoWrittenDialog.js";
 import { UnsavedExitBanners } from "./UnsavedExitBanners.js";
 import { NetworkModeGate } from "./NetworkModeGate.js";
+import { NewRecoveryCodeDialog, useNewRecoveryCode } from "./newRecoveryCode.js";
 import { UpdateNotice } from "./UpdateNotice.js";
 import { publishNetworkMode, useNetworkMode } from "./updates.js";
 import { buildSearchCommands } from "./searchCommands.js";
@@ -447,6 +448,7 @@ export function App() {
   // The local account's lock state (ADR-018). `null` only until the very
   // first `getAuthStatus` round trip resolves.
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
+  const newRecoveryCode = useNewRecoveryCode(authStatus?.selectedAccountId ?? null);
   // ADR-089: the device-level network mode. Read BEFORE the auth status
   // matters, because the choice screen is shown before the unlock screen.
   const networkMode = useNetworkMode();
@@ -2225,7 +2227,7 @@ export function App() {
                   onIntentHandled={clearIntent}
                 />
               ) : shownId === "priv" && activeProfile ? (
-                <PrivPage key={pageKey} profileId={activeProfile.id} />
+                <PrivPage key={pageKey} profileId={activeProfile.id} onNewRecoveryCode={newRecoveryCode.hold} />
               ) : shownId === "files" && activeProfile ? (
                 <FilesPage
                   key={pageKey}
@@ -2383,6 +2385,7 @@ export function App() {
                   registry={registry}
                   autoLockMinutes={autoLockMinutes}
                   onAutoLockChange={changeAutoLock}
+                  onNewRecoveryCode={newRecoveryCode.hold}
                   shortcutOverrides={shortcutOverrides}
                   onShortcutOverridesChange={changeShortcutOverrides}
                   globalShortcutTaken={globalCaptureTaken}
@@ -2488,6 +2491,8 @@ export function App() {
           onClose={() => setLauncherOpen(false)}
         />
       )}
+
+      <NewRecoveryCodeDialog code={newRecoveryCode} />
     </div>
   );
 }

@@ -135,6 +135,8 @@ const privDeps: PrivDeps = {
   deviceSecret: () => new Uint8Array(32).fill(7),
   kdfParams: () => FAST_KDF_PARAMS,
   verifyAccountPasscode: async () => ({ ok: true }),
+  accountHasPasscode: () => true,
+  isAccountRecoveryCode: async () => false,
   regenerateRecoveryKit: async () => generateRecoveryCode(),
   runInTransaction: (write) => db.raw.transaction(write)(),
   privBlobs: {

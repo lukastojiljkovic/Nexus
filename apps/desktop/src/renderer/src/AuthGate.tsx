@@ -74,6 +74,14 @@ export function authErrorMessage(reason: AuthErrorReason): string {
       return messages.otherDevice;
     case "corruptKeychain":
       return messages.corruptKeychain;
+    case "privateLocked":
+      return messages.privateLocked;
+    case "privateNeedsCode":
+      return messages.privateNeedsCode;
+    case "privateInSeveralProfiles":
+      return messages.privateInSeveralProfiles;
+    case "privateOtherCode":
+      return messages.privateOtherCode;
     default:
       return messages.generic;
   }
@@ -87,7 +95,7 @@ export function formatCountdown(ms: number): string {
   return `${minutes}:${seconds.toString().padStart(2, "0")}`;
 }
 
-export interface RecoveryKitPanelProps {
+interface RecoveryKitPanelProps {
   code: string;
   /** Enabled only once the confirm checkbox is ticked — the code is never shown again after this. */
   onContinue: () => void;
@@ -96,10 +104,10 @@ export interface RecoveryKitPanelProps {
 /**
  * The one-time Recovery Kit display: a selectable monospace code block, a
  * clipboard button, and a confirm checkbox gating the continue action. Used
- * both here (screen b, right after account creation) and by `SettingsPage`'s
- * "Novi kod za oporavak" action — one component, so the two never drift.
+ * both here (screen b, right after account creation) and for a code made
+ * later (`newRecoveryCode.tsx`) — one component, so the two never drift.
  */
-export function RecoveryKitPanel({ code, onContinue }: RecoveryKitPanelProps) {
+export function RecoveryKitCode({ code, onContinue }: RecoveryKitPanelProps) {
   const [confirmed, setConfirmed] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -113,9 +121,7 @@ export function RecoveryKitPanel({ code, onContinue }: RecoveryKitPanelProps) {
   }
 
   return (
-    <div className="auth__recovery-kit">
-      <h1 className="auth__title">{strings.auth.recoveryKit.title}</h1>
-      <p className="nx-hint nx-hint--prose">{strings.auth.recoveryKit.description}</p>
+    <>
       <pre className="auth__code">{code}</pre>
       <Button size="sm" onClick={() => void copy()}>
         {copied ? strings.auth.recoveryKit.copied : strings.auth.recoveryKit.copy}
@@ -126,6 +132,16 @@ export function RecoveryKitPanel({ code, onContinue }: RecoveryKitPanelProps) {
       <Button variant="primary" disabled={!confirmed} onClick={onContinue}>
         {strings.auth.recoveryKit.continue}
       </Button>
+    </>
+  );
+}
+
+function RecoveryKitPanel(props: RecoveryKitPanelProps) {
+  return (
+    <div className="auth__recovery-kit">
+      <h1 className="auth__title">{strings.auth.recoveryKit.title}</h1>
+      <p className="nx-hint nx-hint--prose">{strings.auth.recoveryKit.description}</p>
+      <RecoveryKitCode {...props} />
     </div>
   );
 }

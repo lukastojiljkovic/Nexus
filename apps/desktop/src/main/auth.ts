@@ -777,6 +777,8 @@ export async function unlockWithRecovery(
   dataKeyHex: string;
   clearedThrottle: ClearedThrottle | null;
   deviceProtection: DeviceProtection;
+  /** Whether this device had no readable secret of its own and got a new one: whatever else was bound to the old one no longer opens here. */
+  deviceChanged: boolean;
 }> {
   const canonical = normalizeRecoveryCode(recoveryCode);
   if (canonical === null) {
@@ -877,7 +879,40 @@ export async function unlockWithRecovery(
     dataKeyHex: dataKeyToHex(dataKey),
     clearedThrottle: clearedThrottle(attemptState),
     deviceProtection,
+    deviceChanged: guard === null,
   };
+}
+
+/**
+ * What has to change together with the account passcode. Called once the present passcode is proved; it prepares its own
+ * half and answers the function that writes both, given the account's write. That function is synchronous, so the
+ * account's file can be written inside a database transaction and a failure of either leaves both as they were.
+ */
+export type PasscodeCompanion = () => Promise<(writeAccount: () => void) => void>;
+
+/** The same for what has to change together with the recovery code. It is given the new one, which is not in force until both are written. */
+export type RecoveryCodeCompanion = (recoveryCode: string) => Promise<(writeAccount: () => void) => void>;
+
+/**
+ * Writes the account's file with what goes with it. That can still fail once the file is in place, at the commit of its
+ * transaction, and the file from before is then put back: the two are never left on different keys.
+ */
+function writeWithCompanion(dir: string, writeAccount: () => void, writeBoth?: (writeAccount: () => void) => void): void {
+  if (writeBoth === undefined) {
+    writeAccount();
+    return;
+  }
+  let replaced = null as KeychainFile | null;
+  try {
+    writeBoth(() => {
+      const before = readKeychainFile(dir);
+      writeAccount();
+      replaced = before;
+    });
+  } catch (error) {
+    if (replaced !== null) writeKeychainFileAtomic(dir, replaced);
+    throw error;
+  }
 }
 
 /**
@@ -898,6 +933,7 @@ export async function setAccountPasscode(
   currentPasscode: string | null,
   nextPasscode: string | null,
   sessionDataKeyHex: string,
+  companion?: PasscodeCompanion,
 ): Promise<ClearedThrottle | null> {
   if (nextPasscode !== null) {
     const problem = validatePasscode(nextPasscode);
@@ -974,25 +1010,31 @@ export async function setAccountPasscode(
   const deviceProtection: DeviceProtection =
     protectionOf(file) ?? (isUsableKeystore(safeStorage, process.platform) ? "system-vault" : "owner-only-file");
   const guardPayload = { deviceSecret: guard.deviceSecret, ...INITIAL_ATTEMPT_STATE };
+  const writeBoth = await companion?.();
 
-  // One write: the new wrap AND the reset throttle, so a successful change
-  // cannot leave a stale attempt counter behind.
-  writeKeychainFileAtomic(dir, {
-    version: 2,
-    kdf: file.kdf,
-    passcodeSalt: newSalt === null ? null : toBase64(newSalt),
-    passcodeWrap: newWrap,
-    deviceWrap,
-    recoverySalt: file.recoverySalt,
-    recoveryWrap: file.recoveryWrap,
-    guard:
-      deviceProtection === "system-vault"
-        ? { storage: "system-vault", value: encryptGuard(guardPayload) }
-        : { storage: "owner-only-file" },
-  });
-  if (deviceProtection === "owner-only-file") {
-    writeOwnerGuard(dir, JSON.stringify(guardPayload));
-  }
+  const writeAccount = (): void => {
+    // The guard first: it carries the same device secret and only a reset
+    // attempt counter, so the key chain stays the one commit point.
+    if (deviceProtection === "owner-only-file") {
+      writeOwnerGuard(dir, JSON.stringify(guardPayload));
+    }
+    // One write: the new wrap AND the reset throttle, so a successful change
+    // cannot leave a stale attempt counter behind.
+    writeKeychainFileAtomic(dir, {
+      version: 2,
+      kdf: file.kdf,
+      passcodeSalt: newSalt === null ? null : toBase64(newSalt),
+      passcodeWrap: newWrap,
+      deviceWrap,
+      recoverySalt: file.recoverySalt,
+      recoveryWrap: file.recoveryWrap,
+      guard:
+        deviceProtection === "system-vault"
+          ? { storage: "system-vault", value: encryptGuard(guardPayload) }
+          : { storage: "owner-only-file" },
+    });
+  };
+  writeWithCompanion(dir, writeAccount, writeBoth);
 
   return clearedThrottle(attemptState);
 }
@@ -1025,6 +1067,35 @@ export function readDeviceSecret(dir: string): Uint8Array {
 }
 
 /**
+ * Whether `recoveryCode` is the open account's present Recovery Kit code. It only answers a question: no guard, no
+ * attempt counter and no key leaves it. A lock screen counts the attempts itself; guessing 160 random bits is hopeless
+ * without that too. The key
+ * the code opens is compared with the session's, as `verifyPasscode` does, so a key chain put in this one's place does
+ * not count as a yes.
+ */
+export async function isRecoveryCodeOf(
+  dir: string,
+  recoveryCode: string,
+  sessionDataKeyHex: string,
+): Promise<boolean> {
+  const canonical = normalizeRecoveryCode(recoveryCode);
+  if (canonical === null) return false;
+  const file = readKeychainFile(dir);
+  if (file === null) throw new AuthError("notInitialized", "No local account exists yet.");
+  const sessionKey = dataKeyFromHex(sessionDataKeyHex);
+  try {
+    const dataKey = await unwrapDataKey(
+      file.recoveryWrap,
+      await deriveRecoveryKey(canonical, fromBase64(file.recoverySalt), file.kdf),
+    );
+    return dataKey.length === sessionKey.length && timingSafeEqual(dataKey, sessionKey);
+  } catch (error) {
+    if (error instanceof KeyUnwrapError) return false;
+    throw error;
+  }
+}
+
+/**
  * Issues a fresh Recovery Kit code, rewrapping the data key under a new
  * recovery salt and invalidating the old code. Takes the already-unlocked
  * data key (hex, as `main/index.ts` holds it for the duration of the unlocked
@@ -1032,12 +1103,22 @@ export function readDeviceSecret(dir: string): Uint8Array {
  * proved possession once this session, and recovery-key derivation was never
  * device-bound in the first place (`deriveRecoveryKey`), so there is nothing
  * here that needs the keystore.
+ *
+ * What the `companion` does takes a while, so the file is read again when it is
+ * written: a passcode that was changed meanwhile stays changed.
  */
-export async function regenerateRecoveryCode(dir: string, dataKeyHex: string): Promise<string> {
-  const file = readKeychainFile(dir);
-  if (file === null) {
-    throw new AuthError("notInitialized", "No local account exists yet.");
-  }
+export async function regenerateRecoveryCode(
+  dir: string,
+  dataKeyHex: string,
+  companion?: RecoveryCodeCompanion,
+): Promise<string> {
+  const present = (): KeychainFile => {
+    const file = readKeychainFile(dir);
+    if (file === null) {
+      throw new AuthError("notInitialized", "No local account exists yet.");
+    }
+    return file;
+  };
 
   const dataKey = dataKeyFromHex(dataKeyHex);
   const recoveryCode = generateRecoveryCode();
@@ -1048,14 +1129,13 @@ export async function regenerateRecoveryCode(dir: string, dataKeyHex: string): P
   }
 
   const newSalt = generateSalt();
-  const kek = await deriveRecoveryKey(canonical, newSalt, file.kdf);
+  const kek = await deriveRecoveryKey(canonical, newSalt, present().kdf);
   const wrap = await wrapDataKey(dataKey, kek);
 
-  writeKeychainFileAtomic(dir, {
-    ...file,
-    recoverySalt: toBase64(newSalt),
-    recoveryWrap: wrap,
-  });
+  const writeBoth = await companion?.(recoveryCode);
+  const writeAccount = (): void =>
+    writeKeychainFileAtomic(dir, { ...present(), recoverySalt: toBase64(newSalt), recoveryWrap: wrap });
+  writeWithCompanion(dir, writeAccount, writeBoth);
 
   return recoveryCode;
 }

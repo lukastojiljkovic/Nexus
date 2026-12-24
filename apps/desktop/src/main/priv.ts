@@ -71,6 +71,7 @@ import {
   registerFailedAttempt,
   remainingLockMs,
   unwrapPrivDek,
+  unwrapPrivDekWithKit,
   validatePasscode,
   wrapPrivDek,
   wrapPrivDekWithKit,
@@ -83,6 +84,7 @@ import {
   uuidv7,
   type PrivateNoteStore,
   type PrivateNoteVersionMeta,
+  type PrivateSettings,
   type PrivateSettingsStore,
   type ReplacePrivateWrapsInput,
   type RestoredPrivateNote,
@@ -92,7 +94,11 @@ import {
 import { PRIV_ATTACHMENTS_MAX_COUNT } from "../shared/ipc.js";
 import type {
   PrivateNotesExportSkip,
+  PrivCodeLoss,
+  PrivCodeLossAnswer,
   PrivNoteListEntry,
+  PrivReopenInput,
+  PrivReopenResult,
   PrivSetupResult,
   PrivStatus,
   PrivUnlockResult,
@@ -128,8 +134,14 @@ export interface PrivDeps {
   kdfParams(): KdfParams;
   /** Proves `credential` IS the account passcode against the live session — `main/auth.ts`'s `verifyPasscode` seam, charging the lock screen's own throttle counter. */
   verifyAccountPasscode(credential: string): Promise<AccountPasscodeCheck>;
-  /** Mints a fresh Recovery Kit code, re-wrapping the account DATA key under it (the existing `regenerateRecoveryCode` flow); this module adds the PRIV DEK's wrap under the same code. */
-  regenerateRecoveryKit(): Promise<string>;
+  /** Whether the account has a passcode at all. Without one, a section marked as using it is opened by a password of its own. */
+  accountHasPasscode(): boolean;
+  /** Whether `recoveryCode` is the account's present Recovery Kit code (`main/auth.ts`'s `isRecoveryCodeOf`): what tells a wrong code from a damaged record once the record has not opened. */
+  isAccountRecoveryCode(recoveryCode: string): Promise<boolean>;
+  /** Mints a fresh Recovery Kit code, re-wrapping the account DATA key under it (`main/auth.ts`'s `regenerateRecoveryCode`). Only `privRenewCode` calls it; its companion prepares the sections' half and writes both. */
+  regenerateRecoveryKit(
+    companion: (recoveryCode: string) => Promise<(writeAccount: () => void) => void>,
+  ): Promise<string>;
   /** One database transaction around a multi-statement write (`markdownImport`'s seam) — what makes a capturing write's version + live row land or fail together. */
   runInTransaction<T>(write: () => T): T;
   /**
@@ -172,6 +184,12 @@ export interface PrivDeps {
  * `privLock()` first, so two DEKs never coexist in memory.
  */
 let privSession: { profileId: string; dek: Uint8Array } | null = null;
+
+/**
+ * The section that is being opened now. Deriving its key takes a while, and a lock in that time has no session to end:
+ * it takes this instead, and `adoptPrivDek` then leaves the section shut.
+ */
+let opening: { profileId: string } | null = null;
 
 /** The idle auto-lock clock; re-armed by every successful data call, cleared by every lock. */
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
@@ -231,6 +249,7 @@ let sessionIndexStale = false;
  * — a capture that cannot seal is a lost capture.
  */
 export function privLock(): void {
+  opening = null;
   if (idleTimer !== null) {
     clearTimeout(idleTimer);
     idleTimer = null;
@@ -251,12 +270,33 @@ export function resetPrivStateForTests(): void {
   unlockAttempts.clear();
 }
 
-/** Adopts a freshly unwrapped DEK for `profileId`, replacing any previous section wholesale, starting its idle clock and building the session's search index (the ONE pass that unseals every note). */
-async function adoptPrivDek(deps: PrivDeps, profileId: string, dek: Uint8Array): Promise<void> {
+/** Before the first wait of everything that ends in `adoptPrivDek`, which takes the answer. */
+function beginOpening(profileId: string): { profileId: string } {
+  opening = { profileId };
+  return opening;
+}
+
+/**
+ * Adopts a freshly unwrapped DEK, replacing any previous section wholesale, starting its idle clock and building the
+ * session's search index (the ONE pass that unseals every note).
+ *
+ * Never after a lock while the key was being derived: that lock has already run, so the section would stand open after
+ * it. One of the account is an error, because the caller has nothing left to answer about. One of this section is not:
+ * what the caller did is done, and the section is shut.
+ */
+async function adoptPrivDek(deps: PrivDeps, mine: { profileId: string }, dek: Uint8Array): Promise<void> {
+  if (!deps.stillThisSession()) {
+    dek.fill(0);
+    throw new Error("The account was locked while the private section was being opened.");
+  }
+  if (opening !== mine) {
+    dek.fill(0);
+    return;
+  }
   privLock();
-  privSession = { profileId, dek };
+  privSession = { profileId: mine.profileId, dek };
   armIdleTimer(deps);
-  await rebuildSessionIndex(deps, profileId);
+  await rebuildSessionIndex(deps, mine.profileId);
 }
 
 /** (Re)arms the idle auto-lock from the profile's own preference. `unref` keeps the timer from holding the process open — a pending auto-lock is not work. */
@@ -375,6 +415,24 @@ function parseWrap(raw: string): WrappedKey {
   return { nonce: parsed.nonce, ciphertext: parsed.ciphertext };
 }
 
+/**
+ * The mark `pass_wrap` carries after the account was opened with the Recovery Kit on a device without the old device
+ * secret: the section's own password cannot open it there, and the lock screen says so instead of calling a right
+ * password wrong. One more field in the wrap's JSON, which `parseWrap` (and every release before this one) passes over;
+ * the wrap itself stays as it was and opens again wherever the old secret is at hand.
+ */
+function markNeedsCode(passWrap: string): string {
+  return JSON.stringify({ ...parseWrap(passWrap), needsCode: true });
+}
+
+function needsCode(settings: PrivateSettings): boolean {
+  try {
+    return (JSON.parse(settings.passWrap) as { needsCode?: unknown }).needsCode === true;
+  } catch {
+    return false; // an unreadable wrap is `parseWrap`'s to report, at the unlock
+  }
+}
+
 // --- Status ------------------------------------------------------------------
 
 /** The section's whole visible state. Before setup the lock preferences report the defaults a fresh row would get — there is no row for them to come from. */
@@ -386,6 +444,7 @@ export function privStatus(deps: PrivDeps, profileId: string): PrivStatus {
       unlocked: false,
       usesAccountPasscode: false,
       hasRecoveryKit: false,
+      needsRecoveryCode: false,
       autoLockMinutes: DEFAULT_PRIV_AUTO_LOCK_MINUTES,
       lockOnMinimize: true,
     };
@@ -393,12 +452,18 @@ export function privStatus(deps: PrivDeps, profileId: string): PrivStatus {
   return {
     setUp: true,
     unlocked: privSession !== null && privSession.profileId === profileId,
-    usesAccountPasscode: settings.usesAccountPasscode,
+    usesAccountPasscode: followsAccount(deps, settings),
     // The row's CHECK holds salt and wrap both-or-neither, so either column answers.
     hasRecoveryKit: settings.kitSalt !== null,
+    needsRecoveryCode: needsCode(settings),
     autoLockMinutes: settings.autoLockMinutes,
     lockOnMinimize: settings.lockOnMinimize,
   };
+}
+
+/** Whether the account passcode is what opens this section. A section marked so in an account that has lost its passcode since is opened by a password of its own. */
+function followsAccount(deps: PrivDeps, settings: PrivateSettings): boolean {
+  return settings.usesAccountPasscode && deps.accountHasPasscode();
 }
 
 // --- Setup -------------------------------------------------------------------
@@ -408,6 +473,8 @@ export interface PrivSetupInput {
   credential: string;
   usesAccountPasscode: boolean;
   regenerateKit: boolean;
+  /** The answer to what a new code would take from the other profiles' sections. Without one, a loss is a refusal. */
+  codeLoss?: PrivCodeLossAnswer;
 }
 
 /**
@@ -419,7 +486,9 @@ export interface PrivSetupInput {
  * EXISTING account regenerate flow, so ONE new code (with two salts) opens
  * both the data key and the PRIV DEK independently; opting out leaves
  * `kit_salt`/`kit_wrap` NULL and the code is returned exactly once, held
- * nowhere. Ends with the section unlocked.
+ * nowhere. The other profiles' sections are settled against that code by
+ * `privRenewCode`, whose refusals are this function's too: nothing is set up
+ * then. Ends with the section unlocked.
  */
 export async function privSetup(
   deps: PrivDeps,
@@ -428,6 +497,7 @@ export async function privSetup(
 ): Promise<PrivSetupResult> {
   const store = deps.privateSettings(profileId);
   if (store.get() !== null) return { ok: false, reason: "alreadySetUp" };
+  const mine = beginOpening(profileId);
 
   if (input.usesAccountPasscode) {
     const check = await deps.verifyAccountPasscode(input.credential);
@@ -442,43 +512,45 @@ export async function privSetup(
 
   const params = deps.kdfParams();
   const dek = generatePrivDek();
-  const passSalt = generateSalt();
-  const kek = await derivePrivCredentialKey(input.credential, passSalt, deps.deviceSecret(), params);
-  const passWrap = await wrapPrivDek(dek, kek);
-
-  let kitSalt: string | null = null;
-  let kitWrap: string | null = null;
   let recoveryCode: string | null = null;
-  if (input.regenerateKit) {
-    // The account flow first: the new code re-wraps the DATA key and
-    // invalidates the old one. Only then does PRIV hang its own wrap off the
-    // same code — `deriveRecoveryKey` over PRIV's OWN salt is the domain
-    // separation (see `privKeys.ts`'s module header).
-    recoveryCode = await deps.regenerateRecoveryKit();
-    const canonical = normalizeRecoveryCode(recoveryCode);
-    if (canonical === null) {
-      throw new Error("Internal error: freshly generated recovery code failed to normalize.");
+  try {
+    const passSalt = generateSalt();
+    const kek = await derivePrivCredentialKey(input.credential, passSalt, deps.deviceSecret(), params);
+    const passWrap = await wrapPrivDek(dek, kek);
+
+    const create = (kit: KitWrap): void => {
+      store.create(
+        {
+          kdf: JSON.stringify(params),
+          passSalt: toBase64(passSalt),
+          passWrap: JSON.stringify(passWrap),
+          ...kit,
+          usesAccountPasscode: input.usesAccountPasscode,
+          autoLockMinutes: DEFAULT_PRIV_AUTO_LOCK_MINUTES,
+          lockOnMinimize: true,
+        },
+        deps.now().toISOString(),
+      );
+    };
+    if (input.regenerateKit) {
+      const renewed = await privRenewCode(deps, input.codeLoss ?? null, async (minted) => {
+        const kit = await kitWrapFor(dek, minted, params);
+        return () => create(kit);
+      });
+      if (!renewed.ok) {
+        dek.fill(0);
+        return renewed;
+      }
+      recoveryCode = renewed.recoveryCode;
+    } else {
+      create({ kitSalt: null, kitWrap: null });
     }
-    const salt = generateSalt();
-    kitSalt = toBase64(salt);
-    kitWrap = JSON.stringify(await wrapPrivDekWithKit(dek, canonical, salt, params));
+  } catch (error) {
+    dek.fill(0);
+    throw error;
   }
 
-  store.create(
-    {
-      kdf: JSON.stringify(params),
-      passSalt: toBase64(passSalt),
-      passWrap: JSON.stringify(passWrap),
-      kitSalt,
-      kitWrap,
-      usesAccountPasscode: input.usesAccountPasscode,
-      autoLockMinutes: DEFAULT_PRIV_AUTO_LOCK_MINUTES,
-      lockOnMinimize: true,
-    },
-    deps.now().toISOString(),
-  );
-
-  await adoptPrivDek(deps, profileId, dek);
+  await adoptPrivDek(deps, mine, dek);
   return { ok: true, status: privStatus(deps, profileId), recoveryCode };
 }
 
@@ -504,6 +576,7 @@ export async function privUnlock(
   const lockedForMs = remainingLockMs(state, nowIso);
   if (lockedForMs > 0) return { ok: false, reason: "throttled", lockedForMs };
 
+  const mine = beginOpening(profileId);
   const kek = await derivePrivCredentialKey(
     credential,
     fromBase64(settings.passSalt),
@@ -513,12 +586,342 @@ export async function privUnlock(
   try {
     const dek = await unwrapPrivDek(parseWrap(settings.passWrap), kek);
     unlockAttempts.delete(profileId);
-    await adoptPrivDek(deps, profileId, dek);
+    await adoptPrivDek(deps, mine, dek);
+    if (needsCode(settings)) forgetNeedsCode(deps, profileId, settings);
     return { ok: true, status: privStatus(deps, profileId) };
   } catch (error) {
     if (!(error instanceof KeyUnwrapError)) throw error;
     unlockAttempts.set(profileId, registerFailedAttempt(state, nowIso));
     return { ok: false, reason: "wrongCredential" };
+  }
+}
+
+// --- Changing what opens the section -----------------------------------------
+//
+// The DEK never changes; what changes is the wrap of it that a typed secret
+// opens. Three things do that: the way back in on the lock screen, a changed
+// account passcode, and an account opened with its Recovery Kit. All three go
+// through `wrapFor` (the new wrap is proved to open to the same key before it
+// is written) and `replacePassWraps` (one transaction: the row is still the one
+// the work began with, and what is read back is what was written). The code's
+// own wrap is passed through untouched, so at every moment, a crash included,
+// the row is the old one or the new one and the recovery code opens either.
+
+/** The half of the row that a new credential replaces. */
+interface PassWrap {
+  passSalt: string;
+  passWrap: string;
+  usesAccountPasscode: boolean;
+}
+
+interface PassWrapChange {
+  profileId: string;
+  before: PrivateSettings;
+  next: PassWrap;
+}
+
+/** Takes the mark off a section that its own password has just opened: the old device secret is back. The section is open either way, so a failure here is only logged. */
+function forgetNeedsCode(deps: PrivDeps, profileId: string, before: PrivateSettings): void {
+  const { passSalt, usesAccountPasscode } = before;
+  try {
+    const passWrap = JSON.stringify(parseWrap(before.passWrap));
+    replacePassWraps(deps, [{ profileId, before, next: { passSalt, passWrap, usesAccountPasscode } }]);
+  } catch (error) {
+    console.error("Failed to note that the private section opens with its own password again:", error);
+  }
+}
+
+/** The DEK, or null when `credential` is not what the row was locked with. The caller owns the bytes and zeroes them. */
+async function dekByCredential(
+  deps: PrivDeps,
+  settings: PrivateSettings,
+  credential: string,
+): Promise<Uint8Array | null> {
+  const kek = await derivePrivCredentialKey(
+    credential,
+    fromBase64(settings.passSalt),
+    deps.deviceSecret(),
+    parseKdf(settings.kdf),
+  );
+  try {
+    return await unwrapPrivDek(parseWrap(settings.passWrap), kek);
+  } catch (error) {
+    if (error instanceof KeyUnwrapError) return null;
+    throw error;
+  }
+}
+
+/**
+ * The DEK out of the recovery code's own wrap, or null when that wrap does not open with this code: another code, an
+ * edited wrap, or one that is not a wrap at all. Null too when it opens to a key that opens none of the notes there
+ * are, because the caller is about to write that key over the only other copy. `canonical` is a normalized code. The
+ * caller owns the bytes and zeroes them.
+ */
+async function dekByCode(
+  deps: PrivDeps,
+  profileId: string,
+  settings: PrivateSettings,
+  canonical: string,
+): Promise<Uint8Array | null> {
+  if (settings.kitSalt === null || settings.kitWrap === null) return null;
+  let wrap: WrappedKey;
+  try {
+    wrap = parseWrap(settings.kitWrap);
+  } catch {
+    return null;
+  }
+  let dek: Uint8Array;
+  try {
+    dek = await unwrapPrivDekWithKit(
+      wrap,
+      canonical,
+      fromBase64(settings.kitSalt),
+      parseKdf(settings.kdf),
+    );
+  } catch (error) {
+    if (error instanceof KeyUnwrapError) return null;
+    throw error;
+  }
+  try {
+    if (await opensTheNotes(deps, profileId, dek)) return dek;
+  } catch (error) {
+    dek.fill(0);
+    throw error;
+  }
+  dek.fill(0);
+  return null;
+}
+
+/** Whether `dek` is the key of this section's notes: it opens one of them, or there is none to ask. One damaged note does not decide it. */
+async function opensTheNotes(deps: PrivDeps, profileId: string, dek: Uint8Array): Promise<boolean> {
+  const store = deps.privateNotes(profileId);
+  const notes = store.list();
+  for (const { id } of notes) {
+    try {
+      await openPrivNote(dek, id, store.maxVersionSeq(id) + 1, store.readSealed(id));
+      return true;
+    } catch {
+      // the next one answers
+    }
+  }
+  return notes.length === 0;
+}
+
+/** `dek` under a new credential, proved to open to the same key. Under the row's own KDF parameters, because the code's wrap is read with them too. */
+async function wrapFor(
+  deps: PrivDeps,
+  settings: PrivateSettings,
+  dek: Uint8Array,
+  credential: string,
+): Promise<Pick<PassWrap, "passSalt" | "passWrap">> {
+  const salt = generateSalt();
+  const kek = await derivePrivCredentialKey(
+    credential,
+    salt,
+    deps.deviceSecret(),
+    parseKdf(settings.kdf),
+  );
+  const wrap = await wrapPrivDek(dek, kek);
+  const opened = await unwrapPrivDek(wrap, kek);
+  const same = opened.length === dek.length && opened.every((byte, index) => byte === dek[index]);
+  opened.fill(0);
+  if (!same) throw new Error("The new wrap of the private section's key does not open to that key.");
+  return { passSalt: toBase64(salt), passWrap: JSON.stringify(wrap) };
+}
+
+/**
+ * Writes every change, and whatever `alongside` writes, in ONE transaction, or nothing. Synchronous from the session
+ * check to the commit: no lock and no other account's database can come in between.
+ */
+function replacePassWraps(
+  deps: PrivDeps,
+  changes: readonly PassWrapChange[],
+  alongside?: () => void,
+): void {
+  if (!deps.stillThisSession()) {
+    throw new Error("The account was locked while the private section's keys were being replaced.");
+  }
+  deps.runInTransaction(() => {
+    for (const { profileId, before, next } of changes) {
+      const store = deps.privateSettings(profileId);
+      const { kdf, passSalt, passWrap, kitSalt, kitWrap, usesAccountPasscode } = before;
+      const now = store.get();
+      if (now === null || !sameKeys(now, { kdf, passSalt, passWrap, kitSalt, kitWrap, usesAccountPasscode })) {
+        throw new Error("The private section's keys changed while they were being replaced.");
+      }
+      const wanted: ReplacePrivateWrapsInput = { kdf, kitSalt, kitWrap, ...next };
+      if (!sameKeys(store.replaceWraps(wanted, deps.now().toISOString()), wanted)) {
+        throw new Error("The private section's keys do not read back as they were written.");
+      }
+    }
+    alongside?.();
+  });
+}
+
+function sameKeys(row: ReplacePrivateWrapsInput, wanted: ReplacePrivateWrapsInput): boolean {
+  return (
+    row.kdf === wanted.kdf &&
+    row.passSalt === wanted.passSalt &&
+    row.passWrap === wanted.passWrap &&
+    row.kitSalt === wanted.kitSalt &&
+    row.kitWrap === wanted.kitWrap &&
+    row.usesAccountPasscode === wanted.usesAccountPasscode
+  );
+}
+
+/**
+ * The two ways back in when the section's own password or passcode does not open it, and a new one in its place:
+ *
+ *  - the RECOVERY CODE, whose wrap never depended on this device. After it, the section opens with a new password, or
+ *    with the account passcode where it uses that one (which has to be proved, as at setup);
+ *  - the PREVIOUS ACCOUNT PASSCODE, for a section that uses the account passcode and was locked when an earlier release
+ *    changed only the account's half. After it, the section uses the present passcode, which is proved the same way.
+ *
+ * Attempts pay `privUnlock`'s own escalating delay, on the same counter, checked before any key derivation. A refusal
+ * writes nothing. Neither secret goes into an answer, an error or a log.
+ */
+export async function privReopen(
+  deps: PrivDeps,
+  profileId: string,
+  input: PrivReopenInput,
+): Promise<PrivReopenResult> {
+  const before = deps.privateSettings(profileId).get();
+  if (before === null) return { ok: false, reason: "notSetUp" };
+  if (input.with === "recoveryCode" && before.kitSalt === null) {
+    return { ok: false, reason: "noRecoveryCode" };
+  }
+
+  const attemptedAt = deps.now().toISOString();
+  const lockedForMs = remainingLockMs(
+    unlockAttempts.get(profileId) ?? INITIAL_ATTEMPT_STATE,
+    attemptedAt,
+  );
+  if (lockedForMs > 0) return { ok: false, reason: "throttled", lockedForMs };
+
+  const canonical = input.with === "recoveryCode" ? normalizeRecoveryCode(input.recoveryCode) : null;
+  if (input.with === "recoveryCode" && canonical === null) {
+    return { ok: false, reason: "wrongRecoveryCode" };
+  }
+
+  const mine = beginOpening(profileId);
+  // The new credential first: a refusal of it must not cost the person the
+  // code's attempt, and nothing secret is in hand yet.
+  const usesAccountPasscode = followsAccount(deps, before);
+  if (usesAccountPasscode) {
+    const check = await deps.verifyAccountPasscode(input.newCredential);
+    if (!check.ok) {
+      return check.reason === "throttled"
+        ? { ok: false, reason: "throttled", lockedForMs: check.lockedForMs }
+        : { ok: false, reason: "wrongPasscode" };
+    }
+  } else if (validatePasscode(input.newCredential) !== null) {
+    return { ok: false, reason: "weakCredential" };
+  }
+
+  const dek =
+    input.with === "previousPasscode"
+      ? await dekByCredential(deps, before, input.previousPasscode)
+      : canonical === null
+        ? null
+        : await dekByCode(deps, profileId, before, canonical);
+  if (dek === null) {
+    unlockAttempts.set(
+      profileId,
+      registerFailedAttempt(unlockAttempts.get(profileId) ?? INITIAL_ATTEMPT_STATE, attemptedAt),
+    );
+    if (canonical === null) return { ok: false, reason: "wrongPreviousPasscode" };
+    return {
+      ok: false,
+      reason: (await deps.isAccountRecoveryCode(canonical))
+        ? "recoveryRecordUnusable"
+        : "wrongRecoveryCode",
+    };
+  }
+
+  try {
+    const next = { ...(await wrapFor(deps, before, dek, input.newCredential)), usesAccountPasscode };
+    replacePassWraps(deps, [{ profileId, before, next }]);
+  } catch (error) {
+    dek.fill(0);
+    throw error;
+  }
+  unlockAttempts.delete(profileId);
+  await adoptPrivDek(deps, mine, dek);
+  return { ok: true, status: privStatus(deps, profileId) };
+}
+
+/**
+ * The private half of a changed account passcode: every section that opens with the passcode being replaced gets a wrap
+ * under the new one, whether it is unlocked or not, because the old passcode is in hand. The answer is the function that
+ * writes both halves in one transaction (`main/auth.ts`'s `PasscodeCompanion`): the account's own file is the last write
+ * before the commit, so a failure of either leaves both on the old passcode. The one gap left is a crash between that
+ * write and the commit: the section is then on the previous passcode, which `privReopen` takes.
+ *
+ * A removed passcode (`to: null`) becomes the section's own password. A section that `from` does not open is still on an
+ * earlier passcode and is left alone, and so is one whose record cannot be read: the account's passcode changes without it.
+ */
+export async function privFollowPasscodeChange(
+  deps: PrivDeps,
+  { from, to }: { from: string; to: string | null },
+): Promise<(writeAccount: () => void) => void> {
+  const changes: PassWrapChange[] = [];
+  for (const profileId of deps.listProfileIds()) {
+    const before = deps.privateSettings(profileId).get();
+    if (before === null || !before.usesAccountPasscode) continue;
+    let dek: Uint8Array | null = null;
+    try {
+      dek = await dekByCredential(deps, before, from);
+    } catch (error) {
+      console.error("A private section's record cannot be read, so it does not follow the account passcode:", error);
+    }
+    if (dek === null) continue;
+    try {
+      const { passSalt, passWrap } = to === null ? before : await wrapFor(deps, before, dek, to);
+      changes.push({ profileId, before, next: { passSalt, passWrap, usesAccountPasscode: to !== null } });
+    } finally {
+      dek.fill(0);
+    }
+  }
+  return (writeAccount) => replacePassWraps(deps, changes, writeAccount);
+}
+
+/**
+ * The private half of an account opened with its Recovery Kit. The code has just opened the account and the new account
+ * passcode is known, so a section that uses that passcode is set to it here, through the code's own wrap. A section with
+ * a password of its own is not touched where the device is the same; where the device got a new secret
+ * (`deviceChanged`), that password can no longer open it, and the mark makes the lock screen ask for the code at once.
+ *
+ * The account is open whatever comes of this, so a section that cannot be settled is only logged and the others go on: it
+ * still opens with the code, on its own lock screen.
+ */
+export async function privAfterAccountRecovery(
+  deps: PrivDeps,
+  recovered: { recoveryCode: string; newPasscode: string | null; deviceChanged: boolean },
+): Promise<void> {
+  const canonical = normalizeRecoveryCode(recovered.recoveryCode);
+  for (const profileId of deps.listProfileIds()) {
+    try {
+      const before = deps.privateSettings(profileId).get();
+      if (before === null) continue;
+      let next: PassWrap | null = null;
+      if (before.usesAccountPasscode && recovered.newPasscode !== null && canonical !== null) {
+        const dek = await dekByCode(deps, profileId, before, canonical);
+        if (dek !== null) {
+          try {
+            next = { ...(await wrapFor(deps, before, dek, recovered.newPasscode)), usesAccountPasscode: true };
+          } finally {
+            dek.fill(0);
+          }
+        }
+      }
+      if (next === null && recovered.deviceChanged) {
+        const { passSalt, usesAccountPasscode } = before;
+        next = { passSalt, passWrap: markNeedsCode(before.passWrap), usesAccountPasscode };
+      }
+      if (next !== null) replacePassWraps(deps, [{ profileId, before, next }]);
+    } catch (error) {
+      console.error("Failed to settle a private section after the account recovery:", error);
+    }
   }
 }
 
@@ -1036,68 +1439,117 @@ export function privSetLockPrefs(
   return privStatus(deps, profileId);
 }
 
-/** The BrowserWindow 'minimize' hook: locks the open section when its profile's preference says so — after the open editors have flushed and through `lockAfterPendingCaptures`, since a minimize IS somebody walking away from the surface, and the realistic way to lose an edit is to type and minimize within the write's debounce (DC-149). A missing row (unreachable while unlocked) locks defensively — the fail-safe direction. */
+/** The BrowserWindow 'minimize' hook: locks the open section when its profile's preference says so — after the open editors have flushed and through `lockAfterPendingCaptures`, since a minimize IS somebody walking away from the surface, and the realistic way to lose an edit is to type and minimize within the write's debounce (DC-149). A section that is still being opened has no editor to wait for and stays shut. A missing row (a section being set up) locks — the preference every section starts with. */
 export function privHandleMinimize(deps: PrivDeps): void {
-  const session = privSession;
-  if (session === null) return;
-  const settings = deps.privateSettings(session.profileId).get();
-  if (settings === null || settings.lockOnMinimize) lockWhenEditorsFlushed(deps);
+  const locks = ({ profileId }: { profileId: string }) => deps.privateSettings(profileId).get()?.lockOnMinimize ?? true;
+  if (opening !== null && locks(opening)) opening = null;
+  if (privSession !== null && locks(privSession)) lockWhenEditorsFlushed(deps);
 }
 
 // --- Recovery Kit regeneration across the account ----------------------------
 
+/** The code's half of the row: both or neither. */
+type KitWrap = { kitSalt: string; kitWrap: string } | { kitSalt: null; kitWrap: null };
+
 /**
- * The PRIV half of `auth:regenerate-recovery` (ADR-057 §4): the account flow
- * just minted `recoveryCode` and re-wrapped the DATA key under it — this
- * walks every profile whose PRIV keeps a kit wrap and settles it against the
- * new code, because a wrap the OLD code still opens would quietly keep a
- * sheet the user was just told to destroy able to open their private notes.
- *
- *  - The profile whose section is UNLOCKED right now: its DEK is in hand, so
- *    the kit wrap is properly re-wrapped under the new canonical code with a
- *    fresh PRIV salt.
- *  - Every other kit-carrying profile: the DEK is sealed away, so the stale
- *    wrap is DROPPED to NULL — honest degradation (the credential still
- *    opens the section; PRIV settings can re-mint a kit wrap on the next
- *    regeneration while unlocked) over a standing lie.
+ * `dek` under the recovery code, over a salt of its own: the same code opens the account over another salt, and that is
+ * what keeps the two apart (see `privKeys.ts`'s module header).
  */
-export async function rewrapPrivKitsForNewCode(
-  deps: PrivDeps,
-  recoveryCode: string,
-): Promise<void> {
+async function kitWrapFor(dek: Uint8Array, recoveryCode: string, kdf: KdfParams): Promise<KitWrap> {
   const canonical = normalizeRecoveryCode(recoveryCode);
   if (canonical === null) {
     throw new Error("Internal error: the freshly minted recovery code failed to normalize.");
   }
-  const nowIso = deps.now().toISOString();
-  for (const profileId of deps.listProfileIds()) {
-    const store = deps.privateSettings(profileId);
-    const settings = store.get();
-    if (settings === null || settings.kitSalt === null) continue;
+  const salt = generateSalt();
+  const wrap = await wrapPrivDekWithKit(dek, canonical, salt, kdf);
+  return { kitSalt: toBase64(salt), kitWrap: JSON.stringify(wrap) };
+}
 
-    const unchanged: ReplacePrivateWrapsInput = {
-      kdf: settings.kdf,
-      passSalt: settings.passSalt,
-      passWrap: settings.passWrap,
-      kitSalt: null,
-      kitWrap: null,
-      usesAccountPasscode: settings.usesAccountPasscode,
-    };
-    if (privSession !== null && privSession.profileId === profileId) {
-      const salt = generateSalt();
-      const wrap = await wrapPrivDekWithKit(
-        privSession.dek,
-        canonical,
-        salt,
-        parseKdf(settings.kdf),
-      );
-      store.replaceWraps(
-        { ...unchanged, kitSalt: toBase64(salt), kitWrap: JSON.stringify(wrap) },
-        nowIso,
-      );
-    } else {
-      store.replaceWraps(unchanged, nowIso);
+/** What a new recovery code would take away from the `losing` sections, which have the present one and whose keys are not at hand. */
+function codeLossOf(deps: PrivDeps, withCode: readonly string[], losing: readonly string[], presentGiven: boolean): PrivCodeLoss {
+  if (presentGiven) return "privateOtherCode";
+  if (losing.some((profileId) => privStatus(deps, profileId).needsRecoveryCode)) return "privateNeedsCode";
+  return withCode.length > 1 ? "privateInSeveralProfiles" : "privateLocked";
+}
+
+/**
+ * A new recovery code for the account and for every private section that has the present one, because a wrap that the old
+ * code still opens would quietly keep a sheet the person was just told to destroy able to open their private notes.
+ *
+ * A section keeps the code only where its key is at hand: it is open, or the person has given the present code, which is
+ * proved and opens the others. Where one would lose it, nothing is changed and the answer says what would be lost, until
+ * the person accepts that. Such a section is then left to its own credential.
+ *
+ * The keys are copies made before the new code is: a lock in the middle (the idle timer, a minimised window) can neither
+ * drop a wrap nor zero a key while it is being sealed. The rows are read again when they are written, so a credential that
+ * changed meanwhile stays changed.
+ *
+ * Every wrap is ready before anything is written, and then the sections, what `alongside` writes and, last, the account's
+ * own file go in one transaction. Whatever fails, the commit included, leaves the present code in force everywhere, so
+ * nobody is left with a code they were never shown. Only a crash between the account's file and the end of the commit does.
+ */
+export async function privRenewCode(
+  deps: PrivDeps,
+  answer: PrivCodeLossAnswer,
+  alongside?: (recoveryCode: string) => Promise<() => void>,
+): Promise<{ ok: true; recoveryCode: string } | { ok: false; reason: PrivCodeLoss | "wrongRecoveryCode" }> {
+  const sections = new Map<string, PrivateSettings>();
+  for (const profileId of deps.listProfileIds()) {
+    const settings = deps.privateSettings(profileId).get();
+    if (settings !== null && settings.kitSalt !== null) sections.set(profileId, settings);
+  }
+  const keys = new Map<string, Uint8Array>();
+  try {
+    if (privSession !== null && sections.has(privSession.profileId)) {
+      keys.set(privSession.profileId, Uint8Array.from(privSession.dek));
     }
+    const presentGiven = answer !== null && answer !== "accept";
+    if (presentGiven) {
+      const canonical = normalizeRecoveryCode(answer.presentCode);
+      if (canonical === null || !(await deps.isAccountRecoveryCode(canonical))) {
+        return { ok: false, reason: "wrongRecoveryCode" };
+      }
+      for (const [profileId, settings] of sections) {
+        if (keys.has(profileId)) continue;
+        const dek = await dekByCode(deps, profileId, settings, canonical);
+        if (dek !== null) keys.set(profileId, dek);
+      }
+    }
+    const withCode = [...sections.keys()];
+    const losing = withCode.filter((profileId) => !keys.has(profileId));
+    if (losing.length > 0 && answer !== "accept") {
+      return { ok: false, reason: codeLossOf(deps, withCode, losing, presentGiven) };
+    }
+
+    const recoveryCode = await deps.regenerateRecoveryKit(async (minted) => {
+      const wraps = new Map<string, KitWrap>();
+      for (const [profileId, settings] of sections) {
+        const dek = keys.get(profileId);
+        if (dek !== undefined) wraps.set(profileId, await kitWrapFor(dek, minted, parseKdf(settings.kdf)));
+      }
+      const writeAlongside = await alongside?.(minted);
+      return (writeAccount) => {
+        // Another account's sections can be open by now, and they have nothing to do with this code.
+        if (!deps.stillThisSession()) {
+          throw new Error("The account was locked while a new recovery code was being made.");
+        }
+        deps.runInTransaction(() => {
+          for (const profileId of deps.listProfileIds()) {
+            const store = deps.privateSettings(profileId);
+            const settings = store.get();
+            if (settings === null || settings.kitSalt === null) continue;
+            const { kdf, passSalt, passWrap, usesAccountPasscode } = settings;
+            const kit = wraps.get(profileId) ?? { kitSalt: null, kitWrap: null };
+            store.replaceWraps({ kdf, passSalt, passWrap, usesAccountPasscode, ...kit }, deps.now().toISOString());
+          }
+          writeAlongside?.();
+          writeAccount();
+        });
+      };
+    });
+    return { ok: true, recoveryCode };
+  } finally {
+    for (const dek of keys.values()) dek.fill(0);
   }
 }
 
