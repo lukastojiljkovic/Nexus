@@ -229,6 +229,9 @@ dependency updates since 3.0.0.
   GHSA-qm7q-q8h9-jg8q (moderate): in its SAFE_FOR_TEMPLATES mode, which is
   off in Mermaid's defaults, sanitised output could put a template expression
   back together when it was parsed again.
+- **es-toolkit 1.54.0**, replacing 1.50.0, for GHSA-mc5p-3gj7-h877 (high): its
+  `template` function could run options from outside as code. It comes with
+  Mermaid, which draws the canvas's diagrams and never calls that function.
 - **cross-spawn 7.1.2**, replacing 7.0.6, for GHSA-ghv9-86vm-4v8m (critical)
   and GHSA-w3gc-668g-rf8f (high): on Windows, an argument passed to a batch file
   could break out of its quoting and run a command. The shipped copy comes
