@@ -3,11 +3,13 @@ import { rmSync } from "node:fs";
 import type { KnowledgeHit, KnowledgeQuery, KnowledgeStatus, SourceKind } from "@nexus/core";
 import type { NexusDatabase } from "@nexus/db";
 import { createKnowledgeService } from "./index.js";
+import { KnowledgeStore } from "./store.js";
 import type { ManualPage } from "./types.js";
 import {
   NOW,
   fixedEmbedder,
   insertNote,
+  insertNoteAttachment,
   insertProfile,
   insertTask,
   tempDatabase,
@@ -67,6 +69,17 @@ afterEach(() => {
 afterAll(() => {
   db.close();
   rmSync(dir, { recursive: true, force: true });
+});
+
+const serviceDeps = () => ({
+  profileId,
+  db: db.raw,
+  userData: dir,
+  packPublicKeyPem: null,
+  manualPages: MANUAL,
+  embedder: () => Promise.resolve(null),
+  embedderId: () => Promise.resolve(null),
+  autoIndex: false,
 });
 
 function service(
@@ -306,6 +319,63 @@ describe("createKnowledgeService", () => {
     await svc.sync(NEVER);
 
     expect(await svc.status()).toEqual({ indexedChunks: 0, pendingSources: 5, embedderId: null });
+  });
+
+  it.each(["note", "file"] as const)("does not write back a %s that goes while the pass is under way", async (kind) => {
+    for (const id of ["n1", "n2", "n3"]) {
+      insertNote(db, { id, profileId, title: id, plaintext: `Beleška ${id}.` });
+      insertNoteAttachment(db, { id: `f-${id}`, noteId: id, fileName: `${id}.txt`, text: `Prilog ${id}.` });
+    }
+    const [first, second] = kind === "note" ? ["n1", "n2"] : ["f-n1", "f-n2"];
+    const indexed = (id: string): boolean =>
+      db.raw.prepare("SELECT 1 FROM knowledge_chunks WHERE profile_id = ? AND source_id = ?").get(profileId, id) !== undefined;
+    let gone = false;
+    let writtenBack = false;
+    const svc = createKnowledgeService({
+      ...serviceDeps(),
+      // Asked before every document: the pass has read all three by now, and written the first. It is asked again
+      // before the third, which is before the pass ends and clears whatever has no note any more.
+      isSessionLive: () => {
+        if (gone && indexed(second)) writtenBack = true;
+        if (!gone && indexed(first)) {
+          gone = true;
+          expect(indexed(second)).toBe(false);
+          db.raw.prepare("DELETE FROM notes WHERE id = 'n2'").run();
+          new KnowledgeStore(db.raw, profileId).dropNote("n2", ["f-n2"]);
+        }
+        return true;
+      },
+    });
+
+    await svc.sync(NEVER);
+
+    expect(gone).toBe(true);
+    expect(writtenBack).toBe(false);
+    expect([indexed(first), indexed(second)]).toEqual([true, false]);
+  });
+
+  it("embeds the other passages when one goes while its vector is being computed", async () => {
+    insertNote(db, { id: "n1", profileId, title: "Prva", plaintext: "Mleko i hleb." });
+    insertNote(db, { id: "n2", profileId, title: "Druga", plaintext: "Ulje i filter." });
+    const embedder = fixedEmbedder({ "Mleko i hleb.": [1, 0], "Ulje i filter.": [0, 1] });
+    const svc = service({
+      embedder: () =>
+        Promise.resolve({
+          ...embedder,
+          embed: (texts: readonly string[], signal: AbortSignal) => {
+            db.raw.prepare("DELETE FROM notes WHERE id = 'n1'").run();
+            new KnowledgeStore(db.raw, profileId).dropNote("n1", []);
+            return embedder.embed(texts, signal);
+          },
+        }),
+    });
+
+    await svc.sync(NEVER);
+
+    const embedded = db.raw
+      .prepare("SELECT c.source_id AS id FROM knowledge_vectors v JOIN knowledge_chunks c ON c.id = v.chunk_id WHERE c.kind = 'note' AND c.profile_id = ?")
+      .all(profileId);
+    expect(embedded).toEqual([{ id: "n2" }]);
   });
 
   it("does nothing with an already-aborted signal", async () => {

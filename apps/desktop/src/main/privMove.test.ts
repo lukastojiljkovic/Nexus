@@ -31,6 +31,9 @@ import {
   resetPrivStateForTests,
   type PrivDeps,
 } from "./priv.js";
+import { createKnowledgeService } from "./assistant/knowledge/index.js";
+import { KnowledgeStore, mergeKnowledgeIndex } from "./assistant/knowledge/store.js";
+import { compactNow } from "./notes.js";
 import { moveNoteToPrivate, movePrivateNoteOut, type PrivMoveDeps } from "./privMove.js";
 
 /** Argon2id small enough for a test run — `priv.test.ts`'s own parameters. */
@@ -117,6 +120,8 @@ function makeDeps(): PrivMoveDeps {
       rebuildSearchIndex(db.raw);
     },
     mergeSearchIndex: () => mergeSearchIndex(db.raw),
+    knowledge: (pid) => new KnowledgeStore(db.raw, pid),
+    mergeKnowledgeIndex: () => mergeKnowledgeIndex(db.raw),
     settleUndoAfterCrossing: () => {},
     now: () => new Date(),
   };
@@ -181,8 +186,8 @@ async function writePrivateNote(deps: PrivMoveDeps, files: [fileName: string, by
 }
 
 /** How many rows of the search index's own data hold `word`, a deleted note's words included. */
-function indexRowsNaming(word: string): number {
-  const sql = "SELECT count(*) AS n FROM search_fts_data WHERE instr(block, CAST(? AS BLOB)) > 0";
+function indexRowsNaming(word: string, index: "search_fts" | "knowledge_fts" = "search_fts"): number {
+  const sql = `SELECT count(*) AS n FROM ${index}_data WHERE instr(block, CAST(? AS BLOB)) > 0`;
   return (db.raw.prepare(sql).get(word) as { n: number }).n;
 }
 
@@ -304,6 +309,39 @@ describe("moveNoteToPrivate", () => {
 
     expect([indexRowsNaming("ranija"), indexRowsNaming("zebrica")]).toEqual([0, 0]);
     expect(indexRowsNaming("javna")).toBeGreaterThan(0);
+  });
+
+  it("leaves the assistant nothing of the note or of its files", async () => {
+    const deps = makeDeps();
+    await setUpPriv(deps);
+    const stays = createPublicNote(deps, "javna");
+    const noteId = createPublicNote(deps, "zebrica");
+    compactNow(deps.notes(profileId), stays);
+    compactNow(deps.notes(profileId), noteId);
+    const now = new Date().toISOString();
+    const { sha256 } = await deps.saveBlob(new Uint8Array([1]));
+    const row = deps.noteAttachments(profileId).add(noteId, { fileName: "a.txt", mime: "text/plain", sizeBytes: 1, sha256 }, now);
+    deps.noteAttachments(profileId).setExtractedText(row.id, "tekst sa žirafom");
+    const assistant = createKnowledgeService({
+      db: db.raw,
+      profileId,
+      userData: dir,
+      packPublicKeyPem: null,
+      manualPages: [],
+      autoIndex: false,
+      embedder: () => Promise.resolve(null),
+      embedderId: () => Promise.resolve(null),
+    });
+    await assistant.sync(new AbortController().signal);
+    const found = async (text: string): Promise<string[]> =>
+      (await assistant.search({ text, limit: 5, locale: "sr" }, new AbortController().signal)).map((hit) => hit.text);
+    expect([await found("zebrica"), await found("žirafom")]).toEqual([["zebrica"], ["tekst sa žirafom"]]);
+
+    expect(await moveNoteToPrivate(deps, profileId, noteId)).toMatchObject({ ok: true });
+
+    expect([await found("zebrica"), await found("žirafom")]).toEqual([[], []]);
+    expect(await found("javna")).toEqual(["javna"]);
+    expect([indexRowsNaming("zebrica", "knowledge_fts"), indexRowsNaming("zirafom", "knowledge_fts")]).toEqual([0, 0]);
   });
 
   it("answers that the note has moved even when the search index cannot be rebuilt", async () => {

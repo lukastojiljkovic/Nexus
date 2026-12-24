@@ -1,6 +1,7 @@
 import { mergeNoteState, remapNoteState } from "@nexus/core";
 import { MAX_NOTE_ATTACHMENT_BYTES, MAX_NOTE_UPDATE_BYTES } from "@nexus/db";
 import type { CardStore, NoteAttachmentStore, NoteStore } from "@nexus/db";
+import type { KnowledgeStore } from "./assistant/knowledge/store.js";
 import { extractAttachmentText } from "./attachmentText.js";
 import { compactNow } from "./notes.js";
 import {
@@ -53,6 +54,10 @@ export interface PrivMoveDeps {
   notes(profileId: string): NoteStore;
   noteAttachments(profileId: string): NoteAttachmentStore;
   cards(profileId: string): CardStore;
+  /** What the assistant has indexed of the profile (`assistant/knowledge/store.ts`). */
+  knowledge(profileId: string): KnowledgeStore;
+  /** `mergeKnowledgeIndex` over the whole database. */
+  mergeKnowledgeIndex(): void;
   /** The PUBLIC content-addressed blob store's read half (`main/attachments.ts`' `readBlob` over both roots). */
   readBlob(sha256: string): Promise<Uint8Array | null>;
   /** `created` is false for a file that was already on the disk, which a failed move must leave there. */
@@ -64,7 +69,7 @@ export interface PrivMoveDeps {
   runInTransaction<T>(write: () => T): T;
   /** `rebuildSearchIndex` over the whole database — move-in's FTS token-residue scrub. */
   rebuildSearchIndex(): void;
-  /** `mergeSearchIndex`: what the rebuild leaves of the words of rows that are gone goes with this. */
+  /** `mergeSearchIndex` over the whole database: clears the words of deleted rows, which the rebuild leaves in the index's data. */
   mergeSearchIndex(): void;
   /** `restore.ts`'s own. Called in one step with the delete that ends a move, so that no undo can come between the two and a move that failed changes nothing. */
   settleUndoAfterCrossing(profileId: string, files: ReadonlyMap<string, Uint8Array>): void;
@@ -96,6 +101,7 @@ function fromBase64(value: string): Uint8Array {
  *    intact; the deck unmap is moot, the row is going away) and hard-delete
  *    the row, which cascades updates/snapshot/versions/links/tag links/
  *    attachment rows/subject links and fires the search AD triggers.
+ *    The assistant's passages of the note and of its files go in the same step.
  *    Checklist-forked tasks carry no note reference at all and simply remain,
  *    exactly as the dialog copy says.
  * 5. Release the public blobs (refcount-gated — a hash another record still
@@ -179,6 +185,7 @@ export async function moveNoteToPrivate(
   deps.runInTransaction(() => {
     deps.cards(profileId).detachCardsFromNote(noteId);
     notes.hardDelete(noteId);
+    deps.knowledge(profileId).dropNote(noteId, rows.map((row) => row.id));
   });
   deps.settleUndoAfterCrossing(profileId, publicFiles);
 
@@ -188,6 +195,7 @@ export async function moveNoteToPrivate(
   }
   await attempt(() => deps.rebuildSearchIndex());
   await attempt(() => deps.mergeSearchIndex());
+  await attempt(() => deps.mergeKnowledgeIndex());
   return { ok: true, id };
 }
 

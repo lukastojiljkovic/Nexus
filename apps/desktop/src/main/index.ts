@@ -518,6 +518,7 @@ import {
   type PrivDeps,
 } from "./priv.js";
 import { moveNoteToPrivate, movePrivateNoteOut, type PrivMoveDeps } from "./privMove.js";
+import { clearCopiesOfMovedNotes } from "./privMoveLeftovers.js";
 import {
   runBackupNow,
   startBackupScheduler,
@@ -608,6 +609,7 @@ import {
 // The window the assistant reads the offline wiki through: the ZIM service is
 // built in THIS file, so the adapter that speaks `WikiSource` over it is given
 // to the module in the same `configureAssistant` call as the rest.
+import { KnowledgeStore, mergeKnowledgeIndex } from "./assistant/knowledge/store.js";
 import { zimWikiSource } from "./assistant/knowledge/zimWiki.js";
 import { createModelHost } from "./assistant/runtime/index.js";
 import { createVoiceHost } from "./assistant/voice/host.js";
@@ -6664,6 +6666,14 @@ function startUnlockedServices(): void {
   // rather than a running service, and a harness that never ran it would
   // photograph a different app from the one a user gets on the same machine.
   migrateShellVisibility();
+  // Before the guard for the same reason, and before anything else can write:
+  // no restore, whose undo could bring a note back, can be under way yet. A
+  // failure leaves the copies for the next unlock and must not stop this one.
+  try {
+    clearCopiesOfMovedNotes(requireDb().raw);
+  } catch (error) {
+    console.error("Clearing the copies of moved notes failed (will retry on the next unlock):", error);
+  }
   if (isAutomatedRun) return;
   startNotificationScheduler(notificationSchedulerDeps());
   // The kit's modules get the same session the scheduler does, and for the same
@@ -7832,6 +7842,8 @@ function privMoveDeps(): PrivMoveDeps {
       rebuildSearchIndex(requireDb().raw);
     },
     mergeSearchIndex: () => mergeSearchIndex(requireDb().raw),
+    knowledge: (profileId) => new KnowledgeStore(requireDb().raw, profileId),
+    mergeKnowledgeIndex: () => mergeKnowledgeIndex(requireDb().raw),
     settleUndoAfterCrossing,
     now: () => new Date(),
   };

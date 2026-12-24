@@ -107,6 +107,12 @@ dependency updates since 3.0.0.
 - **A move into Private was reported as failed, although the note had moved,
   when one of the note's files could not be deleted from the disk.** The move now
   finishes and is reported as done; such a file stays on the disk, encrypted.
+- **The assistant could still find and quote a note after you moved it into
+  Private, and the text of its files, if it had read them before.** A move into
+  Private now takes them away from the assistant. The first unlock after this
+  update does the same for the notes you moved earlier, and clears the words they
+  left in the search index. Answers that already quote such a note stay in their
+  conversations.
 
 ### Security
 

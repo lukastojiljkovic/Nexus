@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3-multiple-ciphers";
 import type { AppLocation, AssistantLocale, Citation, SourceKind } from "@nexus/core";
+import { mergeFullTextIndex } from "@nexus/db";
 import type { RankedHit } from "./fusion.js";
 import type { ChunkDraft, IndexedDocument } from "./types.js";
 import { decodeVector, encodeVector, rankBySimilarity, type Similarity } from "./vectors.js";
@@ -111,6 +112,24 @@ export interface PendingChunk {
   readonly text: string;
 }
 
+/** Whether the note or the attachment a passage was read from has no row any more. A deleted note in the trash still has one. */
+const RECORD_IS_GONE = `(
+  (kind = 'note' AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.id = source_id))
+  OR (kind = 'file'
+    AND NOT EXISTS (SELECT 1 FROM note_attachments a WHERE a.id = source_id)
+    AND NOT EXISTS (SELECT 1 FROM task_attachments a WHERE a.id = source_id))
+)`;
+
+/** Drops the passages of notes and attachments that no longer exist, in every profile of the file. */
+export function dropPassagesWithoutRecord(db: DatabaseHandle): void {
+  db.prepare(`DELETE FROM knowledge_chunks WHERE ${RECORD_IS_GONE}`).run();
+}
+
+/** `mergeFullTextIndex` for the passages: clears the words of deleted ones from the index's own data. */
+export function mergeKnowledgeIndex(db: DatabaseHandle): void {
+  mergeFullTextIndex(db, "knowledge_fts");
+}
+
 function inPlaceholders(count: number): string {
   return Array(count).fill("?").join(", ");
 }
@@ -118,6 +137,7 @@ function inPlaceholders(count: number): string {
 export class KnowledgeStore {
   private readonly insertChunk: Database.Statement;
   private readonly deleteDocument: Database.Statement;
+  private readonly recordIsGone: Database.Statement;
   private readonly readCursor: Database.Statement;
   private readonly writeCursor: Database.Statement;
   private readonly countChunks: Database.Statement;
@@ -146,6 +166,9 @@ export class KnowledgeStore {
     );
     this.deleteDocument = db.prepare(
       "DELETE FROM knowledge_chunks WHERE profile_id = ? AND kind = ? AND source_id = ?",
+    );
+    this.recordIsGone = db.prepare(
+      `SELECT 1 FROM (SELECT ? AS kind, ? AS source_id) WHERE ${RECORD_IS_GONE}`,
     );
     this.readCursor = db.prepare(
       "SELECT marker FROM knowledge_cursors WHERE profile_id = ? AND source = ?",
@@ -180,7 +203,8 @@ export class KnowledgeStore {
        LIMIT ?`,
     );
     this.insertVector = db.prepare(
-      `INSERT INTO knowledge_vectors (chunk_id, model_id, dimensions, vector) VALUES (?, ?, ?, ?)
+      `INSERT INTO knowledge_vectors (chunk_id, model_id, dimensions, vector)
+       SELECT id, ?, ?, ? FROM knowledge_chunks WHERE id = ?
        ON CONFLICT (chunk_id) DO UPDATE SET
          model_id = excluded.model_id, dimensions = excluded.dimensions, vector = excluded.vector`,
     );
@@ -214,13 +238,18 @@ export class KnowledgeStore {
     this.writeCursor.run(this.profileId, source, marker);
   }
 
-  /** Replaces everything indexed under one document. Passages are written in order, so `ordinal` is the position. */
+  /**
+   * Replaces everything indexed under one document. Passages are written in order,
+   * so `ordinal` is the position. A pass reads its documents before it writes
+   * them, so a note or a file that has gone since is not written back.
+   */
   replaceDocument(doc: IndexedDocument, chunks: readonly ChunkDraft[]): void {
     const keywords = (doc.keywords ?? []).join(" ");
     const location = doc.location === undefined ? null : JSON.stringify(doc.location);
     const safety = doc.safety === true ? 1 : 0;
     this.db.transaction(() => {
       this.deleteDocument.run(this.profileId, doc.kind, doc.id);
+      if (this.recordIsGone.get(doc.kind, doc.id) !== undefined) return;
       chunks.forEach((chunk, ordinal) => {
         this.insertChunk.run(
           this.profileId,
@@ -238,6 +267,16 @@ export class KnowledgeStore {
         );
       });
     })();
+  }
+
+  /**
+   * Drops everything indexed of one note and of its files, at once rather than at
+   * the next pass: a note that goes into the private section must not be found
+   * here for a moment longer.
+   */
+  dropNote(noteId: string, fileIds: readonly string[]): void {
+    this.deleteDocument.run(this.profileId, "note", noteId);
+    for (const id of fileIds) this.deleteDocument.run(this.profileId, "file", id);
   }
 
   /** Drops every passage of these kinds whose record is gone from `search_entries`. */
@@ -320,8 +359,9 @@ export class KnowledgeStore {
     return this.pendingVectors.all(modelId, dimensions, this.profileId, limit) as PendingChunk[];
   }
 
+  /** Writes one passage's vector, unless the passage has gone while the vector was being computed. */
   setVector(chunkId: number, modelId: string, vector: Float32Array): void {
-    this.insertVector.run(chunkId, modelId, vector.length, encodeVector(vector));
+    this.insertVector.run(modelId, vector.length, encodeVector(vector), chunkId);
   }
 
   /**

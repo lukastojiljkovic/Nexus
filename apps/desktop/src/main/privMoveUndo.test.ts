@@ -47,6 +47,7 @@ import {
   resetPrivStateForTests,
   type PrivDeps,
 } from "./priv.js";
+import { KnowledgeStore, mergeKnowledgeIndex } from "./assistant/knowledge/store.js";
 import { moveNoteToPrivate, movePrivateNoteOut, type PrivMoveDeps } from "./privMove.js";
 import { gatherProfileData, gatherProfileSettings } from "./profileData.js";
 import {
@@ -164,6 +165,8 @@ const moveDeps: PrivMoveDeps = {
   runInTransaction: (write) => db.raw.transaction(write)(),
   rebuildSearchIndex: () => rebuildSearchIndex(db.raw),
   mergeSearchIndex: () => mergeSearchIndex(db.raw),
+  knowledge: (pid) => new KnowledgeStore(db.raw, pid),
+  mergeKnowledgeIndex: () => mergeKnowledgeIndex(db.raw),
   settleUndoAfterCrossing,
   now: () => new Date(),
 };
