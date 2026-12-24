@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { copy } from "./copy.js";
+import { en } from "./copy.en.js";
+import { sr } from "./copy.sr.js";
 import {
   downloadRunning,
   effectCopy,
@@ -65,6 +67,25 @@ describe("the status row's web search", () => {
 
   it("is blocked when given but the network mode refuses it", () => {
     expect(webStatus({ enabled: true, modeAllows: false })).toBe("blocked");
+  });
+});
+
+/**
+ * The switch turns on two tools, `web.search` and `web.read`, and the user consents
+ * beside this sentence. It has to name what each of them sends, and may not say
+ * that nothing else leaves the machine: a page is fetched from its own site.
+ */
+describe("the sentence beside the web search switch", () => {
+  it("names the confirmed query and the confirmed page in English", () => {
+    expect(en.web.sentence).toMatch(/query you confirm/iu);
+    expect(en.web.sentence).toMatch(/page you confirm/iu);
+    expect(en.web.sentence).not.toMatch(/nothing else/iu);
+  });
+
+  it("names the confirmed query and the confirmed page in Serbian", () => {
+    expect(sr.web.sentence).toMatch(/upit koji potvrdiš/iu);
+    expect(sr.web.sentence).toMatch(/stranica koju potvrdiš/iu);
+    expect(sr.web.sentence).not.toMatch(/ništa drugo/iu);
   });
 });
 

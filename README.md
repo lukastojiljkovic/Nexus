@@ -59,7 +59,7 @@ The repository holds the full working record, and a reader can follow it end to 
 - **Specification and PRDs** — [docs/SPECIFICATION.md](docs/SPECIFICATION.md) and [docs/prd/](docs/prd/): 37 numbered requirements documents plus a glossary; `prd/00-overview.md` is the module registry.
 - **Architecture and the ADR index** — [docs/architecture/overview.md](docs/architecture/overview.md), with [one table for every decision and its status](docs/architecture/adr/README.md).
 - **The engineering journal** — [docs/log/README.md](docs/log/README.md): four months of entries, kept by month, recording why each decision was made.
-- **The defect ledger and the gates** — [docs/defect-classes.md](docs/defect-classes.md): 149 recurring failure shapes, and the 30 `check:` scripts that enforce the ones a static check can answer.
+- **The defect ledger and the gates** — [docs/defect-classes.md](docs/defect-classes.md): 153 recurring failure shapes, and the 30 `check:` scripts that enforce the ones a static check can answer.
 - **The security baseline** — [docs/security/baseline.md](docs/security/baseline.md): the binding `SEC-*` rules.
 - **Threat models and signed deviations** — [docs/security/threat-models/](docs/security/threat-models/) and [docs/deviations.md](docs/deviations.md).
 - **The design direction** — [docs/design/direction-brief.md](docs/design/direction-brief.md); the direction that won is now the token set in `packages/tokens`.

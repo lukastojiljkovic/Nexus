@@ -1,6 +1,6 @@
 # Terms for the distributed binaries
 
-**Last updated:** 2026-10-02
+**Last updated:** 2026-12-24
 
 The **source code** of Nexus is licensed under the Apache License 2.0 — see
 [LICENSE](LICENSE). Those terms govern the code. This page states the terms
@@ -46,6 +46,15 @@ generated from the dependency tree that was packaged and from a committed record
 of the parts inside the native libraries, the fonts and the data tables. The full
 licence texts of those parts are also in the application's `licences` folder. A
 redistributor must carry those notices along with the binary.
+
+On Windows, Electron also places three DirectX files beside the executable.
+`dxcompiler.dll` is Google's build of Microsoft's open-source DirectX Shader
+Compiler, under the University of Illinois/NCSA licence that
+`LICENSES.chromium.html` reproduces. `dxil.dll` and `d3dcompiler_47.dll` are
+Microsoft's own signed files, unmodified, and Nexus's licence does not cover them.
+Microsoft lists both among the files that a program may carry under the licence
+terms of its Windows SDK: they may be passed on only unmodified and as part of a
+program.
 
 The image library **libvips** and the libraries built into it are under the LGPL
 and other licences. They ship as separate files that you may replace with your own

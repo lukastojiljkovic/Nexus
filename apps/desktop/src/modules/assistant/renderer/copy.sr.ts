@@ -431,7 +431,7 @@ export const sr = {
   },
   web: {
     sentence:
-      "Kada je pretraga weba uključena, asistent šalje tvoj upit provajderu koji alatka navede. Ništa drugo ne napušta ovaj računar.",
+      "Kada je pretraga weba uključena, asistent pita pre svake pretrage i svake stranice. Upit koji potvrdiš ide provajderu navedenom u pitanju, a stranica koju potvrdiš otvara se sa svog sajta ili sa onog na koji je taj sajt preusmeri.",
     modeBlocked:
       "Režim mreže trenutno ne dozvoljava nijednu vezu, pa pretraga weba ne radi.",
   },

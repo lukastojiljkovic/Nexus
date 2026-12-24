@@ -32,8 +32,12 @@ dependency updates since 3.0.0.
   the tar.gz does.
 - **The texts about the network are exact.** The privacy page, the README, the
   manual and Settings say what each network mode contacts, what a web search
-  sends and how a download is checked. ONNX Runtime, the library behind voice and
-  translation, now starts with its own telemetry switched off.
+  sends and how a download is checked. The sentence beside the assistant's web
+  search switch now also names the pages it opens, each after you confirm it; it
+  used to say that nothing but your query leaves the computer. ONNX Runtime, the
+  library behind voice and translation, can send usage events on Linux and macOS;
+  Nexus itself now switches that off. On Windows it has no such switch and sends
+  nothing itself, but it writes trace events to Windows, as the privacy page explains.
 - **The translator and the assistant say when Windows lacks what they need.** Both
   use Microsoft Visual C++ Redistributable (x64), which Nexus does not include.
   Where it is missing or out of date, the page now names it and has a button that

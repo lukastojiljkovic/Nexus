@@ -1,6 +1,6 @@
 # Privacy
 
-**Last updated:** 2026-12-22
+**Last updated:** 2026-12-24
 
 Nexus is a desktop application with no server. It is built so that the answer to
 "what does this app send?" is short, and so that the short answer can be checked
@@ -113,6 +113,13 @@ until both hold. Each search and each page the assistant opens is shown to you
 first, with the host it goes to, and nothing is sent unless you confirm it. A
 search sends the query to the provider you chose: Wikipedia (the default, in the
 app's language), a SearXNG instance you name, or Brave Search with your own key.
+A page is fetched from its own site, and from the site it redirects to if it does.
+
+**Docker, if you use it for circuit code, makes a connection of its own.** The
+Docker profile of the runner in Electronics starts Docker on your computer, and on
+the first run Docker, not Nexus, downloads an image from Docker Hub, in every
+network mode, Offline only included. The runner is off until you enable it, and
+the dialog says this before you press Run.
 
 **In every mode there is no telemetry, no analytics and no crash reporting.** No
 code in Nexus implements one, and the egress gate above would fail CI on the
