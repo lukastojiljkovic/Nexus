@@ -14,7 +14,9 @@ How to restore:
 4. Read the warning: "Everything now in the profile <name> will be deleted and replaced by the archive's contents."
 5. Click "Restore data" (or "Cancel").
 
-After a restore the app refreshes and shows the bar "The data was restored from a backup." with "Undo" — the undo works only until you lock or close the app.
+After a restore the app refreshes and shows the bar "The data was restored from a backup." with "Undo" — the undo works only until you lock or close the app. When something was added or changed since the restore and would be lost, Nexus lists it and asks first.
+
+A restore also deletes what no archive carries: the loans in Library, the tickets in Culture, which recipes are in a Cookbook collection, the reading history in Reference, and the assistant's chosen model and its options. "Undo" brings them back.
 
 Limits: an archive restores only into a profile of its own type (personal into personal, business into business). An archive made by a newer version of Nexus is refused by this one. If the archive carries private notes and the target section is locked, they will not be restored and the preview says so. If an attachment is missing or damaged, the record is restored without it.
 

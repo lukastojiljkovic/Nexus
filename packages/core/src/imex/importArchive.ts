@@ -2139,9 +2139,17 @@ function parseSubject(raw: Record<string, unknown>): ExportSubject {
   const color = enumStr(raw.color, "color", SUBJECT_COLORS);
   const semester = nullableStr(raw.semester, "semester");
   const archived = bool(raw.archived, "archived");
+  const targetRetention = ownRetention(raw.targetRetention);
   const createdAt = isoDateTime(raw.createdAt, "createdAt");
   const updatedAt = isoDateTime(raw.updatedAt, "updatedAt");
-  return { id, profileId, name, color, semester, archived, createdAt, updatedAt };
+  return { id, profileId, name, color, semester, archived, targetRetention, createdAt, updatedAt };
+}
+
+/** The retention target of one subject or deck (migration 094), in the range the profile's own has. Null is "as the profile says", and so is its absence in an archive older than the column. */
+function ownRetention(value: unknown): number | null {
+  return value === undefined || value === null
+    ? null
+    : numberInRange(value, "targetRetention", MIN_TARGET_RETENTION, MAX_TARGET_RETENTION);
 }
 
 /** `parseTaskAttachment`'s twin, and deliberately identical: migration 035's `subject_attachments` is migration 024's `task_attachments` with a subject on the other end. `sizeBytes` is `positiveInt` because both tables CHECK it. */
@@ -2187,9 +2195,10 @@ function parseDeck(raw: Record<string, unknown>): ExportDeck {
   const profileId = idStr(raw.profileId, "profileId");
   const subjectId = idStr(raw.subjectId, "subjectId");
   const name = nonEmptyStr(raw.name, "name");
+  const targetRetention = ownRetention(raw.targetRetention);
   const createdAt = isoDateTime(raw.createdAt, "createdAt");
   const updatedAt = isoDateTime(raw.updatedAt, "updatedAt");
-  return { id, profileId, subjectId, name, createdAt, updatedAt };
+  return { id, profileId, subjectId, name, targetRetention, createdAt, updatedAt };
 }
 
 function parseCard(raw: Record<string, unknown>, era: ArchiveEra): ExportCard {
@@ -4750,7 +4759,7 @@ interface ReferenceRule {
 }
 
 /** What the user calls this row: the first of the fields that carry a name, a question or a payee. */
-function nameOfRow(row: unknown): string | null {
+export function recordName(row: unknown): string | null {
   if (!isRecord(row)) return null;
   for (const field of ["title", "name", "front", "payee", "fileName", "label", "scope", "date", "examDate"]) {
     const value = row[field];
@@ -4768,7 +4777,7 @@ export function archiveModuleOf(path: string): ArchiveModuleId | null {
 /** What the user calls the record on one line (1-based) of a data file, or null when the line holds none with a name. */
 export function archiveRecordName(file: string, line: number): string | null {
   try {
-    return nameOfRow(JSON.parse(file.split("\n")[line - 1] ?? ""));
+    return recordName(JSON.parse(file.split("\n")[line - 1] ?? ""));
   } catch {
     return null;
   }
@@ -4797,7 +4806,7 @@ function danglingProblem(
     module: MODULE_OF_DATA_FILE[entry.path],
     type,
     kept,
-    name: nameOfRow(entry.row),
+    name: recordName(entry.row),
   });
 }
 
@@ -5822,7 +5831,7 @@ function addMissingSubjects({ subjects, decks, exams }: Collections, ctx: ParseC
     danglingProblem(ctx, type, entry, `subjectId=${id}`, true);
     if (known.has(id)) continue;
     known.add(id);
-    const name = nameOfRow(entry.row) ?? id;
+    const name = recordName(entry.row) ?? id;
     const row: ExportSubject = {
       id, profileId, name, color: "jade", semester: null, archived: true, createdAt, updatedAt,
     };

@@ -775,7 +775,8 @@ const api: NexusApi = {
     ipcRenderer.invoke(IpcChannel.imexRestorePreview, { profileId, passphrase }),
   applyRestore: (profileId, token) =>
     ipcRenderer.invoke(IpcChannel.imexRestoreApply, { profileId, token }),
-  undoRestore: (profileId) => ipcRenderer.invoke(IpcChannel.imexRestoreUndo, { profileId }),
+  undoRestore: (profileId, discardWritten) =>
+    ipcRenderer.invoke(IpcChannel.imexRestoreUndo, { profileId, discardWritten }),
   restoreStatus: (profileId) => ipcRenderer.invoke(IpcChannel.imexRestoreStatus, { profileId }),
   cancelRestore: () => ipcRenderer.invoke(IpcChannel.imexRestoreCancel),
   pickImportArchive: () => ipcRenderer.invoke(IpcChannel.imexImportPick),

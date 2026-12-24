@@ -6411,6 +6411,9 @@ export const en = {
        */
       replaceWarningPrefix: "Everything now in the profile",
       replaceWarningSuffix: "will be deleted and replaced by the archive's contents.",
+      /** What a restore empties and no archive fills again: the rows of `unarchived.ts` (`@nexus/db`) a user can miss. */
+      notInArchive:
+        "No archive carries the loans in Library, the tickets in Culture, which recipes are in a Cookbook collection, the reading history in Reference, or the assistant's chosen model and its options. The restore deletes these too, and \"Undo\" brings them back.",
       /**
        * Row labels of the current-vs-incoming table, keyed by
        * `RestoreModuleCounts`'s own five keys — deliberately NOT
@@ -6469,6 +6472,8 @@ export const en = {
       settledKept: "Restored on their own, because what they belonged to was deleted before this archive was made:",
       settledSkipped: "Not restored, because what they belonged to was deleted before this archive was made:",
       settledPrivate: "Private notes",
+      /** The profile's own facts in the same lists, as if they were a module. */
+      profileItself: "Profile name, picture and settings",
       /**
        * Privatne beleške u pregledu (ADR-057 §6). The carries line renders as
        * „… (N).“ — the count in parentheses, one form for every count (the
@@ -6497,6 +6502,17 @@ export const en = {
       undoButton: "Undo",
       undoDismiss: "Dismiss notification",
       undoError: "The undo failed. Try again.",
+      /** Asked before an undo that would also take away what was written since (`UndoWrittenDialog`). */
+      undoWritten: {
+        title: "Undo and delete newer work?",
+        question:
+          "Undoing returns the profile to what it was before the import or the restore. Everything listed here was added or changed since then, and would be lost for good.",
+        /** Instead of `question`, with no list, when the two states could not be compared. */
+        questionUnknown:
+          "Undoing returns the profile to what it was before the import or the restore. It could not be checked what was added or changed since then, and that would be lost for good.",
+        keep: "Keep it",
+        discard: "Undo and delete",
+      },
       /** One sentence per `ArchiveReadErrorCode`: the archive could not be opened at all. */
       unreadable: {
         "not-an-archive": "This file is not a Nexus archive.",

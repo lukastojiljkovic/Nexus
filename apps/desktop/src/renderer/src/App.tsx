@@ -37,6 +37,7 @@ import type {
   DocAttachmentModule,
   FlagState,
   Profile,
+  RestoreRecordGroup,
   RestoreUndoKind,
   SearchResult,
 } from "../../shared/ipc.js";
@@ -106,6 +107,7 @@ import { NotificationCenter } from "./NotificationCenter.js";
 import { NotificationAppetiteDialog } from "./NotificationAppetiteDialog.js";
 import { SearchPalette } from "./SearchPalette.js";
 import { ShortcutsDialog } from "./ShortcutsDialog.js";
+import { UndoWrittenDialog } from "./UndoWrittenDialog.js";
 import { UnsavedExitBanners } from "./UnsavedExitBanners.js";
 import { NetworkModeGate } from "./NetworkModeGate.js";
 import { UpdateNotice } from "./UpdateNotice.js";
@@ -481,6 +483,8 @@ export function App() {
   const [restoreUndo, setRestoreUndo] = useState<{
     kind: RestoreUndoKind;
     appliedAt: string;
+    /** What the undo would also take away, while the question about it is open. It lists the user's own records, so it lives and goes with the offer. */
+    question: { written: readonly RestoreRecordGroup[] | null } | null;
   } | null>(null);
   // Dismissal is presentational and session-only: it hides the banner, it does
   // NOT cancel the undo — main keeps that until the app is locked or closed,
@@ -943,24 +947,39 @@ export function App() {
         const status = await window.nexus.restoreStatus(activeProfileId);
         if (active) {
           const undo = status.undo;
-          setRestoreUndo(undo === null ? null : { kind: undo.kind, appliedAt: undo.appliedAt });
+          setRestoreUndo(undo === null ? null : { kind: undo.kind, appliedAt: undo.appliedAt, question: null });
         }
       } catch (error) {
         console.error("Nexus: failed to read the restore status:", error);
       }
     })();
     return () => {
+      // A lock or a profile switch ends the offer: the next one to unlock may be
+      // a different account, and must not see the records it asks about.
+      setRestoreUndo(null);
       active = false;
     };
   }, [authStatus?.state, activeProfileId]);
 
-  /** The banner's "Opozovi": puts the profile back exactly as it was before the restore — or before the import, which undoes through the same slot. */
-  async function undoRestore(): Promise<void> {
-    if (activeProfileId === null || undoingRestore) return;
+  /** The banner's "Opozovi": puts the profile back exactly as it was before the restore — or before the import, which undoes through the same slot. What was written since would go with it, so main answers with that instead until `discardWritten` says it may. */
+  async function undoRestore(discardWritten: boolean): Promise<void> {
+    if (activeProfileId === null || restoreUndo === null || undoingRestore) return;
     setUndoingRestore(true);
     setRestoreUndoError(null);
+    const offer = { ...restoreUndo, question: null };
+    setRestoreUndo(offer);
     try {
-      await window.nexus.undoRestore(activeProfileId);
+      // An open editor still holds the last words typed into it, and they count.
+      await flushOpenEditors();
+      const answer = await window.nexus.undoRestore(activeProfileId, discardWritten);
+      if (!answer.undone) {
+        // Only onto the offer it was asked about: the answer may land after a lock.
+        setRestoreUndo((current) =>
+          current === offer ? { ...offer, question: { written: answer.written } } : current,
+        );
+        setUndoingRestore(false);
+        return;
+      }
       // Main reloads this renderer moments after the reply lands (ADR-023).
       // Nothing is cleared here on purpose — the reloaded app asks
       // `restoreStatus` again and finds no undo left — and `undoingRestore`
@@ -2125,7 +2144,7 @@ export function App() {
                 size="sm"
                 variant="primary"
                 disabled={undoingRestore}
-                onClick={() => void undoRestore()}
+                onClick={() => void undoRestore(false)}
               >
                 {strings.settings.restore.undoButton}
               </Button>
@@ -2138,6 +2157,13 @@ export function App() {
                 <Icon name="close" size={14} />
               </Button>
             </div>
+          )}
+          {restoreUndo?.question != null && (
+            <UndoWrittenDialog
+              written={restoreUndo.question.written}
+              onConfirm={() => void undoRestore(true)}
+              onCancel={() => setRestoreUndo({ ...restoreUndo, question: null })}
+            />
           )}
           {/* ADR-089: an app-wide word that a newer version exists. It only
               ever offers — nothing downloads until the user presses Install. */}

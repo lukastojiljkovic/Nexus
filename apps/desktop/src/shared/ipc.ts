@@ -7204,12 +7204,16 @@ export type RestorePickResult =
  * because it was deleted before the backup was made. `kept` ones are restored on
  * their own; the others cannot stand alone and are left out.
  */
-export interface RestoreSettledGroup {
-  /** Null for the private section, which belongs to no module. */
-  module: ArchiveModuleName | null;
+export interface RestoreSettledGroup extends RestoreRecordGroup {
   kept: boolean;
+}
+
+/** Records of one module, told to the user by count and by name. */
+export interface RestoreRecordGroup {
+  /** An archive module (`ArchiveModuleName`), a kit module by its id, or `profile` for the profile's own name, picture and settings; null for the private section, which belongs to no module. */
+  module: string | null;
   count: number;
-  /** The user's own names for them, as many as a preview can show; `count` says how many there are. */
+  /** The user's own names for them, as many as a screen can show; `count` says how many there are. */
   names: string[];
 }
 
@@ -7288,6 +7292,15 @@ export interface RestoreUndoResult {
 }
 
 /**
+ * What became of a request to undo. An undo puts the whole profile back, so what
+ * was written after the operation goes too: unless the request says that it may,
+ * nothing is undone and `written` lists it, or is null when main cannot tell.
+ */
+export type RestoreUndoAnswer =
+  | ({ undone: true } & RestoreUndoResult)
+  | { undone: false; written: RestoreRecordGroup[] | null };
+
+/**
  * What a freshly reloaded renderer asks for, since the reload replaced the
  * screen that would have shown the undo banner (IMEX-006). ONE slot covers
  * whichever archive operation ran last (ADR-043 section 4, extended by ADR-052
@@ -7353,6 +7366,8 @@ export interface ImexRestoreApplyRequest {
 
 export interface ImexRestoreUndoRequest {
   profileId: string;
+  /** The user has seen what was written since and lets it go. */
+  discardWritten: boolean;
 }
 
 export interface ImexRestoreStatusRequest {
@@ -10466,8 +10481,8 @@ export interface NexusApi {
   previewRestore(profileId: string, passphrase: string | null): Promise<RestorePreviewResult>;
   /** Confirms the preview `token` names, replacing this profile's entire contents. The renderer is reloaded shortly AFTER this resolves, so nothing may depend on the reload having already happened. */
   applyRestore(profileId: string, token: string): Promise<RestoreApplyResult>;
-  /** Puts the profile back exactly as it was before the last applied restore (ADR-023 section 3). Rejects when there is nothing to undo. */
-  undoRestore(profileId: string): Promise<RestoreUndoResult>;
+  /** Puts the profile back exactly as it was before the last applied restore (ADR-023 section 3). Without `discardWritten` it does so only when nothing was written since, and otherwise answers with what was. Rejects when there is nothing to undo. */
+  undoRestore(profileId: string, discardWritten: boolean): Promise<RestoreUndoAnswer>;
   /** Whether a restore OR an import is still undoable — the first thing a reloaded renderer asks, since the reload replaced the screen that would have shown the banner. One slot: `kind` says which operation it is offering to undo. */
   restoreStatus(profileId: string): Promise<RestoreStatus>;
   /** Drops the picked archive without applying it, releasing the OS file lock an opened one holds. */

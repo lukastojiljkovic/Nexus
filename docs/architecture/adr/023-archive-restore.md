@@ -188,6 +188,41 @@ lose — one bug, one place, one type error.
 
 Boundaries, stated rather than hidden:
 
+- The snapshot is what an archive of the profile would hold before the operation, so
+  what is written after it goes when it is undone. The operation therefore ends by
+  noting a digest of every record in it and of the profile's name, picture and
+  settings, and an undo first compares: with none of that added or changed since, it
+  runs at once; otherwise it
+  answers with the records, by module and name, and runs only when the user has let
+  them go. Keeping them is the default answer. What the app writes by itself is not
+  the user's work and is not listed: a subscription's charge nobody has edited and
+  its next date, and planned study blocks; a study plan counts together with the
+  blocks the user ticked or pinned. The rows are compared as they are stored, before
+  an export settles them, and each row that a record names is compared apart from
+  its content: a transaction whose category or subscription was deleted is not
+  listed, because going back loses nothing of it. If the profile cannot be noted,
+  the operation stands and the undo stays, and it asks without a list.
+- What no archive carries is not in the snapshot either: loans, tickets of planned
+  events, which recipes are in a collection, the reading history of the offline
+  reference, and the assistant's model and its options
+  (`packages/db/src/imex/unarchived.ts`). An import does not touch it, so its undo
+  leaves it as it stands. A restore empties it, and the preview says so; its undo
+  brings back what stood before, and what the user has written beside a record since,
+  such as a loan of a restored book, is listed with the rest. The reading history and
+  the assistant's settings belong to no record: what is there at the undo stays, and
+  the older goes beside it. All of it goes back in the transaction of the undo. A test
+  fills every table of a profile and compares each column after the undo of an import
+  and of a restore, so a new table that a restore empties and neither the archive nor
+  this list knows turns it red. A second one restores such a profile into an empty
+  database and names every table that stays empty, so a new one that no archive
+  carries turns that red, also when no restore empties it: the reading goals, the
+  collections, the countdowns and the search history are such tables. The manual's
+  page on backups lists them for the user.
+- The reviews of deleted cards are the exception: they are in no archive and neither
+  a restore nor an undo keeps them, so the statistics of those days shrink.
+- The question lists the user's own records, so it is part of the offer it belongs
+  to. A lock or a profile switch ends both, and an answer that comes later is
+  dropped.
 - Undo lives in main-process memory and lasts until the app quits or locks.
   "One-click undo immediately after" (IMEX-006) is exactly that window; a
   durable multi-step history is not what the requirement asks for and would

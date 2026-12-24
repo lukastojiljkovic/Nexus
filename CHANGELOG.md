@@ -75,6 +75,19 @@ dependency updates since 3.0.0.
   profile** with the same name in the same folder. The file name now says which
   profile on which computer wrote it, and only those files are cleaned up.
   Backups made by earlier versions stay until you delete them yourself.
+- **Undoing an import or a restore also deleted everything written after it,
+  without a word.** If newer work would be lost, Nexus now lists it and asks
+  first; keeping it is the default. The profile's name, picture and settings count
+  as well, and what Nexus writes by itself, such as a due subscription, does not.
+  The practice history of deleted cards is not in a backup: a restore removes it,
+  and so does undoing an import or a restore.
+- **An undo also deleted what no backup carries**, even the undo of a small
+  import: the loans in Library, the tickets in Culture, which recipes are in a
+  Cookbook collection, the reading history in Reference, and the assistant's
+  chosen model and its options. It now keeps them. A restore still deletes them,
+  the preview says so, and its undo brings them back.
+- **A restore and an import forgot the target retention of a single subject or
+  deck.** The backups had it, those of 3.0.0 as well, and now it is read.
 - **A restore or its undo that failed halfway could leave the profile without
   part of its data.** Both now change everything or nothing, modules included,
   and work for a study plan with several topics on one day.

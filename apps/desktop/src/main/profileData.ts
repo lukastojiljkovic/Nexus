@@ -248,11 +248,25 @@ function gatherNotes(
  * separately below.
  *
  * The stores answer one table at a time, so a live row can come back without the
- * row it points at (a deck of a deleted subject). `settleProfileReferences` sees
- * to those last, over the whole of it: an archive or an undo snapshot that
- * carried one could not be put back.
+ * row it points at. A deleted subject or account rides along as archived for the
+ * decks, exams and transactions it left behind (`listForExport`), and
+ * `settleProfileReferences` sees to every other such row last, over the whole of
+ * it: an archive or an undo snapshot that carried one could not be put back.
  */
 export function gatherProfileData(deps: ProfileDataDeps, profileId: string): ProfileData {
+  return settleProfileReferences({
+    ...gatherStoredRows(deps, profileId),
+    subjects: deps.subjectStore(profileId).listForExport(),
+    finAccounts: deps.finAccountStore(profileId).listForExport(),
+  });
+}
+
+/**
+ * Every live row of one profile exactly as it is stored: no deleted row, and no
+ * reference settled. This is what tells whether the user changed a row since an
+ * earlier read; only `gatherProfileData` may go into an archive or an undo.
+ */
+export function gatherStoredRows(deps: ProfileDataDeps, profileId: string): ProfileData {
   const documentsStore = deps.documentStore(profileId);
   const documents = documentsStore.listActive();
 
@@ -282,12 +296,11 @@ export function gatherProfileData(deps: ProfileDataDeps, profileId: string): Pro
 
   // Subject materials are read one subject at a time too (migration 035's store
   // is scoped through its subject, exactly as the task one is through its task),
-  // over the live subjects: the store answers for no other, and a deleted one
-  // rides only for the decks and exams it left behind (`listForExport`).
-  const subjectStore = deps.subjectStore(profileId);
+  // over the live subjects: the store answers for no other.
+  const subjects = deps.subjectStore(profileId).listActive();
   const subjectAttachmentsStore = deps.subjectAttachmentStore(profileId);
 
-  return settleProfileReferences({
+  return {
     tasks,
     taskLists,
     taskSections: taskLists.flatMap((list) => listsStore.listSections(list.id)),
@@ -314,10 +327,8 @@ export function gatherProfileData(deps: ProfileDataDeps, profileId: string): Pro
     // has, so the archive says "no term set" out loud — and the undo snapshot
     // can put back the dates the user had set, which an omission could not.
     calendarSettings: [{ profileId, ...deps.calendarSettingsStore(profileId).get() }],
-    subjects: subjectStore.listForExport(),
-    subjectAttachments: subjectStore
-      .listActive()
-      .flatMap((subject) => subjectAttachmentsStore.list(subject.id)),
+    subjects,
+    subjectAttachments: subjects.flatMap((subject) => subjectAttachmentsStore.list(subject.id)),
     // A profile-wide read (migration 035), and filtered to live BOTH ends by the
     // store itself — a link running through a trashed note or subject is not
     // part of what the profile currently IS, which is what an export carries.
@@ -372,7 +383,7 @@ export function gatherProfileData(deps: ProfileDataDeps, profileId: string): Pro
     // tables and in its own shape, so the only thing that can produce it is the
     // module itself - `deps.moduleExports` asks the host that adopted it.
     modules: deps.moduleExports(profileId),
-  });
+  };
 }
 
 /**
@@ -607,8 +618,7 @@ interface GatheredFinanceData {
  *
  * Every store here already excludes soft-deleted rows — `listActive` on the
  * transactions, and the categories have no soft delete — so nothing extra is
- * needed for ADR-022's "live rows only" rule. The accounts are the exception
- * `listForExport` explains. And nothing
+ * needed for ADR-022's "live rows only" rule. And nothing
  * DERIVED travels: an account's balance is computed from these rows on every
  * read, so an archive carrying one could only ever contradict them.
  */
@@ -621,7 +631,7 @@ function gatherFinance(
 ): GatheredFinanceData {
   const categories = deps.finCategoryStore(profileId);
   return {
-    finAccounts: deps.finAccountStore(profileId).listForExport(),
+    finAccounts: deps.finAccountStore(profileId).listActive(),
     finCategories: categories.list(),
     // A subscription's `nextRun` cursor travels with it, deliberately: the
     // charges it has already generated are in this same archive, so a restore

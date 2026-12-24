@@ -22,9 +22,10 @@ export function moduleName(id: string): string {
   return lookup(strings.modules, id) ?? moduleCopyText(id, "name") ?? id;
 }
 
-/** What the backup and restore texts call a module: one of the archive's, or one with a section of its own. */
+/** What the backup and restore texts call one part of a profile: a module of the archive, a module of its own, or the profile's own name, picture and settings (`"profile"`). */
 export function archiveModuleName(id: string): string {
-  return lookup(strings.settings.restore.modules, id) ?? moduleName(id);
+  const s = strings.settings.restore;
+  return id === "profile" ? s.profileItself : (lookup(s.modules, id) ?? moduleName(id));
 }
 
 /**

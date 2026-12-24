@@ -13,6 +13,7 @@ import {
   requiredRecurrenceText,
   viewConfigText,
 } from "./columnText.js";
+import { putBackUnarchived, readUnarchived, type UnarchivedRow } from "./unarchived.js";
 
 type DatabaseHandle = Database.Database;
 
@@ -75,6 +76,12 @@ export interface RestoreProfileInput {
    * forgotten `ProfileData` member — loses nothing.
    */
   privateSealed?: RestoredPrivateRows | null;
+  /**
+   * What no archive carries (`UnarchivedRow`) and an undo puts back, each row only
+   * beside its record in `data`. Absent ⇒ the profile is left without any of it,
+   * which is what a restore from an archive does.
+   */
+  unarchived?: readonly UnarchivedRow[];
 }
 
 /**
@@ -601,8 +608,8 @@ export class RestoreStore {
     );
     this.insertSubject = db.prepare(
       `INSERT INTO subjects
-         (id, profile_id, name, color, semester, archived, created_at, updated_at, deleted_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+         (id, profile_id, name, color, semester, archived, target_retention, created_at, updated_at, deleted_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
     );
     this.insertSubjectAttachment = db.prepare(
       `INSERT INTO subject_attachments (id, subject_id, file_name, mime, size_bytes, sha256, created_at)
@@ -617,8 +624,8 @@ export class RestoreStore {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
     );
     this.insertDeck = db.prepare(
-      `INSERT INTO decks (id, profile_id, subject_id, name, created_at, updated_at, deleted_at)
-       VALUES (?, ?, ?, ?, ?, ?, NULL)`,
+      `INSERT INTO decks (id, profile_id, subject_id, name, target_retention, created_at, updated_at, deleted_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
     );
     this.insertNote = db.prepare(
       `INSERT INTO notes
@@ -798,6 +805,11 @@ export class RestoreStore {
     );
   }
 
+  /** What this profile holds that no archive carries: an undo is given it back as `RestoreProfileInput.unarchived`. */
+  readUnarchived(): UnarchivedRow[] {
+    return readUnarchived(this.db, this.profileId);
+  }
+
   /**
    * Replaces this profile's entire stored content with `input.data`/`input.settings`
    * (ADR-023), rewrites the profile row's own facts — its name and its picture
@@ -910,7 +922,7 @@ export class RestoreStore {
       for (const subject of input.data.subjects) {
         this.insertSubject.run(
           subject.id, this.profileId, subject.name, subject.color, subject.semester,
-          subject.archived ? 1 : 0, subject.createdAt, subject.updatedAt,
+          subject.archived ? 1 : 0, subject.targetRetention ?? null, subject.createdAt, subject.updatedAt,
         );
         written += 1;
       }
@@ -946,7 +958,8 @@ export class RestoreStore {
 
       for (const deck of input.data.decks) {
         this.insertDeck.run(
-          deck.id, this.profileId, deck.subjectId, deck.name, deck.createdAt, deck.updatedAt,
+          deck.id, this.profileId, deck.subjectId, deck.name, deck.targetRetention ?? null,
+          deck.createdAt, deck.updatedAt,
         );
         written += 1;
       }
@@ -1671,6 +1684,7 @@ export class RestoreStore {
       }
 
       replaceModules();
+      putBackUnarchived(this.db, this.profileId, input.unarchived ?? []);
       return written;
     })();
   }

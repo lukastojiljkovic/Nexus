@@ -712,6 +712,7 @@ export type {
   RestoreProfileInput,
   RestoredNoteDerived,
 } from "./imex/restoreStore.js";
+export type { UnarchivedRow } from "./imex/unarchived.js";
 
 export { ForeignImportStore } from "./imex/foreignImportStore.js";
 

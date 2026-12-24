@@ -174,8 +174,8 @@ export class ForeignImportStore {
     );
     this.insertSubject = db.prepare(
       `INSERT INTO subjects
-         (id, profile_id, name, color, semester, archived, created_at, updated_at, deleted_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+         (id, profile_id, name, color, semester, archived, target_retention, created_at, updated_at, deleted_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
     );
     this.insertSubjectAttachment = db.prepare(
       `INSERT INTO subject_attachments (id, subject_id, file_name, mime, size_bytes, sha256, created_at)
@@ -190,8 +190,8 @@ export class ForeignImportStore {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
     );
     this.insertDeck = db.prepare(
-      `INSERT INTO decks (id, profile_id, subject_id, name, created_at, updated_at, deleted_at)
-       VALUES (?, ?, ?, ?, ?, ?, NULL)`,
+      `INSERT INTO decks (id, profile_id, subject_id, name, target_retention, created_at, updated_at, deleted_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, NULL)`,
     );
     this.insertExamTopic = db.prepare(
       `INSERT INTO exam_topics
@@ -602,7 +602,7 @@ export class ForeignImportStore {
       for (const subject of planned.subjects) {
         this.insertSubject.run(
           subject.id, this.profileId, subject.name, subject.color, subject.semester,
-          subject.archived ? 1 : 0, subject.createdAt, subject.updatedAt,
+          subject.archived ? 1 : 0, subject.targetRetention ?? null, subject.createdAt, subject.updatedAt,
         );
         written += 1;
       }
@@ -627,7 +627,8 @@ export class ForeignImportStore {
 
       for (const deck of planned.decks) {
         this.insertDeck.run(
-          deck.id, this.profileId, deck.subjectId, deck.name, deck.createdAt, deck.updatedAt,
+          deck.id, this.profileId, deck.subjectId, deck.name, deck.targetRetention ?? null,
+          deck.createdAt, deck.updatedAt,
         );
         written += 1;
       }

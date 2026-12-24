@@ -727,6 +727,7 @@ export {
   archiveModuleOf,
   archiveRecordName,
   parseImportArchive,
+  recordName,
   settleProfileReferences,
 } from "./imex/importArchive.js";
 export type {

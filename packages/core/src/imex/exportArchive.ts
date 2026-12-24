@@ -1013,6 +1013,8 @@ export interface ExportSubject {
   color: string;
   semester: string | null;
   archived: boolean;
+  /** The subject's own retention target. Absent or null is "as the profile says" (`ExportStudySettings`). */
+  targetRetention?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -1066,6 +1068,8 @@ export interface ExportDeck {
   profileId: string;
   subjectId: string;
   name: string;
+  /** The deck's own retention target, on the same terms as `ExportSubject`'s. */
+  targetRetention?: number | null;
   createdAt: string;
   updatedAt: string;
 }

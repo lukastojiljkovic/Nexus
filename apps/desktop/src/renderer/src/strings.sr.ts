@@ -6440,6 +6440,9 @@ export const sr = {
        */
       replaceWarningPrefix: "Sve što je sada u profilu",
       replaceWarningSuffix: "biće obrisano i zamenjeno sadržajem arhive.",
+      /** What a restore empties and no archive fills again: the rows of `unarchived.ts` (`@nexus/db`) a user can miss. */
+      notInArchive:
+        "Nijedna arhiva ne nosi pozajmice iz Biblioteke, karte iz Kulture, raspored recepata po zbirkama u Kuvarici, istoriju čitanja iz Referenci, ni izabrani model asistenta i njegove opcije. Vraćanje briše i njih, a „Opozovi“ ih vraća.",
       /**
        * Row labels of the current-vs-incoming table, keyed by
        * `RestoreModuleCounts`'s own five keys — deliberately NOT
@@ -6498,6 +6501,8 @@ export const sr = {
       settledKept: "Vraćaju se samostalno, jer je ono čemu su pripadali obrisano pre nego što je arhiva napravljena:",
       settledSkipped: "Ne vraćaju se, jer je ono čemu su pripadali obrisano pre nego što je arhiva napravljena:",
       settledPrivate: "Privatne beleške",
+      /** The profile's own facts in the same lists, as if they were a module. */
+      profileItself: "Ime, slika i podešavanja profila",
       /**
        * Privatne beleške u pregledu (ADR-057 §6). The carries line renders as
        * „… (N).“ — the count in parentheses, one form for every count (the
@@ -6526,6 +6531,17 @@ export const sr = {
       undoButton: "Opozovi",
       undoDismiss: "Sakrij obaveštenje",
       undoError: "Opoziv nije uspeo. Pokušaj ponovo.",
+      /** Asked before an undo that would also take away what was written since (`UndoWrittenDialog`). */
+      undoWritten: {
+        title: "Opozovi i obriši noviji rad?",
+        question:
+          "Opoziv vraća profil na stanje pre uvoza ili vraćanja podataka. Sve što je ovde navedeno dodato je ili izmenjeno od tada, i bilo bi trajno izgubljeno.",
+        /** Instead of `question`, with no list, when the two states could not be compared. */
+        questionUnknown:
+          "Opoziv vraća profil na stanje pre uvoza ili vraćanja podataka. Nije bilo moguće proveriti šta je od tada dodato ili izmenjeno, a to bi bilo trajno izgubljeno.",
+        keep: "Zadrži",
+        discard: "Opozovi i obriši",
+      },
       /** One sentence per `ArchiveReadErrorCode`: the archive could not be opened at all. */
       unreadable: {
         "not-an-archive": "Ovaj fajl nije Nexus arhiva.",

@@ -170,6 +170,7 @@ import { formatArchiveInstant } from "./timeFormat.js";
 import { SyncSection } from "./SyncSettings.js";
 import { NetworkSettings } from "./NetworkSettings.js";
 import { exportRefusalText } from "./exportRefusal.js";
+import { RecordGroupList } from "./RecordGroupList.js";
 import { PacksSettings } from "./PacksSettings.js";
 import { PackLicences } from "./PackLicences.js";
 import { UpdateAbout } from "./UpdateAbout.js";
@@ -1518,14 +1519,7 @@ function RestoreSettledRows({ settled }: { settled: readonly RestoreSettledGroup
     return (
       <Fragment key={String(kept)}>
         <p className="nx-hint">{kept ? s.settledKept : s.settledSkipped}</p>
-        <ul className="set__restore-problems">
-          {groups.map(({ module, count, names }) => (
-            <li key={module ?? ""} className="nx-hint">
-              {module === null ? s.settledPrivate : s.modules[module]} ({count})
-              {names.length > 0 && <>: {names.join("; ")}{count > names.length && "; …"}</>}
-            </li>
-          ))}
-        </ul>
+        <RecordGroupList groups={groups} />
       </Fragment>
     );
   });
@@ -1750,6 +1744,7 @@ function RestoreSection({ profileId, hits }: RestoreSectionProps) {
             {s.replaceWarningPrefix} <strong>{state.preview.targetProfileName}</strong>{" "}
             {s.replaceWarningSuffix}
           </p>
+          <p className="nx-hint">{s.notInArchive}</p>
 
           <table className="set__restore-table">
             <thead>

@@ -696,8 +696,8 @@ import {
   privateUndoPending,
   replanImport,
   replanLlmImport,
+  requestUndo,
   restoreStatus,
-  undoRestore,
   type ImportDeps,
 } from "./restore.js";
 import {
@@ -851,7 +851,7 @@ import {
   type RestorePickResult,
   type RestorePreviewResult,
   type RestoreStatus,
-  type RestoreUndoResult,
+  type RestoreUndoAnswer,
   type ReviewQueue,
   type RunnerDetection,
   type RunnerPlanResult,
@@ -12146,10 +12146,12 @@ function registerIpc(): void {
     },
   );
 
-  ipcMain.handle(IpcChannel.imexRestoreUndo, async (event, payload): Promise<RestoreUndoResult> => {
+  ipcMain.handle(IpcChannel.imexRestoreUndo, async (event, payload): Promise<RestoreUndoAnswer> => {
     assertTrustedSender(event);
-    const profileId = asId(asRecord(payload).profileId, "profileId");
-    const result = await undoRestore(restoreDeps(), profileId);
+    const body = asRecord(payload);
+    const profileId = asId(body.profileId, "profileId");
+    const answer = await requestUndo(restoreDeps(), profileId, asBoolean(body.discardWritten, "discardWritten"));
+    if (!answer.undone) return answer;
     // The undo just put a different set of sealed rows back, wholesale and
     // without passing through `privWrite` — so whatever the open section's
     // search index says about them is no longer true (the apply's own half of
@@ -12159,7 +12161,7 @@ function registerIpc(): void {
     // the attachment INDEX rows, not the text extracted from their bytes, so
     // the rows it put back have nothing extracted again (SRCH-008).
     scheduleAttachmentTextBackfill();
-    return result;
+    return answer;
   });
 
   ipcMain.handle(IpcChannel.imexRestoreStatus, (event, payload): RestoreStatus => {

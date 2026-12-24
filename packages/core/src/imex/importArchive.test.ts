@@ -326,7 +326,8 @@ function richProfileData(): ProfileData {
     subjects: [
       {
         id: "subj-1", profileId: "profile1", name: "Analiza", color: "jade", semester: null,
-        archived: false, createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
+        archived: false, targetRetention: null,
+        createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
       },
     ],
     // One material and one linked note (STUDY-001): the material's bytes join
@@ -351,7 +352,7 @@ function richProfileData(): ProfileData {
     ],
     decks: [
       {
-        id: "deck-1", profileId: "profile1", subjectId: "subj-1", name: "Glava 1",
+        id: "deck-1", profileId: "profile1", subjectId: "subj-1", name: "Glava 1", targetRetention: 0.95,
         createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z",
       },
     ],
@@ -2376,6 +2377,36 @@ describe("parseImportArchive — task attachments (migration 024)", () => {
       severity: "error", code: "invalid-record", path: "data/notes.ndjson", line: 1, detail: "type",
     });
     expect(result.data).toBeNull();
+  });
+});
+
+describe("parseImportArchive — the retention of one subject or deck (migration 094)", () => {
+  const parsed = (retention: Record<string, unknown>) => {
+    const rows = [{ ...VALID_SUBJECT, ...retention }, { ...VALID_DECK, ...retention }];
+    const { data, problems } = parseImportArchive(
+      emptyInputWith(baseFiles({ fileContents: { "data/study.ndjson": ndjson(rows) } })),
+    );
+    return { problems, retentions: data && [...data.subjects, ...data.decks].map(({ targetRetention }) => targetRetention) };
+  };
+
+  it("is read where the archive has one", () => {
+    for (const targetRetention of [0.7, 0.835, 0.97]) {
+      expect(parsed({ targetRetention })).toEqual({ problems: [], retentions: [targetRetention, targetRetention] });
+    }
+  });
+
+  it("is none where the archive says none, or nothing, as an older one does", () => {
+    for (const retention of [{ targetRetention: null }, {}]) {
+      expect(parsed(retention)).toEqual({ problems: [], retentions: [null, null] });
+    }
+  });
+
+  it("is refused outside the range that the tables accept", () => {
+    for (const targetRetention of [0.69, 0.98, 0, 1, "0.9", ""]) {
+      const { problems, retentions } = parsed({ targetRetention });
+      expect(retentions).toBeNull();
+      expect(problems).toMatchObject([1, 2].map((line) => ({ code: "invalid-record", line, detail: "targetRetention" })));
+    }
   });
 });
 

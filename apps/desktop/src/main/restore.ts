@@ -62,6 +62,7 @@ import type {
   RestoredNoteDerived,
   RestoredPrivateRows,
   RestoreStore,
+  UnarchivedRow,
 } from "@nexus/db";
 
 import { ApkgReadError, readApkg } from "./apkgReader.js";
@@ -69,7 +70,9 @@ import { ArchiveReadError, inspectArchiveFile, openArchive, type OpenedArchive }
 import { CsvReadError, readCsvText } from "./csvReader.js";
 import { BookmarksReadError, readBookmarksText } from "./bookmarksReader.js";
 import { IcsReadError, readIcsText } from "./icsReader.js";
+import { groupRecords } from "./recordGroups.js";
 import { shellStrings } from "./shellStrings.js";
+import { besideRecords, markProfile, writtenSince, type ProfileContent, type ProfileMark } from "./writtenSince.js";
 import { ModuleImportError, type ModuleImportBlob } from "./moduleIpc.js";
 import { cancelIdleCompactions } from "./notes.js";
 import type { PrivResealOutcome } from "./priv.js";
@@ -78,6 +81,7 @@ import {
   gatherPrivateSealedRows,
   gatherProfileData,
   gatherProfileSettings,
+  gatherStoredRows,
   type ProfileDataDeps,
 } from "./profileData.js";
 import type {
@@ -148,9 +152,11 @@ import type {
   RestorePreview,
   RestorePreviewResult,
   RestoreProblem,
+  RestoreRecordGroup,
   RestoreSettledGroup,
   RestoreProblemCode,
   RestoreStatus,
+  RestoreUndoAnswer,
   RestoreUndoResult,
 } from "../shared/ipc.js";
 import { CSV_IMPORT_MAX_COLUMNS, CSV_IMPORT_SAMPLE_ROWS } from "../shared/ipc.js";
@@ -315,12 +321,20 @@ interface RestoreUndo {
    * loss.
    */
   privateSealed: RestoredPrivateRows | null;
+  /**
+   * What the profile held before a restore that no archive carries
+   * (`RestoreStore.readUnarchived`), so `snapshot` has nothing of it. Null after an
+   * import, which leaves all of it as it is.
+   */
+  unarchived: readonly UnarchivedRow[] | null;
   /** The fresh sealed private-blob files the restore's re-seal wrote — removed (best-effort, no refcount: the ids are random and never shared) when undone. */
   addedPrivateBlobs: readonly string[];
   /** Every blob hash `applyRestore` actually wrote (`saveBlob`'s `created: true`) — the only ones undo may ever remove. */
   addedBlobs: readonly string[];
   appliedAt: string;
   summary: RestoreApplyResult;
+  /** What the profile held right after the operation: anything else in it later was written since (`writtenSinceUndoPoint`). Null when it could not be read. */
+  mark: ProfileMark | null;
 }
 
 /**
@@ -535,23 +549,11 @@ function toRestoreProblem(problem: ImportProblem): RestoreProblem {
   };
 }
 
-/** How many names one settled group carries to the preview: enough to recognise what is meant, few enough to read. */
-const SETTLED_NAMES_SHOWN = 20;
-
-/** The rows the reader settled, one group per module and outcome, in the order the reader met them. */
+/** The rows the reader settled, one group per module and outcome. */
 function settledGroups(settled: readonly SettledRow[]): RestoreSettledGroup[] {
-  const groups = new Map<string, RestoreSettledGroup>();
-  for (const { module, kept, name } of settled) {
-    const key = `${module ?? ""}|${String(kept)}`;
-    let group = groups.get(key);
-    if (group === undefined) {
-      group = { module, kept, count: 0, names: [] };
-      groups.set(key, group);
-    }
-    group.count += 1;
-    if (name !== null && group.names.length < SETTLED_NAMES_SHOWN) group.names.push(name);
-  }
-  return [...groups.values()];
+  return [true, false].flatMap((kept) =>
+    groupRecords(settled.filter((row) => row.kept === kept)).map((group) => ({ ...group, kept })),
+  );
 }
 
 /**
@@ -1026,7 +1028,9 @@ export async function applyRestore(
 
   const now = new Date().toISOString();
   const derived = deriveRestoredNotes(ready.data.notes);
-  const rowsWritten = deps.restoreStore(profileId).replaceProfileData(
+  const store = deps.restoreStore(profileId);
+  const undoUnarchived = store.readUnarchived();
+  const rowsWritten = store.replaceProfileData(
     {
       profileName: ready.profileName,
       profilePicture: ready.profilePicture,
@@ -1066,7 +1070,7 @@ export async function applyRestore(
     missingBlobs,
   };
 
-  undo = {
+  await offerUndo(deps, {
     kind: "restore",
     profileId,
     snapshot: {
@@ -1078,10 +1082,11 @@ export async function applyRestore(
     },
     privateSealed: undoPrivateSealed,
     addedPrivateBlobs,
+    unarchived: undoUnarchived,
     addedBlobs,
     appliedAt: now,
     summary,
-  };
+  });
 
   // Best-effort: the replace transaction above has already committed, so from
   // here on nothing may make this call report failure — telling the renderer
@@ -1122,7 +1127,9 @@ export async function undoRestore(deps: RestoreDeps, profileId: string): Promise
   cancelIdleCompactions();
 
   const now = new Date().toISOString();
-  const rowsWritten = deps.restoreStore(profileId).replaceProfileData(
+  const store = deps.restoreStore(profileId);
+  const standing = store.readUnarchived();
+  const rowsWritten = store.replaceProfileData(
     {
       profileName: toUndo.snapshot.profileName,
       profilePicture: toUndo.snapshot.profilePicture,
@@ -1133,6 +1140,11 @@ export async function undoRestore(deps: RestoreDeps, profileId: string): Promise
       // the operation left the private tables untouched, so this undo leaves
       // them untouched too (edits made since must not be collateral).
       privateSealed: toUndo.privateSealed,
+      // What is the profile's own, its reading history and the assistant's
+      // settings, stays as the user has it now, also after a restore.
+      unarchived: toUndo.unarchived === null
+        ? standing
+        : [...standing.filter(({ parentId }) => parentId === null), ...toUndo.unarchived],
     },
     now,
     // The kit's section is replayed on the same terms as every other member of
@@ -1170,6 +1182,75 @@ export async function undoRestore(deps: RestoreDeps, profileId: string): Promise
   setTimeout(() => deps.reloadRenderer(), 0);
 
   return { rowsWritten, blobsRemoved };
+}
+
+/**
+ * The renderer's request to undo. The undo takes what was written since with it,
+ * so it runs only when nothing was, or when `discardWritten` says that the user has
+ * seen it and lets it go.
+ */
+export async function requestUndo(
+  deps: RestoreDeps,
+  profileId: string,
+  discardWritten: boolean,
+): Promise<RestoreUndoAnswer> {
+  if (!discardWritten) {
+    const written = await writtenSinceUndoPoint(deps, profileId);
+    if (written === null || written.length > 0) return { undone: false, written };
+  }
+  return { undone: true, ...(await undoRestore(deps, profileId)) };
+}
+
+/** Everything an undo puts back, as it stands now. The private rows are part of it only when the undo would replace them too. */
+async function contentNow(deps: RestoreDeps, profileId: string, withPrivate: boolean): Promise<ProfileContent> {
+  const { name, picture } = deps.getProfile(profileId);
+  return {
+    profileName: name,
+    profilePicture: picture,
+    settings: await gatherProfileSettings(deps, profileId),
+    data: gatherStoredRows(deps, profileId),
+    privateRows: withPrivate ? gatherPrivateSealedRows(deps.privateNoteStore(profileId)) : null,
+  };
+}
+
+/**
+ * Offers the undo of an operation that has just committed, and notes the profile
+ * for `writtenSinceUndoPoint`. In that order: a failure to note it must neither
+ * report the operation as failed nor cost its undo, and a lock while it is being
+ * noted clears the offer with everything else.
+ */
+async function offerUndo(deps: RestoreDeps, operation: Omit<RestoreUndo, "mark">): Promise<void> {
+  const offer: RestoreUndo = { ...operation, mark: null };
+  undo = offer;
+  try {
+    offer.mark = markProfile(await contentNow(deps, offer.profileId, offer.privateSealed !== null));
+  } catch (error) {
+    console.error("The profile could not be noted for its undo:", error);
+  }
+}
+
+/**
+ * What was added or changed in the profile since the operation `undoRestore`
+ * would take back, and would therefore go with it. Empty when there is nothing
+ * to undo: `undoRestore` is the one that refuses that. Null when the profile
+ * could not be read, now or after the operation, so nobody can say what is newer.
+ */
+export async function writtenSinceUndoPoint(
+  deps: RestoreDeps,
+  profileId: string,
+): Promise<RestoreRecordGroup[] | null> {
+  if (undo === null || undo.profileId !== profileId) return [];
+  const { mark, privateSealed, unarchived } = undo;
+  if (mark === null) return null;
+  try {
+    const content = await contentNow(deps, profileId, privateSealed !== null);
+    // A restore left none of it, so whatever stands beside a record was written since.
+    const added = unarchived === null ? [] : besideRecords(deps.restoreStore(profileId).readUnarchived(), content.data.modules);
+    return writtenSince(mark, content, added);
+  } catch (error) {
+    console.error("The profile could not be compared for its undo:", error);
+    return null;
+  }
 }
 
 /**
@@ -1630,7 +1711,7 @@ export async function applyImport(
     ).length,
   };
 
-  undo = {
+  await offerUndo(deps, {
     kind: "import",
     profileId,
     snapshot: {
@@ -1643,11 +1724,12 @@ export async function applyImport(
     // An import never touches the private tables (ADR-057 §6), so its undo
     // must not either — null is precisely that instruction.
     privateSealed: null,
+    unarchived: null,
     addedPrivateBlobs: [],
     addedBlobs,
     appliedAt: now,
     summary,
-  };
+  });
 
   // Best-effort from here on, exactly as in `applyRestore`: the insert has
   // committed, so nothing may still make this call report failure.
@@ -1937,11 +2019,12 @@ export async function applyApkgImport(
     missingBlobs: 0,
   };
 
-  undo = {
+  await offerUndo(deps, {
     kind: "apkg",
     profileId,
     // Never touches the private tables, so its undo must not either (ADR-057 §6).
     privateSealed: null,
+    unarchived: null,
     addedPrivateBlobs: [],
     snapshot: {
       profileName: currentProfile.name,
@@ -1953,7 +2036,7 @@ export async function applyApkgImport(
     addedBlobs: [],
     appliedAt: now,
     summary,
-  };
+  });
 
   pendingApkg = null;
 
@@ -2173,7 +2256,7 @@ async function applyForeignPlan(
     missingBlobs: 0,
   };
 
-  undo = {
+  await offerUndo(deps, {
     kind,
     profileId,
     snapshot: {
@@ -2186,11 +2269,12 @@ async function applyForeignPlan(
     // An import never touches the private tables (ADR-057 §6), so its undo
     // must not either — null is precisely that instruction.
     privateSealed: null,
+    unarchived: null,
     addedPrivateBlobs: [],
     addedBlobs: [],
     appliedAt: now,
     summary,
-  };
+  });
 
   setTimeout(() => deps.reloadRenderer(), 0);
 
@@ -2645,11 +2729,12 @@ export async function applyLlmImport(
     missingBlobs: 0,
   };
 
-  undo = {
+  await offerUndo(deps, {
     kind: "llm",
     profileId,
     // Never touches the private tables, so its undo must not either (ADR-057 §6).
     privateSealed: null,
+    unarchived: null,
     addedPrivateBlobs: [],
     snapshot: {
       profileName: currentProfile.name,
@@ -2661,7 +2746,7 @@ export async function applyLlmImport(
     addedBlobs: [],
     appliedAt: now,
     summary,
-  };
+  });
 
   pendingLlm = null;
 
@@ -3041,7 +3126,7 @@ export async function applyCsvImport(
     missingBlobs: 0,
   };
 
-  undo = {
+  await offerUndo(deps, {
     kind: "csv",
     profileId,
     snapshot: {
@@ -3054,11 +3139,12 @@ export async function applyCsvImport(
     // An import never touches the private tables (ADR-057 §6), so its undo
     // must not either — null is precisely that instruction.
     privateSealed: null,
+    unarchived: null,
     addedPrivateBlobs: [],
     addedBlobs: [],
     appliedAt: now,
     summary,
-  };
+  });
 
   pendingCsv = null;
 
@@ -3367,7 +3453,7 @@ export async function applyFinCsvImport(
     missingBlobs: 0,
   };
 
-  undo = {
+  await offerUndo(deps, {
     kind: "fin-csv",
     profileId,
     snapshot: {
@@ -3380,11 +3466,12 @@ export async function applyFinCsvImport(
     // An import never touches the private tables (ADR-057 §6), so its undo must
     // not either — null is precisely that instruction.
     privateSealed: null,
+    unarchived: null,
     addedPrivateBlobs: [],
     addedBlobs: [],
     appliedAt: now,
     summary,
-  };
+  });
 
   pendingFinCsv = null;
 
