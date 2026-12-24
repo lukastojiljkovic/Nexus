@@ -198,6 +198,16 @@ export class Program {
       else this.client = await connect(target);
     }
     if (this.client === null) throw new Error("no window of the program answered");
+    await this.bridge();
+  }
+
+  /**
+   * Waits until the program's own page is in the window, with its bridge `window.nexus`. The debugging port lists the window under
+   * the address it is going to while the empty first page is still in it, and that one answers questions too.
+   */
+  async bridge(seconds = 30) {
+    if (await this.until("window.nexus !== undefined && window.leaving === undefined", seconds)) return;
+    throw new Error(`the program's page has no window.nexus after ${seconds} seconds, it is ${await this.page("return location.href")}`);
   }
 
   /** Runs a function body in the window's page and answers what it returns. */
@@ -236,7 +246,9 @@ export class Program {
 
   /** Loads the page again, for what it reads only when it starts: an account opened from here, for one. */
   async reload() {
+    await this.page("window.leaving = true"); // the old page goes on answering until the new one is there
     await this.client.send("Page.reload");
+    await this.bridge();
     await sleep(3000);
   }
 
@@ -515,8 +527,9 @@ export const PARTS = {
   },
 };
 
-async function main() {
-  const { values } = parseArgs({ options: { dmg: { type: "string" }, report: { type: "string" } } });
+/** The whole check, with the arguments of the command line. The process ends with its verdict. */
+export async function main(args) {
+  const { values } = parseArgs({ args, options: { dmg: { type: "string" }, report: { type: "string" } } });
   if (values.dmg === undefined || values.report === undefined) throw new Error("usage: check-macos-app.mjs --dmg <file or folder> --report <folder>");
   if (process.platform !== "darwin") throw new Error("this check runs on macOS");
   if (existsSync(DATA)) throw new Error(`${DATA} exists: this check starts the real program and must not touch anyone's data`);
@@ -552,4 +565,4 @@ async function main() {
   process.exitCode = code;
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main(process.argv.slice(2));

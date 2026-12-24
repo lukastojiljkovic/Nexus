@@ -61,6 +61,9 @@ Run this list again after any change to the repository's settings.
 
 ## Later, when relevant
 
+- [ ] Before a tag, `release.yml` is started by hand on `main`: it builds the
+      macOS package and checks it on a hosted Mac, which a pull request cannot do.
+      It publishes nothing
 - [ ] Require signed commits (optional; set up SSH/GPG signing first)
 - [ ] The `release.yml` draft release is published by a human after the
       artefacts, checksums and notes are read

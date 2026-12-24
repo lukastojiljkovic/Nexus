@@ -164,7 +164,11 @@ describe("every workflow turns off the defaults it must not have", () => {
 describe("the macOS package", () => {
   const builder = readFileSync(join(root, "apps", "desktop", "electron-builder.yml"), "utf8");
   const release = readFileSync(join(root, ".github", "workflows", "release.yml"), "utf8");
-  const macos = /^ {2}macos:\r?\n([\s\S]*?)(?=^ {2}\S|^\S)/m.exec(release)?.[1] ?? "";
+  /** The jobs of the release, each with its own lines. */
+  const jobs = Object.fromEntries(
+    release.slice(release.indexOf("\njobs:")).split(/^ {2}(?=[\w-]+:\s*$)/m).slice(1).map((job) => [job.slice(0, job.indexOf(":")), job]),
+  );
+  const macos = jobs.macos ?? "";
   const steps = macos.split(/^ {6}- /m).slice(1);
   const stepWith = (text) => steps.findIndex((step) => step.includes(text));
 
@@ -183,9 +187,18 @@ describe("the macOS package", () => {
     expect(uploaded).toBeGreaterThan(-1);
     expect(checked).toBeGreaterThan(built);
     expect(checked).toBeLessThan(uploaded);
-    expect(steps[checked]).toContain("--dmg apps/desktop/release");
-    // A red check has to stop the release: nothing may turn it into a note.
-    expect(steps[checked]).not.toMatch(/continue-on-error|\|\| *true|^ +if:/m);
+  });
+
+  it("stops the release when its check is red: nothing may turn that into a note", () => {
+    const step = steps[stepWith("node scripts/check-macos-app.mjs")] ?? "";
+    // The whole step, so that neither a condition nor anything after the command can get in unseen.
+    expect(step.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("#"))).toEqual([
+      "name: Check the app in the dmg",
+      expect.stringMatching(/^timeout-minutes: \d+$/),
+      'run: node scripts/check-macos-app.mjs --dmg apps/desktop/release --report "$RUNNER_TEMP/macos-app"',
+    ]);
+    // Nor a job that passes although one of its steps failed.
+    expect(release).not.toContain("continue-on-error");
   });
 
   it("is what the signing and publishing jobs wait for", () => {
@@ -193,5 +206,30 @@ describe("the macOS package", () => {
       const needs = new RegExp(`^ {2}${job}:[\\s\\S]*?^ {4}needs: \\[(.*)\\]`, "m").exec(release)?.[1] ?? "";
       expect(needs.split(/, */)).toContain("macos");
     }
+  });
+
+  it("can be built and checked by hand before a tag exists, and that publishes nothing", () => {
+    const starts = /^on:\r?\n([\s\S]*?)(?=^\S)/m.exec(release)?.[1] ?? "";
+    expect(starts.split(/\r?\n/).map((line) => line.trim()).filter((line) => line !== "" && !line.startsWith("#"))).toEqual([
+      "push:",
+      'tags: ["v*"]',
+      "workflow_dispatch:",
+    ]);
+    // A start by hand can name a tag as well, so what is for a tag alone asks how the run began, never what it runs on.
+    const onTag = "if: github.event_name == 'push'";
+    const conditions = (text, indent) => [...text.matchAll(new RegExp(`^ {${indent}}(if: .*?)\\s*$`, "gm"))].map((match) => match[1]);
+    expect(Object.fromEntries(Object.entries(jobs).map(([name, job]) => [name, conditions(job, 4)]))).toEqual({
+      windows: [onTag],
+      linux: [onTag],
+      macos: [],
+      sign: [onTag],
+      publish: [onTag],
+    });
+    const named = (step) => /^(?:name|id|uses|run): (.*?)\s*$/m.exec(step)?.[1] ?? step;
+    expect(steps.flatMap((step) => conditions(step, 8).map((condition) => [named(step), condition]))).toEqual([
+      ["The tag matches the application version", onTag],
+      ["Keep what a failed check saw", "if: failure()"],
+      ["upload", onTag],
+    ]);
   });
 });
