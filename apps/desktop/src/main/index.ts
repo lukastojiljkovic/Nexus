@@ -66,6 +66,7 @@ import { absorbStrayUserData, strayUserDataDir } from "./strayUserData.js";
 import { createUpdateHttp, openReleasePage } from "./update/electron.js";
 import { answerEngineRuntimeMissing } from "./engineRuntime.js";
 import { openExternalUrl } from "./external.js";
+import { claimDataFolder, dataFolderInUse } from "./singleInstance.js";
 import { createPackCatalogueIpc, type PackCatalogueIpc } from "./packs/catalogueIpc.js";
 import { createDownloadHttp } from "./download/electron.js";
 import { createDownloadService, freeSpaceBytes } from "./download/service.js";
@@ -1123,6 +1124,32 @@ if (HARNESS_SANDBOX !== null) {
   app.setPath("userData", sandboxPath);
   app.setPath("sessionData", sandboxPath);
 }
+
+// One running Nexus for one data folder. Two of them overwrite each other's
+// private notes, share one Chromium profile that only the first can write, and
+// empty the folder with the other's opened files. The lock belongs to the
+// folder, so a portable stick and an installed Nexus still run side by side.
+// After the two redirects above, which decide the folder, and before anything
+// below reads or moves a file in it.
+if (!isAutomatedRun) {
+  const claim = claimDataFolder({
+    request: () => app.requestSingleInstanceLock(),
+    inUse: () => dataFolderInUse(app.getPath("userData")),
+  });
+  if (claim === "unlocked") {
+    process.stderr.write("Nexus: the data folder could not be locked, so a second Nexus could open it too.\n");
+  } else if (claim !== "mine") {
+    process.stderr.write("Nexus: already running with this data folder.\n");
+    if (claim === "taken") process.exit(0);
+    setMainLocale(app.getSystemLocale().toLowerCase().startsWith("sr") ? "sr" : "en");
+    dialog.showErrorBox(shellStrings().folderInUseTitle, shellStrings().folderInUseBody);
+    process.exit(1);
+  }
+}
+// Nexus was started again over this folder: the person wants the window.
+app.on("second-instance", () => {
+  raiseMainWindow();
+});
 
 // SEC-NET / ADR-089: the resolver-level layer of the boundary.
 //
@@ -13319,13 +13346,19 @@ function registerIpc(): void {
  * the whole of the correct behaviour, with nothing to announce.
  */
 function fireGlobalCapture(): void {
+  const win = raiseMainWindow();
+  if (win === null || computeAuthStatus().state !== "unlocked") return;
+  win.webContents.send(IpcChannel.shortcutsGlobalCapture);
+}
+
+/** Brings the window up — restored if minimized, shown if hidden, focused either way — and answers it, or null while there is none. */
+function raiseMainWindow(): BrowserWindow | null {
   const win = mainWindow;
-  if (!win || win.isDestroyed()) return;
+  if (!win || win.isDestroyed()) return null;
   if (win.isMinimized()) win.restore();
   win.show(); // also raises and focuses a window that was merely hidden
   win.focus();
-  if (computeAuthStatus().state !== "unlocked") return;
-  win.webContents.send(IpcChannel.shortcutsGlobalCapture);
+  return win;
 }
 
 // --- Window (hardened) ------------------------------------------------------

@@ -57,6 +57,8 @@ export interface ShellStrings {
   packDialogButton: string;
   portableRefusedTitle: string;
   portableRefusedBody: string;
+  folderInUseTitle: string;
+  folderInUseBody: string;
   zimDialogTitle: string;
   zimFilterName: string;
   defaultAccountLabel: string;
@@ -147,6 +149,10 @@ const SR: ShellStrings = {
   portableRefusedTitle: "Nexus ne može da piše na ovaj USB",
   portableRefusedBody:
     "Fascikla NexusData pored programa je samo za čitanje, pa Nexus ne sme da čuva tvoje podatke na ovom računaru. Kopiraj Nexus na disk ili na USB na koji može da se piše, pa ga pokreni ponovo.",
+  /** A second start whose data folder is held by something that did not answer (`singleInstance.ts`). */
+  folderInUseTitle: "Nexus je već otvoren",
+  folderInUseBody:
+    "Neki Nexus već koristi ove podatke, ali se ne javlja. Možda je zauzet, ili je otvoren na drugom računaru. Sačekaj malo ili ga tamo zatvori, pa pokreni Nexus ponovo.",
   /**
    * The ZIM file picker (ADR-098). A pack is a FOLDER and a ZIM is one FILE, so
    * the two dialogs say which of the two is being chosen rather than sharing the
@@ -196,6 +202,9 @@ const EN: ShellStrings = {
   portableRefusedTitle: "Nexus cannot write to this USB stick",
   portableRefusedBody:
     "The NexusData folder beside the program is read-only, so Nexus cannot keep your data on this computer. Copy Nexus to a disk or a USB stick that can be written to, then start it again.",
+  folderInUseTitle: "Nexus is already open",
+  folderInUseBody:
+    "Another Nexus is using this data, but it does not answer. It may be busy, or open on another computer. Wait a moment or close it there, then start Nexus again.",
   zimDialogTitle: "Choose a ZIM file",
   zimFilterName: "ZIM files",
   defaultPersonalProfileName: "Personal profile",
