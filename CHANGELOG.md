@@ -185,6 +185,8 @@ dependency updates since 3.0.0.
   still run side by side.
 - **A start that failed said nothing**, so Nexus seemed not to open at all. A
   dialog now says what failed.
+- **The source links of Cookbook recipes did nothing when clicked.** They now open
+  in your browser.
 
 ### Security
 

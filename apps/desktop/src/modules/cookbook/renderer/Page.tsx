@@ -23,7 +23,7 @@ import {
   parseIngredientLine,
 } from "@nexus/core";
 import type { ModulePageProps } from "../../../shared/moduleApi.js";
-import { declaredText } from "../../../renderer/src/moduleKit/moduleSurface.js";
+import { declaredText, ExternalLink } from "../../../renderer/src/moduleKit/moduleSurface.js";
 import { numberFormat } from "../../../renderer/src/intl.js";
 import { manifest } from "../shared/manifest.js";
 import type {
@@ -697,9 +697,7 @@ function RecipeDetail({
           <dl className="cookbook__licence">
             <dt>{copy.detail.source}</dt>
             <dd>
-              <a href={recipe.licence.url} target="_blank" rel="noreferrer">
-                {recipe.licence.title}
-              </a>
+              <ExternalLink href={recipe.licence.url}>{recipe.licence.title}</ExternalLink>
             </dd>
             <dt>{copy.detail.licence}</dt>
             <dd>{recipe.licence.licenceId}</dd>
@@ -1221,9 +1219,7 @@ function Packs({ profileId, onSaved }: { profileId: string; onSaved: (id: string
               <dl className="cookbook__licence">
                 <dt>{copy.packs.source}</dt>
                 <dd>
-                  <a href={opened.source.url} target="_blank" rel="noreferrer">
-                    {opened.source.title}
-                  </a>
+                  <ExternalLink href={opened.source.url}>{opened.source.title}</ExternalLink>
                 </dd>
                 <dt>{copy.detail.licence}</dt>
                 <dd>{opened.source.licence}</dd>
