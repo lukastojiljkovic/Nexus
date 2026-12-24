@@ -100,6 +100,8 @@ dependency updates since 3.0.0.
 - **Almost every "Copy" button did nothing, on every system**, the recovery code's
   among them. They work now, and one that fails says so in the same place. Pages
   still cannot read the clipboard, and only Nexus's own page can write to it.
+- **The full-screen button on a recorded video did nothing, on every system.** The
+  video now fills the screen.
 - **Text copied out of private notes stayed on the clipboard, although the notice
   said that it would be cleared.** Nexus now clears it after 30 seconds, also from
   the background or while locked, and at once when it closes. Whatever you copied

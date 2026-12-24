@@ -14843,10 +14843,10 @@ app.whenReady().then(async () => {
   // (`main/scannerMedia.ts`: `media`, video only, this app's own origin only).
   // The LAB opens a serial port (`modules/lab/main/serialPermission.ts`:
   // `serial`, this app's own origin only). Every "Copy" button writes to the
-  // clipboard, right after a press and from the app's own page only
-  // (`main/pagePermissions.ts`); reading it is allowed to nobody. A request is
-  // allowed when ONE rule allows it; every other permission name still reaches
-  // `callback(false)`.
+  // clipboard right after a press, and a recorded video fills the screen, both
+  // from the app's own page only (`main/pagePermissions.ts`); reading the
+  // clipboard is allowed to nobody. A request is allowed when ONE rule allows
+  // it; every other permission name still reaches `callback(false)`.
   const devOrigin = devServerOrigin(process.env);
   const mediaOrigins = appMediaOrigins(process.env);
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {

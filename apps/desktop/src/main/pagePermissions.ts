@@ -8,10 +8,13 @@ import { originOf, selfOriginsFor } from "../modules/recorder/main/mediaAccess.j
  * as `clipboard-read`, like reading itself, and that stays refused. So the page can put something on the clipboard when the
  * person presses a button, and can neither see what is there nor change it on its own.
  *
- * Only the request handler asks here. Electron 44 does not consult the check handler for it (recorded on Windows, Linux and
- * macOS), so nothing is granted there.
+ * `fullscreen` is the full-screen button on a recorded video. Refused, Chromium never answers the press and does not even ask
+ * for the next one, so the button is dead until the page is loaded again.
+ *
+ * Only the request handler asks here. Electron 44 needs no yes from the check handler for either (recorded on Windows, Linux
+ * and macOS), so nothing is granted there.
  */
-const GRANTED: ReadonlySet<string> = new Set(["clipboard-sanitized-write"]);
+const GRANTED: ReadonlySet<string> = new Set(["clipboard-sanitized-write", "fullscreen"]);
 
 export interface PageRequest {
   readonly permission: string;
