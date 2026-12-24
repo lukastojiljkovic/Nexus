@@ -201,6 +201,9 @@ dependency updates since 3.0.0.
 - **Changes made to an attached file in another program were lost** when Nexus
   locked, because the file it opens is a copy. The copy is now read-only, so the
   other program asks where to save, and the button says "Open a copy".
+- **After one paste of more than 256 KB nothing typed later in that note was
+  saved**, even when the paste was removed as the message asks. The note now goes
+  on saving once the paste is removed.
 - **Two texts promised more than Nexus does.** An automatic backup has no private
   notes in it, and the transactions of a deleted account stay in the ledger.
 
