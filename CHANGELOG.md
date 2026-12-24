@@ -94,6 +94,9 @@ dependency updates since 3.0.0.
   model.** It counted only the memory that macOS keeps empty, which is close to
   nothing on every Mac. It now also counts what macOS frees as soon as a program
   asks for it.
+- **The scanner read a picture and then showed no text and "Average confidence:
+  0%", on every system.** The page now gets the lines that the engine read, each
+  with its confidence.
 - **Backups that named a deleted Culture venue or a removed pantry item could
   not be restored.** A visit or plan whose venue was deleted, or a shopping line
   whose pantry item was removed, kept its link in the backup, and restoring

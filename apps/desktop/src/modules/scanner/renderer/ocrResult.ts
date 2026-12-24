@@ -52,8 +52,9 @@ export interface RecognisedLine {
 /**
  * A recognised page, as far as this module reads it: the engine nests its lines
  * two levels down (`Page.blocks[].paragraphs[].lines[]`), and every level of that
- * nesting can be absent - tesseract answers `blocks: null` for a page it could
- * not lay out, and a paragraph with no lines is a paragraph with no text.
+ * nesting can be absent - tesseract answers `blocks: null` to a caller who did
+ * not ask for the blocks, and a paragraph with no lines is a paragraph with no
+ * text.
  */
 export interface RecognisedPage {
   readonly blocks:

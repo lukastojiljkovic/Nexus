@@ -8,6 +8,7 @@
 //   quit       it ends when its window is closed, and on Cmd+Q
 //   restart    its own restart leaves one new copy, with the account closed
 //   menu       its menu bar offers no reload and no developer tools, and their shortcuts do nothing
+//   scanner    a picture with two lines of print gives these two lines
 //   keychain   a refused Keychain question is named as that, with a new start and without deleting the account
 //
 // The first two are both needed. A hosted runner lets a page run whose bytes do not match the signature, so an app that a Mac calls
@@ -33,6 +34,9 @@ const DATA = join(homedir(), "Library/Application Support/Nexus");
 /** The Keychain entry Chromium keeps the program's own key in. */
 const ENTRY = "Nexus Safe Storage";
 const PASSCODE = "Check-2026-first";
+/** The published pack with the scanner's language models. */
+const MODELS = "tessdata-fast";
+const PRINTED = ["Text read on a Mac", "Second line 2026"];
 
 // --- What the check decides, without a Mac -------------------------------------------------------
 
@@ -196,6 +200,20 @@ class Program {
     return this.client.evaluate(`(async () => { ${body} })()`);
   }
 
+  /** Loads the page again, for what it reads only when it starts: an account opened from here, for one. */
+  async reload() {
+    await this.client.send("Page.reload");
+    await sleep(3000);
+  }
+
+  /** Opens a module from the sidebar and waits for something in it. */
+  async show(module, selector) {
+    const row = `document.querySelector('[data-module-id="${module}"]')`;
+    if (!(await this.until(`${row} !== null`))) throw new Error(`the sidebar has no "${module}"`);
+    await this.page(`${row}.click()`);
+    if (!(await this.until(`document.querySelector(${JSON.stringify(selector)}) !== null`))) throw new Error(`"${module}" does not show ${selector}`);
+  }
+
   /** Waits until a page expression is true. Answers whether it became true. */
   async until(expression, seconds = 20) {
     // By the clock: a page that hangs costs every question its whole limit.
@@ -242,6 +260,18 @@ async function connect(target) {
   if (!opened) return null;
   let id = 0;
   const waiting = new Map();
+  const send = async (method, params) => {
+    const { result, error } = await Promise.race([
+      new Promise((ok) => {
+        id += 1;
+        waiting.set(id, ok);
+        socket.send(JSON.stringify({ id, method, params }));
+      }),
+      sleep(LIMIT, { error: { message: `no answer in ${LIMIT} ms` } }, { ref: false }),
+    ]);
+    if (error) throw new Error(error.message);
+    return result;
+  };
   socket.addEventListener("message", (event) => {
     const message = JSON.parse(event.data);
     waiting.get(message.id)?.(message);
@@ -249,16 +279,9 @@ async function connect(target) {
   });
   return {
     close: () => socket.close(),
+    send,
     async evaluate(expression) {
-      const { result, error } = await Promise.race([
-        new Promise((ok) => {
-          id += 1;
-          waiting.set(id, ok);
-          socket.send(JSON.stringify({ id, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
-        }),
-        sleep(LIMIT, { error: { message: `no answer in ${LIMIT} ms` } }, { ref: false }),
-      ]);
-      if (error) throw new Error(error.message);
+      const result = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
       if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? "the page threw");
       return result.result.value;
     },
@@ -268,7 +291,7 @@ async function connect(target) {
 // --- The parts -------------------------------------------------------------------------------------
 
 /** Each part answers its problems; an empty list is a pass. */
-const PARTS = {
+export const PARTS = {
   signature({ app }) {
     const verified = run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", app]);
     return verified.code === 0 ? [] : [`codesign answers ${verified.code}: ${verified.output}`];
@@ -322,6 +345,43 @@ const PARTS = {
     await sleep(3000);
     if ((await targets()).some((t) => t.url.startsWith("devtools:"))) problems.push("Cmd+Option+I opens the developer tools");
     return problems;
+  },
+
+  async scanner({ program }) {
+    await openAccount(program);
+    await program.page(`await window.nexus.setNetworkMode("downloads")`);
+    await program.kill(); // the mode counts from the next start
+    await openAccount(program);
+    await program.page(`
+      window.models = null;
+      window.nexus.packsCatalogue(true).then(() => window.nexus.packsDownload("${MODELS}"))
+        .then((r) => { window.models = r.outcome; }, (e) => { window.models = String(e); })`);
+    await program.until("window.models !== null", 180);
+    const models = await program.page("return window.models");
+    if (models !== "installed") return [`the language models did not arrive (${models}), so this part says nothing`];
+
+    await program.reload();
+    await program.show("scanner", '.scanner input[type="file"]');
+    await program.page(`
+      const canvas = Object.assign(document.createElement("canvas"), { width: 900, height: 260 });
+      const g = canvas.getContext("2d");
+      g.fillStyle = "white";
+      g.fillRect(0, 0, 900, 260);
+      g.fillStyle = "black";
+      g.font = "64px Helvetica, Arial, sans-serif";
+      ${JSON.stringify(PRINTED)}.forEach((line, i) => g.fillText(line, 40, 100 + 100 * i));
+      const files = new DataTransfer();
+      files.items.add(new File([await new Promise((ok) => canvas.toBlob(ok))], "print.png", { type: "image/png" }));
+      const input = document.querySelector('.scanner input[type="file"]');
+      input.files = files.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }))`);
+    const read = `document.querySelector(".scanner__card:has(.scanner__languages) button")`;
+    if (!(await program.until(`${read}?.disabled === false`))) return ["the scanner does not offer to read the picture"];
+    await program.page(`${read}.click()`);
+    const ended = await program.until(`document.querySelector(".scanner__lines, .scanner__error") !== null`, 120);
+    if (!ended) return ["the scanner was still reading after two minutes"];
+    const shown = await program.page(`return [...document.querySelectorAll(".scanner__line, .scanner__error")].map((e) => e.textContent.trim())`);
+    return JSON.stringify(shown) === JSON.stringify(PRINTED) ? [] : [`the scanner shows ${JSON.stringify(shown)} for a picture that says ${JSON.stringify(PRINTED)}`];
   },
 
   async keychain({ program }) {
