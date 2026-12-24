@@ -181,16 +181,6 @@ describe("the live allow-list", () => {
     }
   });
 
-  // The one entry that is not „no fix the tree can take" but „the flaw is not
-  // in this copy": plist gained its binary parser in 5.0.0, and that parser is
-  // what the advisory is about.
-  it("excuses plist only while no installed copy has a binary parser", () => {
-    const lockfile = readFileSync(join(REPO_ROOT, "pnpm-lock.yaml"), "utf8");
-    const majors = [...lockfile.matchAll(/^ {2}plist@(\d+)\./gm)].map((m) => Number(m[1]));
-    expect(majors).not.toEqual([]);
-    expect(majors.filter((major) => major >= 5)).toEqual([]);
-  });
-
   it("is exactly the dependency review's allow-ghsas", () => {
     const yml = readFileSync(join(REPO_ROOT, ".github/workflows/dependency-review.yml"), "utf8");
     const block = /allow-ghsas: >-\r?\n((?:[ \t]+GHSA[^\r\n]*\r?\n)+)/.exec(yml);

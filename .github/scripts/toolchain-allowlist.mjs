@@ -90,16 +90,6 @@ const tar = (ghsa, patched = ">=8.0.0") => ({ ghsa, package: "tar", via: TAR_VIA
  * It is one entry per advisory because the spent-allowance check works per
  * entry: when upstream withdraws one of these, or a release moves past it,
  * that entry fails the job and must be deleted.
- *
- * **One entry since 2026-12-21, on `plist`, and it is a different judgement:
- * the installed copy does not have the flaw.** GHSA-rwwr-mcmf-whxp is in
- * `parseBinary`, the binary property-list parser that plist gained in 5.0.0,
- * and its range is every version below the fix, 5.0.1. The copy here is 3.1.0,
- * whose only parser reads XML. app-builder-lib pins 3.1.0 exactly, its two
- * macOS helpers ask for `^3.x`, and plist 5 is an ES module with another
- * xmldom line, so an override would change the macOS packaging to fix nothing.
- * `scripts/audit-toolchain.test.mjs` fails when a plist from 5.0.0 on is
- * installed, because this reason ends there.
  */
 export const ALLOWED = [
   // Extraction leaves the extraction directory through a symlink in the archive.
@@ -134,14 +124,6 @@ export const ALLOWED = [
   tar("GHSA-9239-v992-p74f"),
   tar("GHSA-5qxq-cgm8-6j7r"),
   tar("GHSA-343g-5v7x-x325"),
-  // The binary parser, which the installed plist does not have.
-  {
-    ghsa: "GHSA-rwwr-mcmf-whxp",
-    package: "plist",
-    via: ["app-builder-lib", "@electron/osx-sign", "@electron/universal"],
-    patched: ">=5.0.1",
-    retireWhen: "the advisory's range starts at 5.0.0, or electron-builder moves to plist 5.0.1 or later",
-  },
 ];
 
 /** The package that depends on the last one in an audit path such as `a>b>tar`. */

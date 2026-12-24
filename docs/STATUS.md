@@ -1384,8 +1384,6 @@ away for being convenient.
   reasoning) does not name. Since 2026-12-08 the list holds the
   twenty-one high node-tar advisories fixed only in tar 8, on the build-time copy
   app-builder-lib and node-gyp bring in; the shipped copy was removed instead.
-  Since 2026-12-21 it also holds plist's GHSA-rwwr-mcmf-whxp: the flaw is in a
-  binary parser that plist 5.0.0 added, and electron-builder's copy is 3.1.0.
   An entry matches only on its package, reached only through the dependants it
   names, with the fix upstream named when it was judged, and an entry the audit
   no longer reports fails the job as spent. `osv-scanner.toml` and the
