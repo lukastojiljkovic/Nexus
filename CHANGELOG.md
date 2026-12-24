@@ -198,6 +198,9 @@ dependency updates since 3.0.0.
   microphone or camera was unplugged, was lost too; it now ends there and is
   saved. One that cannot be saved, for example because the disk is full, is kept
   until Nexus closes, and a message offers to try again.
+- **Changes made to an attached file in another program were lost** when Nexus
+  locked, because the file it opens is a copy. The copy is now read-only, so the
+  other program asks where to save, and the button says "Open a copy".
 - **Two texts promised more than Nexus does.** An automatic backup has no private
   notes in it, and the transactions of a deleted account stay in the ledger.
 

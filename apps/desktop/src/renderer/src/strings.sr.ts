@@ -1385,7 +1385,7 @@ export const sr = {
       attach: "Priloži datoteku",
       /** „Pregledaj" (DOC / ADR-064) — the NOTE panel's word, offered only on rows the app can render itself. */
       preview: "Pregledaj",
-      open: "Otvori",
+      open: "Otvori kopiju",
       saveAs: "Sačuvaj kao…",
       remove: "Ukloni prilog",
       /** The per-attachment „⋯“ menu, mirroring `tags.menuLabel`'s shape. */
@@ -1822,7 +1822,7 @@ export const sr = {
     attach: "Priloži datoteku",
     /** „Pregledaj" (DOC / ADR-064) — offered only on rows the app can render itself; the dialog's own copy lives in `attachmentPreview` below. */
     attachmentPreview: "Pregledaj",
-    attachmentOpen: "Otvori",
+    attachmentOpen: "Otvori kopiju",
     attachmentSaveAs: "Sačuvaj kao…",
     attachmentRemove: "Ukloni prilog",
     attachmentMenuLabel: "Radnje nad prilogom",
@@ -2745,7 +2745,7 @@ export const sr = {
     /** The „⋯" menu on a row or a card, mirroring `study.materials.menuLabel`. */
     menuLabel: "Radnje nad datotekom",
     preview: "Pregledaj",
-    open: "Otvori",
+    open: "Otvori kopiju",
     /**
      * The copy-out, spelled exactly as the note, task and subject panels spell
      * it — this page borrows their three write channels, so it must not invent
@@ -2916,7 +2916,7 @@ export const sr = {
       empty: "Nema materijala za ovaj predmet.",
       /** „Pregledaj" (DOC / ADR-064) — the attachment panels' word, offered only on rows the app can render itself. */
       preview: "Pregledaj",
-      open: "Otvori",
+      open: "Otvori kopiju",
       saveAs: "Sačuvaj kao…",
       remove: "Ukloni materijal",
       /** The per-material „⋯“ menu, mirroring `tasks.attachments.menuLabel`. */

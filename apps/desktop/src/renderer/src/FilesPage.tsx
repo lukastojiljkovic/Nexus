@@ -39,7 +39,7 @@ import { ModuleSettingsGear } from "./moduleSettingsGear.js";
  * - „Pregledaj" is the EXISTING preview — the house dialog for images and
  *   text/markdown, the hardened window for PDFs — offered on exactly the rows
  *   `attachmentPreviewKind` says the app can render, never a list of its own.
- * - „Otvori" and „Sačuvaj kao…" are the existing per-module open and copy-out,
+ * - „Otvori kopiju" and „Sačuvaj kao…" are the existing per-module open and copy-out,
  *   with their main-owned temp-file and save-dialog discipline. The renderer
  *   names ids; it never sees a path or a hash. Both are reads: they take a copy
  *   OUT and change nothing in the store, which is why they belong on a page
@@ -130,7 +130,7 @@ export function FilesPage({ profileId, onOpenOwner }: FilesPageProps) {
     setView(next);
   }
 
-  /** „Otvori": the existing per-module open channel, chosen by the row's own owner kind. */
+  /** „Otvori kopiju": the existing per-module open channel, chosen by the row's own owner kind. */
   async function openWithSystem(entry: DocAttachmentEntry): Promise<void> {
     setActionFailed(false);
     try {
@@ -153,7 +153,7 @@ export function FilesPage({ profileId, onOpenOwner }: FilesPageProps) {
 
   /**
    * „Sačuvaj kao…": the existing per-module copy-out, chosen by the row's own
-   * owner kind — the same three-way switch „Otvori" makes one function above.
+   * owner kind — the same three-way switch „Otvori kopiju" makes one function above.
    *
    * This page's header refuses a DELETE and explains why at length, and the
    * absence of this line was read as the same refusal — but the two are not the

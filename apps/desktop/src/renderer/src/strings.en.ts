@@ -1382,7 +1382,7 @@ export const en = {
       attach: "Attach a file",
       /** „Pregledaj" (DOC / ADR-064) — the NOTE panel's word, offered only on rows the app can render itself. */
       preview: "Preview",
-      open: "Open",
+      open: "Open a copy",
       saveAs: "Save as…",
       remove: "Remove attachment",
       /** The per-attachment „⋯“ menu, mirroring `tags.menuLabel`'s shape. */
@@ -1819,7 +1819,7 @@ export const en = {
     attach: "Attach a file",
     /** „Pregledaj" (DOC / ADR-064) — offered only on rows the app can render itself; the dialog's own copy lives in `attachmentPreview` below. */
     attachmentPreview: "Preview",
-    attachmentOpen: "Open",
+    attachmentOpen: "Open a copy",
     attachmentSaveAs: "Save as…",
     attachmentRemove: "Remove attachment",
     attachmentMenuLabel: "Attachment actions",
@@ -2742,7 +2742,7 @@ export const en = {
     /** The „⋯" menu on a row or a card, mirroring `study.materials.menuLabel`. */
     menuLabel: "File actions",
     preview: "Preview",
-    open: "Open",
+    open: "Open a copy",
     /**
      * The copy-out, spelled exactly as the note, task and subject panels spell
      * it — this page borrows their three write channels, so it must not invent
@@ -2913,7 +2913,7 @@ export const en = {
       empty: "No materials for this subject.",
       /** „Pregledaj" (DOC / ADR-064) — the attachment panels' word, offered only on rows the app can render itself. */
       preview: "Preview",
-      open: "Open",
+      open: "Open a copy",
       saveAs: "Save as…",
       remove: "Remove material",
       /** The per-material „⋯“ menu, mirroring `tasks.attachments.menuLabel`. */

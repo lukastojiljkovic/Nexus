@@ -1,11 +1,22 @@
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
+import { basename, dirname, join, sep } from "node:path";
 import type { BrowserWindow, OpenDialogOptions } from "electron";
 import { dialog, protocol, shell } from "electron";
 import { blobStorageName, decryptBlob, encryptBlob, type BlobKeys } from "@nexus/core/auth";
 import { cleanFileName, fileNameForType, sniffMime } from "@nexus/core";
 import { readFileBounded } from "./boundedRead.js";
+import { eraseTree } from "./eraseTree.js";
 import type { SaveAttachmentResult } from "../shared/ipc.js";
 
 /**
@@ -220,21 +231,38 @@ export function safeOpenName(displayName: string, mime: string): string {
  *
  * The temp file's NAME comes from `safeOpenName`, never from the renderer's
  * extension — see its comment for the execution path that closes.
+ *
+ * It is a COPY, and nothing brings it back into the store. So it is read-only: a
+ * program the user edits it in asks where to save, instead of saving into a file
+ * that the next lock erases. And each one gets a folder of its own, so opening
+ * another file of the same name does not write over one that is still open.
+ *
+ * `stillOpen` says whether the session that asked is still the one that is
+ * unlocked. A lock that comes while the file is read or written has already wiped
+ * `tempDir`, so a copy written after it would stay until the next one.
  */
 export async function openExternally(
   paths: BlobStorePaths,
   keys: BlobKeys,
   tempDir: string,
   attachment: { fileName: string; sha256: string },
+  stillOpen: () => boolean,
 ): Promise<void> {
   const bytes = await readBlob(paths, keys, attachment.sha256);
   if (bytes === null) {
     throw new Error(`Attachment "${attachment.fileName}" was not found in the blob store.`);
   }
 
+  const locked = `Nexus was locked before "${attachment.fileName}" was opened.`;
+  if (!stillOpen()) throw new Error(locked);
   await mkdir(tempDir, { recursive: true });
-  const destPath = join(tempDir, safeOpenName(attachment.fileName, sniffMime(bytes)));
-  await writeFile(destPath, bytes);
+  const folder = await mkdtemp(`${tempDir}${sep}`);
+  const destPath = join(folder, safeOpenName(attachment.fileName, sniffMime(bytes)));
+  await writeFile(destPath, bytes, { mode: 0o444 });
+  if (!stillOpen()) {
+    eraseTree(folder);
+    throw new Error(locked);
+  }
 
   const failure = await shell.openPath(destPath);
   if (failure) {

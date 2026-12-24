@@ -487,6 +487,7 @@ import {
   verifyPasscode,
 } from "./auth.js";
 import { createEditorFlush } from "./editorFlush.js";
+import { eraseTree } from "./eraseTree.js";
 import {
   asUnlockSetting,
   forgetRememberedKey,
@@ -1717,8 +1718,7 @@ configureCultureServices({
   readBlob: (sha256) => readBlob(blobStorePathsFor(), requireBlobKeys(), sha256),
   deleteBlobIfOrphaned: (sha256, refCount) =>
     deleteBlobIfOrphaned(blobStorePathsFor(), requireBlobKeys(), sha256, refCount),
-  openBlob: (sha256, fileName) =>
-    openExternally(blobStorePathsFor(), requireBlobKeys(), tmpOpenDirPath(), { fileName, sha256 }),
+  openBlob: (sha256, fileName) => openAttachment({ fileName, sha256 }),
   blobRefCount,
   packsRoot: () => packsRoot(userDataDir()),
   releasePublicKeyPem: () => PACK_PUBLIC_KEYRING_PEM,
@@ -2028,30 +2028,33 @@ function tmpOpenDirPath(): string {
   return join(activeAccountDir(), "tmp-open");
 }
 
+/** Opens an attachment in its own program, unless Nexus locks before its copy is written. */
+function openAttachment(attachment: { fileName: string; sha256: string }): Promise<void> {
+  const keys = requireBlobKeys();
+  return openExternally(
+    blobStorePathsFor(),
+    keys,
+    tmpOpenDirPath(),
+    attachment,
+    // An unlock derives new ones, so these are the session that asked.
+    () => blobKeys === keys,
+  );
+}
+
 /** `<account>/private-blobs` — the sealed private-attachment store (PRIV v1 / ADR-057): one NXPB container per file, named by its random reference id. No content addressing, no dedup, by design. */
 function privBlobsDirPath(): string {
   return join(activeAccountDir(), "private-blobs");
 }
 
-/** Removes a directory and everything under it, forgiving the busy files Windows refuses to delete — see `wipeTmpOpenDir`. */
-function wipeDirBestEffort(path: string): void {
-  try {
-    rmSync(path, { recursive: true, force: true });
-  } catch {
-    // Busy files stay behind until a later attempt; nothing here is worth failing a lock over.
-  }
-}
-
 /**
  * Wipes the decrypted copies `openExternally` leaves for the OS shell
  * (ADR-019). Best-effort on purpose: on Windows a file still open in Word or a
- * PDF viewer cannot be deleted, and `rmSync`'s `force` only forgives a missing
- * path, not a busy one. Locking the app must never fail because a viewer is
- * still holding a temp copy — the next lock or launch clears it.
+ * PDF viewer cannot be deleted. Locking the app must never fail because a viewer
+ * is still holding a temp copy — the next lock or launch clears it.
  */
 function wipeTmpOpenDir(): void {
   if (activeAccountId === null) return;
-  wipeDirBestEffort(tmpOpenDirPath());
+  eraseTree(tmpOpenDirPath());
 }
 
 /**
@@ -2063,7 +2066,7 @@ function wipeTmpOpenDir(): void {
 function wipeAllTmpOpenDirs(): void {
   const userData = userDataDir();
   for (const account of readRegistry(userData).accounts) {
-    wipeDirBestEffort(join(accountDir(userData, account.id), "tmp-open"));
+    eraseTree(join(accountDir(userData, account.id), "tmp-open"));
   }
 }
 
@@ -8814,8 +8817,7 @@ function registerIpc(): void {
     const id = asId(body.id, "id");
     const attachmentId = asId(body.attachmentId, "attachmentId");
 
-    const attachment = requireTaskAttachment(profileId, id, attachmentId);
-    await openExternally(blobStorePathsFor(), requireBlobKeys(), tmpOpenDirPath(), attachment);
+    await openAttachment(requireTaskAttachment(profileId, id, attachmentId));
   });
 
   ipcMain.handle(
@@ -9316,8 +9318,7 @@ function registerIpc(): void {
     const id = asId(body.id, "id");
     const attachmentId = asId(body.attachmentId, "attachmentId");
 
-    const attachment = requireSubjectAttachment(profileId, id, attachmentId);
-    await openExternally(blobStorePathsFor(), requireBlobKeys(), tmpOpenDirPath(), attachment);
+    await openAttachment(requireSubjectAttachment(profileId, id, attachmentId));
   });
 
   ipcMain.handle(
@@ -10561,8 +10562,7 @@ function registerIpc(): void {
     const id = asId(body.id, "id");
     const attachmentId = asId(body.attachmentId, "attachmentId");
 
-    const attachment = requireNoteAttachment(profileId, id, attachmentId);
-    await openExternally(blobStorePathsFor(), requireBlobKeys(), tmpOpenDirPath(), attachment);
+    await openAttachment(requireNoteAttachment(profileId, id, attachmentId));
   });
 
   ipcMain.handle(
