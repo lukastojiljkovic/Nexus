@@ -6,7 +6,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-## [3.0.1] - 2026-12-09
+## [3.0.1] - 2026-12-24
 
 A security release: every Nexus 3.0.0 user should update. It also carries the
 dependency updates since 3.0.0.
