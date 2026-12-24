@@ -103,7 +103,7 @@ vi.mock("electron", () => ({ app: { getVersion: () => "0.1.0-test" }, dialog: { 
 
 import * as apkgReaderModule from "./apkgReader.js";
 import { ArchiveUnreadableError, assertArchiveReadable } from "./archiveCheck.js";
-import { runBackupNow, type BackupRunnerDeps } from "./backup.js";
+import { backupFileName, backupOwner, runBackupNow, type BackupRunnerDeps } from "./backup.js";
 import { handleExport, type ImexExportDeps } from "./imex.js";
 import { shellStrings } from "./shellStrings.js";
 import * as archiveReaderModule from "./archiveReader.js";
@@ -2334,7 +2334,7 @@ describe("restore", () => {
       settings.setFolderPath(dir, at);
       settings.setPassphraseWrapped("wrapped", at);
       settings.setSchedule({ enabled: true, cadence: "daily", keepLast: 2 }, at);
-      const older = ["20260101-080000", "20260102-080000", "20260103-080000"].map((at) => `nexus-auto-a-${at}.nexus`);
+      const older = [1, 2, 3].map((day) => backupFileName("A", backupOwner(profileA), new Date(2026, 0, day)));
       for (const name of older) await writeFile(fixturePath(name), "older");
       const deps: BackupRunnerDeps = {
         listProfileIds: () => [profileA],
@@ -2351,6 +2351,44 @@ describe("restore", () => {
       const left = (await readdir(dir)).filter((name) => name.startsWith("nexus-auto-"));
       const contents = await Promise.all(left.map((name) => readFile(fixturePath(name), "utf8")));
       expect(contents).toEqual(["older", "older", "older", ...written]);
+    });
+  });
+
+  describe("scheduled backups of two profiles in one folder", () => {
+    it("keeps the last ones of each, though both profiles have the same name", async () => {
+      const folder = await mkdtemp(join(tmpdir(), "nexus-backups-"));
+      const before = "nexus-auto-luka-20250101-080000.nexus"; // written by an earlier version: nobody's for sure
+      await writeFile(join(folder, before), "0");
+      const profiles = [createProfile(dbA, "Luka"), createProfile(dbA, "Luka")];
+      const at = "2026-01-01T00:00:00.000Z";
+      for (const id of profiles) {
+        const settings = new BackupSettingsStore(dbA.raw, id);
+        settings.setFolderPath(folder, at);
+        settings.setPassphraseWrapped("wrapped", at);
+        settings.setSchedule({ enabled: true, cadence: "daily", keepLast: 2 }, at);
+      }
+      for (const day of [1, 2, 3]) {
+        for (const [index, id] of profiles.entries()) {
+          await runBackupNow(
+            {
+              listProfileIds: () => profiles,
+              backupSettings: (profileId) => new BackupSettingsStore(dbA.raw, profileId),
+              archiveProfile: (profileId) => ({ id: profileId, name: "Luka", kind: "personal", picture: null }),
+              unwrapPassphrase: async () => "lozinka",
+              writeArchive: async (_profile, _passphrase, filePath) => {
+                await writeFile(filePath, `${String(index)} on day ${String(day)}`);
+                return { missingAttachments: 0 };
+              },
+              stillThisSession: () => true,
+              now: () => new Date(2026, 1, day, 8, index),
+            },
+            id,
+          );
+        }
+      }
+      const left = await Promise.all((await readdir(folder)).map((name) => readFile(join(folder, name), "utf8")));
+      expect(left.sort()).toEqual(["0", "0 on day 2", "0 on day 3", "1 on day 2", "1 on day 3"]);
+      await rm(folder, { recursive: true, force: true });
     });
   });
 

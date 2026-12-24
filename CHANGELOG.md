@@ -71,6 +71,10 @@ dependency updates since 3.0.0.
 - **An automatic backup that could not find some attached files counted as
   successful**, and older copies were deleted after it. It now says that files are
   missing. The copy is kept without them, and no older copy is deleted.
+- **An automatic backup could delete the backups of another computer or another
+  profile** with the same name in the same folder. The file name now says which
+  profile on which computer wrote it, and only those files are cleaned up.
+  Backups made by earlier versions stay until you delete them yourself.
 - **A restore or its undo that failed halfway could leave the profile without
   part of its data.** Both now change everything or nothing, modules included,
   and work for a study plan with several topics on one day.

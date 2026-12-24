@@ -25,7 +25,9 @@
  * are exercised under plain Node/Vitest and `main/index.ts` owns the wiring.
  */
 
+import { createHash } from "node:crypto";
 import { readdir, rename, stat, unlink } from "node:fs/promises";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { sanitizePathSegment, type ExportArchiveInput } from "@nexus/core";
 import { KeyUnwrapError } from "@nexus/core/auth";
@@ -44,8 +46,8 @@ const BACKUP_NAME_STEM = "nexus-auto-";
 /** How often an unlocked session re-checks whether a backup came due (~15 min, ADR-056). */
 export const BACKUP_CHECK_INTERVAL_MS = 15 * 60_000;
 
-/** The strict middle of a backup file name — what anchors retention to OUR files and nothing else's. */
-const TIMESTAMP_PATTERN = /^\d{8}-\d{6}$/;
+/** A backup file name that carries its owner and its time, both anchored to the end — what holds retention to OUR files and nothing else's. */
+const BACKUP_NAME_PATTERN = /^nexus-auto-.+-([0-9a-f]{10})-(\d{8}-\d{6})\.nexus$/;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -76,40 +78,48 @@ export function backupTimestamp(at: Date): string {
   );
 }
 
-/** `nexus-auto-<slug>-<YYYYMMDD-HHmmss>.nexus` — one scheduled archive's full file name. */
-export function backupFileName(profileName: string, at: Date): string {
-  return `${backupFilePrefix(profileName)}${backupTimestamp(at)}${BACKUP_ARCHIVE_EXTENSION}`;
+/**
+ * Who wrote a backup: this profile on this computer, as ten hex characters.
+ *
+ * One folder can hold the backups of several profiles and several computers — a
+ * synced folder, a shared drive — and a profile's NAME does not tell them apart:
+ * two of them can both be „Luka". The profile's id does, and the computer is in
+ * it too because a copied data folder carries the same ids. A computer that is
+ * renamed starts a new owner; the files it wrote before then simply stay.
+ */
+export function backupOwner(profileId: string, computer: string = hostname()): string {
+  return createHash("sha256").update(`${profileId}\n${computer}`, "utf8").digest("hex").slice(0, 10);
 }
 
-/** `nexus-auto-<slug>-` — what retention matches file names against. */
-export function backupFilePrefix(profileName: string): string {
-  return `${BACKUP_NAME_STEM}${backupProfileSlug(profileName)}-`;
+/** `nexus-auto-<slug>-<owner>-<YYYYMMDD-HHmmss>.nexus` — one scheduled archive's full file name. The slug is there to be read; only the owner decides. */
+export function backupFileName(profileName: string, owner: string, at: Date): string {
+  return `${BACKUP_NAME_STEM}${backupProfileSlug(profileName)}-${owner}-${backupTimestamp(at)}${BACKUP_ARCHIVE_EXTENSION}`;
 }
 
 /**
- * Which files a SUCCESSFUL run deletes: this profile's own scheduled archives
- * beyond the newest `keepLast`, oldest first. Pure name-matching — prefix,
- * then a strict `YYYYMMDD-HHmmss` remainder, then the exact extension — so a
- * manual export, another profile's backups, a `.partial` from a crashed run,
- * and everything else the user keeps in that folder are structurally
- * unmatchable, never merely unlikely. (The strict timestamp anchor is also
- * what keeps profile `luka` from ever matching profile `luka-2`'s files: the
- * remainder would carry the extra token and fail the pattern.)
+ * Which files a SUCCESSFUL run deletes: the owner's own archives beyond the
+ * newest `keepLast`, oldest first. `written` is the file the run just made; it
+ * is one of the kept whatever its time says, so files from a clock that ran
+ * ahead cannot push out every new backup.
+ *
+ * Only a name that carries the owner counts. A backup of another profile or
+ * another computer, a manual export, a `.partial` from a crashed run and
+ * everything else in that folder stay, and so do the backups of versions before
+ * 3.0.1, whose names do not say whose they are.
  */
 export function selectBackupsToDelete(
   fileNames: readonly string[],
-  profileName: string,
+  owner: string,
   keepLast: number,
+  written: string,
 ): string[] {
-  const prefix = backupFilePrefix(profileName);
-  const matching = fileNames
-    .filter((name) => {
-      if (!name.startsWith(prefix) || !name.endsWith(BACKUP_ARCHIVE_EXTENSION)) return false;
-      const middle = name.slice(prefix.length, name.length - BACKUP_ARCHIVE_EXTENSION.length);
-      return TIMESTAMP_PATTERN.test(middle);
+  const older = fileNames
+    .flatMap((name) => {
+      const match = BACKUP_NAME_PATTERN.exec(name);
+      return match?.[1] === owner && name !== written ? [{ name, at: match[2] ?? "" }] : [];
     })
-    .sort(); // ascending = oldest first (the timestamp format sorts chronologically)
-  return matching.slice(0, Math.max(0, matching.length - keepLast));
+    .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)); // ascending = oldest first (the format sorts chronologically)
+  return older.slice(0, Math.max(0, older.length - (keepLast - 1))).map(({ name }) => name);
 }
 
 /**
@@ -281,7 +291,9 @@ async function runBackup(deps: BackupRunnerDeps, profileId: string): Promise<voi
     }
 
     const profile = deps.archiveProfile(profileId);
-    const finalPath = join(folder, backupFileName(profile.name, startedAt));
+    const owner = backupOwner(profileId);
+    const fileName = backupFileName(profile.name, owner, startedAt);
+    const finalPath = join(folder, fileName);
     const partialPath = `${finalPath}.partial`;
     let missing: number;
     try {
@@ -307,7 +319,7 @@ async function runBackup(deps: BackupRunnerDeps, profileId: string): Promise<voi
     // user their new backup. Logged, retried by the next successful run.
     try {
       const names = await readdir(folder);
-      for (const name of selectBackupsToDelete(names, profile.name, settings.keepLast)) {
+      for (const name of selectBackupsToDelete(names, owner, settings.keepLast, fileName)) {
         await unlink(join(folder, name));
       }
     } catch (error) {

@@ -53,12 +53,15 @@ right through a restore, which is exactly when backups matter most).
   with a named error, never a crash, never a fallback location (writing
   somewhere the user did not choose is worse than not writing).
 - **Filename**: the manual export's naming with an `auto` marker and a sortable
-  UTC stamp — `nexus-auto-<profil-slug>-<YYYYMMDD-HHmmss>` + the manual flow's
-  exact extension. Sortable names make retention trivial and human-auditable.
+  local time stamp — `nexus-auto-<profil-slug>-<owner>-<YYYYMMDD-HHmmss>` + the
+  manual flow's exact extension. The owner is a short hash of the profile's id and
+  the computer's name: one folder can be shared by several computers, and two
+  profiles can have one name.
 - **Retention**: after a successful run, delete oldest files IN THAT FOLDER
-  matching OUR OWN `nexus-auto-<this-profile-slug>-*` pattern beyond
-  `keep_last`. Never anything else — not manual exports, not other profiles'
-  files, nothing unmatched.
+  whose name carries this profile's owner on this computer, beyond `keep_last`.
+  Never anything else — not manual exports, not the backups of another profile or
+  another computer, nothing unmatched. Backups written before the owner was in the
+  name do not say whose they are, so they stay until the user deletes them.
 - **Missing files**: an archive written without some stored file is kept, but the
   run is a failed one (`files-missing`) and nothing is deleted after it. An older
   backup may be the only place where that file still is.
