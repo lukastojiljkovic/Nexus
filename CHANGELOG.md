@@ -84,6 +84,12 @@ dependency updates since 3.0.0.
   a second copy running.
 - **On a Mac, ⌘R reloaded the page and ⌥⌘I opened the developer tools.** The menu
   bar no longer has them.
+- **On a Mac, refusing or closing the Keychain question made the account look
+  like data from another computer**, with only the recovery kit and deleting the
+  account as ways on. Nexus now says that the Keychain did not answer and offers
+  to open again, which brings the question back. The recovery kit still opens the
+  account without the Keychain; its key then lies in a file only you can read, and
+  goes back into the Keychain once that answers.
 - **Backups that named a deleted Culture venue or a removed pantry item could
   not be restored.** A visit or plan whose venue was deleted, or a shopping line
   whose pantry item was removed, kept its link in the backup, and restoring

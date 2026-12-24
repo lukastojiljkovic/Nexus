@@ -19,8 +19,13 @@ export function lockFace(status: PrivStatus): LockFace {
   return {
     first: status.needsRecoveryCode && offersCode ? "code" : "password",
     offersCode,
-    note: status.needsRecoveryCode && !offersCode ? strings.priv.lock.otherComputerNoCode : null,
+    note: lockNote(status),
   };
+}
+
+function lockNote(status: PrivStatus): string | null {
+  if (status.keychainRefused) return strings.priv.lock.keychainRefused;
+  return status.needsRecoveryCode && !status.hasRecoveryKit ? strings.priv.lock.otherComputerNoCode : null;
 }
 
 /** What stops the recovery-code form before it is sent, or null. The account passcode has no rule here: main proves it. */

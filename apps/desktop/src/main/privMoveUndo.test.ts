@@ -133,6 +133,7 @@ const privDeps: PrivDeps = {
   privateSettings: (pid) => new PrivateSettingsStore(db.raw, pid),
   listProfileIds: () => [profileId],
   deviceSecret: () => new Uint8Array(32).fill(7),
+  earlierDeviceSecrets: () => [],
   kdfParams: () => FAST_KDF_PARAMS,
   verifyAccountPasscode: async () => ({ ok: true }),
   accountHasPasscode: () => true,

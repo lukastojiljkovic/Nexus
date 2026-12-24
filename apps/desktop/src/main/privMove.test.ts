@@ -72,6 +72,7 @@ function makePrivDeps(): PrivDeps {
     listProfileIds: () =>
       (db.raw.prepare("SELECT id FROM profiles").all() as { id: string }[]).map((row) => row.id),
     deviceSecret: () => DEVICE_SECRET,
+    earlierDeviceSecrets: () => [],
     kdfParams: () => FAST_KDF_PARAMS,
     verifyAccountPasscode: async () => ({ ok: true }),
     accountHasPasscode: () => true,

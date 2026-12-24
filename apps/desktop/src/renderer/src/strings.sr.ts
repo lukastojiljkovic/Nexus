@@ -329,6 +329,8 @@ export const sr = {
       passcodeToggle: "Zaštiti nalog pristupnim kodom",
       ownerFileNote:
         "Na ovom računaru nema upotrebljivog sistemskog trezora. Nexus će čuvati ključ uređaja za nalog u datoteci koju može da čita samo tvoj korisnički nalog operativnog sistema. To štiti od drugih korisnika, ali ne od programa koji već rade kao ti.",
+      keychainSilentNote:
+        "Keychain ovog puta nije odgovorio Nexusu. Nalog možeš da napraviš i sada: njegov ključ ide u datoteku koju može da čita samo tvoj korisnički nalog, a Nexus ga prebacuje u Keychain čim on odgovori. Ili zatvori Nexus, otvori ga ponovo i izaberi „Always Allow“.",
       noPasscodeNote:
         "Bez pristupnog koda naloga, svako ko može da koristi ovu sesiju operativnog sistema može da otvori nalog. Privatne beleške i dalje traže sopstveni pristupni kod.",
       submit: "Napravi nalog",
@@ -363,6 +365,7 @@ export const sr = {
       description: "Na ovom računaru postoji više naloga. Svaki ima svoj pristupni kod i svoje podatke.",
       stateLocked: "Zaključan",
       stateRecovery: "Traži Kit za oporavak",
+      stateKeychain: "Keychain nije odgovorio",
       stateNoPasscode: "Bez pristupnog koda naloga",
       rename: "Preimenuj",
       renameFieldLabel: "Novo ime naloga",
@@ -408,6 +411,24 @@ export const sr = {
       submit: "Otključaj",
       back: "Nazad na otključavanje",
     },
+    /** macOS only: the Keychain did not give Nexus the account's key in this run. "Always Allow" and "Nexus Safe Storage" stand as macOS shows them. */
+    keychain: {
+      title: "Keychain nije odgovorio",
+      description:
+        "Nexus čuva ključ ovog naloga u Keychainu na tvom Macu, a macOS mu ovog puta nije dozvolio da ga pročita. Podaci su sačuvani i ništa se nije promenilo.",
+      steps:
+        "Zatvori Nexus i otvori ga ponovo. Kad macOS pita za „Nexus Safe Storage“, upiši lozinku svog Maca i izaberi „Always Allow“.",
+      restart: "Zatvori i otvori ponovo",
+      restartError: "Nexus se nije ponovo pokrenuo. Zatvori ga i otvori ručno.",
+      useKit: "Otvori Kitom za oporavak",
+      kitTitle: "Otvaranje bez Keychaina",
+      kitDescription:
+        "Ovo koristi samo ako Keychain odbija i pošto se Nexus ponovo otvori. Kod iz tvog Kita za oporavak otvara nalog bez njega, a ovde postavljaš novi pristupni kod.",
+      fileNote:
+        "Nexus tada čuva ključ ovog Maca u datoteci koju može da čita samo tvoj korisnički nalog. To štiti od drugih korisnika ovog Maca, ali ne od programa koji već rade kao ti. Kad Keychain ponovo odgovori, Nexus vraća ključ u njega i briše datoteku.",
+      fileConfirm: "Ključ do tada može da stoji u datoteci",
+      back: "Nazad",
+    },
     /** AuthErrorReason → Serbian, one sentence each; `generic` is the exhaustive-switch fallback. */
     error: {
       notInitialized: "Nalog na ovom uređaju još ne postoji.",
@@ -420,6 +441,8 @@ export const sr = {
       passcodeNotSet: "Nalog trenutno nema pristupni kod.",
       otherDevice: "Ovi podaci dolaze sa drugog računara ili Windows naloga — otključaj Kitom za oporavak.",
       corruptKeychain: "Fajl sa ključevima je oštećen i ne može se pročitati.",
+      keychainRefused:
+        "Keychain nije dao Nexusu ključ ovog naloga. Zatvori Nexus, otvori ga ponovo i izaberi „Always Allow“.",
       /** The four `PrivCodeLoss` reasons, shown as a question. A field for the present code stands below all but the last. */
       privateLocked:
         "Novi kod ne bi otvarao privatne beleške koje su sada zaključane. Prvo ih otvori ili ispod unesi sadašnji kod za oporavak. Ako novi kod napraviš bez toga, otvara ih samo njihova lozinka. Ako ih ona ne otvara na ovom računaru, izgubljene su.",
@@ -2105,6 +2128,8 @@ export const sr = {
         "Ovo je kod za oporavak naloga, ali ne otvara privatne beleške: zaključane su nekim ranijim kodom ili je njihov zapis oštećen. Ako imaš raniji kod za oporavak, probaj njega.",
       otherComputerNoCode:
         "Privatne beleške su zaključane ključem sa prethodnog računara, pa njihova lozinka ovde ne važi. Kod za oporavak za njih nije podešen, pa se otvaraju samo u Nexusu na tom računaru.",
+      keychainRefused:
+        "Privatne beleške su još zaključane ključem koji je u Keychainu tvog Maca, a Keychain ovog puta nije odgovorio. Zatvori Nexus, otvori ga ponovo i izaberi „Always Allow“; posle toga se ponovo otvaraju.",
     },
     /** The unlocked section: header, list, search, delete. */
     section: {

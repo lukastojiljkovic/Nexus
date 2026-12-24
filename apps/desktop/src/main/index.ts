@@ -467,9 +467,12 @@ import {
 import {
   AuthError,
   createAccount,
+  isKeychainSilent,
   isKeystoreAvailable,
+  moveGuardToKeychain,
   openWithoutPasscode,
   readDeviceSecret,
+  readEarlierDeviceSecrets,
   readStatus,
   isRecoveryCodeOf,
   regenerateRecoveryCode,
@@ -6581,7 +6584,9 @@ async function runSearchPage(profileId: string, rawQuery: string): Promise<Searc
  * something about it, unlike the generic load-failure page a thrown status
  * would have produced.
  */
-function readAccountStatusSafely(dir: string): Omit<AuthStatus, "accounts" | "selectedAccountId"> {
+function readAccountStatusSafely(
+  dir: string,
+): Omit<AuthStatus, "accounts" | "selectedAccountId" | "keychainSilent"> {
   try {
     return readStatus(dir);
   } catch {
@@ -6592,6 +6597,7 @@ function readAccountStatusSafely(dir: string): Omit<AuthStatus, "accounts" | "se
       deviceProtection: isKeystoreAvailable() ? "system-vault" : "owner-only-file",
       requiresPasscode: true,
       requiresRecovery: false,
+      keychainRefused: false,
     };
   }
 }
@@ -6616,6 +6622,7 @@ function computeAuthStatus(): AuthStatus {
       ...entry,
       requiresPasscode: status.requiresPasscode,
       requiresRecovery: status.requiresRecovery,
+      keychainRefused: status.keychainRefused,
     };
   });
 
@@ -6624,9 +6631,11 @@ function computeAuthStatus(): AuthStatus {
       state: "uninitialized",
       lockedForMs: 0,
       keystoreAvailable: isKeystoreAvailable(),
+      keychainSilent: isKeychainSilent(),
       deviceProtection: isKeystoreAvailable() ? "system-vault" : "owner-only-file",
       requiresPasscode: true,
       requiresRecovery: false,
+      keychainRefused: false,
       accounts,
       selectedAccountId: null,
     };
@@ -6636,6 +6645,7 @@ function computeAuthStatus(): AuthStatus {
   return {
     ...fileStatus,
     ...(db !== null ? { state: "unlocked" as const } : {}),
+    keychainSilent: isKeychainSilent(),
     accounts,
     selectedAccountId: activeAccountId,
   };
@@ -6698,6 +6708,8 @@ function migrateShellVisibility(): void {
 
 /** Starts everything that only makes sense once the database is open. Never during an automated run — a scheduled check firing mid-sweep would make its deterministic exit flaky, the same reason `app.whenReady` used to skip it. */
 function startUnlockedServices(): void {
+  // On a Mac whose Keychain answers again: the account's own secret goes back out of the file it went into without it.
+  moveGuardToKeychain(activeAccountDir());
   // Before the automated-run guard on purpose: the union is a DATA migration
   // rather than a running service, and a harness that never ran it would
   // photograph a different app from the one a user gets on the same machine.
@@ -7316,12 +7328,17 @@ async function handleAuthOpenWithoutPasscode(): Promise<AuthResult> {
   }
 }
 
-async function handleAuthRecover(recoveryCode: string, newPasscode: string): Promise<AuthResult> {
+async function handleAuthRecover(
+  recoveryCode: string,
+  newPasscode: string,
+  withoutKeychain = false,
+): Promise<AuthResult> {
   try {
     const { dataKeyHex, clearedThrottle, deviceChanged } = await unlockWithRecovery(
       activeAccountDir(),
       recoveryCode,
       newPasscode,
+      { withoutKeychain },
     );
     // Same idempotent-open discipline as `handleAuthUnlock` — the recovered
     // data key is unchanged from whatever is already open, so there is
@@ -7802,6 +7819,7 @@ function privDeps(): PrivDeps {
     privBlobs: privBlobFiles,
     listProfileIds: () => listProfiles(requireDb()).map((profile) => profile.id),
     deviceSecret: () => readDeviceSecret(activeAccountDir()),
+    earlierDeviceSecrets: () => readEarlierDeviceSecrets(activeAccountDir()),
     kdfParams: () => DEFAULT_KDF_PARAMS,
     verifyAccountPasscode: async (credential): Promise<AccountPasscodeCheck> => {
       try {
@@ -8132,7 +8150,8 @@ function registerIpc(): void {
     const body = asRecord(payload);
     const recoveryCode = asRecoveryCodeInput(body.recoveryCode, "recoveryCode");
     const newPasscode = asPasscode(body.newPasscode, "newPasscode");
-    return handleAuthRecover(recoveryCode, newPasscode);
+    const withoutKeychain = asBoolean(body.withoutKeychain, "withoutKeychain");
+    return handleAuthRecover(recoveryCode, newPasscode, withoutKeychain);
   });
 
   ipcMain.handle(IpcChannel.authChangePasscode, (event, payload): Promise<AuthResult> => {

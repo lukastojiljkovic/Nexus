@@ -98,6 +98,7 @@ function makeDeps(overrides: Partial<PrivDeps> = {}): PrivDeps {
     listProfileIds: () =>
       (db.raw.prepare("SELECT id FROM profiles").all() as { id: string }[]).map((row) => row.id),
     deviceSecret: () => DEVICE_SECRET,
+    earlierDeviceSecrets: () => [],
     kdfParams: () => FAST_KDF_PARAMS,
     verifyAccountPasscode: async () => ({ ok: true }),
     accountHasPasscode: () => true,
@@ -197,6 +198,7 @@ describe("privStatus", () => {
       usesAccountPasscode: false,
       hasRecoveryKit: false,
       needsRecoveryCode: false,
+      keychainRefused: false,
       autoLockMinutes: 5,
       lockOnMinimize: true,
     });
@@ -220,6 +222,7 @@ describe("privSetup", () => {
         usesAccountPasscode: false,
         hasRecoveryKit: false,
         needsRecoveryCode: false,
+        keychainRefused: false,
         autoLockMinutes: 5,
         lockOnMinimize: true,
       },

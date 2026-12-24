@@ -10,6 +10,7 @@ const status = (overrides: Partial<PrivStatus> = {}): PrivStatus => ({
   usesAccountPasscode: false,
   hasRecoveryKit: true,
   needsRecoveryCode: false,
+  keychainRefused: false,
   autoLockMinutes: 5,
   lockOnMinimize: true,
   ...overrides,
@@ -28,6 +29,15 @@ describe("lockFace", () => {
   it("says so at once when that computer has no way in", () => {
     const face = lockFace(status({ needsRecoveryCode: true, hasRecoveryKit: false }));
     expect(face).toEqual({ first: "password", offersCode: false, note: strings.priv.lock.otherComputerNoCode });
+  });
+});
+
+describe("lockFace on a Mac whose Keychain did not answer", () => {
+  it("names the Keychain and stays on the password, with or without a recovery code", () => {
+    const note = strings.priv.lock.keychainRefused;
+    expect(lockFace(status({ keychainRefused: true }))).toEqual({ first: "password", offersCode: true, note });
+    const noCode = lockFace(status({ keychainRefused: true, hasRecoveryKit: false }));
+    expect(noCode).toEqual({ first: "password", offersCode: false, note });
   });
 });
 

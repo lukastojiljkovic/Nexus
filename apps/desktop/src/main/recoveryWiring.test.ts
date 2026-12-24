@@ -21,9 +21,13 @@ function part(start: string): string {
 }
 
 describe("the recovery in the running program", () => {
+  it("puts a Mac's secret back into the Keychain at every unlock, before anything can stop it", () => {
+    expect(part("function startUnlockedServices(")).toMatch(/^function startUnlockedServices\(\): void \{ moveGuardToKeychain\(activeAccountDir\(\)\);/);
+  });
+
   it("settles the private sections after the recovery kit, once the database is open", () => {
     const body = part("async function handleAuthRecover(");
-    expect(body).toContain("unlockWithRecovery( activeAccountDir(), recoveryCode, newPasscode, )");
+    expect(body).toContain("unlockWithRecovery( activeAccountDir(), recoveryCode, newPasscode, { withoutKeychain }, )");
     expect(body).toMatch(
       /openEncrypted\(dataKeyHex\);.*\} await privAfterAccountRecovery\(privDeps\(\), \{ recoveryCode, newPasscode, deviceChanged \}\);/,
     );

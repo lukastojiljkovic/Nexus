@@ -58,6 +58,11 @@ export interface AuthStatus {
    * The renderer shows the recovery form instead of the passcode form.
    */
   requiresRecovery: boolean;
+  /**
+   * macOS only: the Keychain did not give Nexus its entry in this run, because its question was refused or closed. The
+   * account is whole, and the next start asks again, so the lock screen offers that first and the Recovery Kit second.
+   */
+  keychainRefused: boolean;
 }
 
 /**
@@ -97,7 +102,9 @@ export type AuthErrorReason =
   | "keystoreUnavailable"
   | "passcodeNotSet"
   | "otherDevice"
-  | "corruptKeychain";
+  | "corruptKeychain"
+  /** `AuthStatus.keychainRefused`: neither the passcode nor, unasked, the recovery code is tried without the Keychain. */
+  | "keychainRefused";
 
 /** Thrown for every expected refusal. `main/index.ts`'s IPC handlers catch this and translate it into an `AuthResult`; anything else (a filesystem error, a broken database) is left to propagate as a genuine unexpected failure. */
 export class AuthError extends Error {
@@ -152,9 +159,15 @@ interface KeychainFileV1 {
   guard: string;
 }
 
-type GuardRef =
+/**
+ * `earlier`: guards the Keychain would not open when the Recovery Kit gave this computer a new device secret (macOS), as
+ * they were, encrypted. Whatever is still bound to an old secret (a private section without a recovery code) opens with it
+ * once the Keychain answers. Releases before this field pass over it.
+ */
+type GuardRef = (
   | { readonly storage: "system-vault"; readonly value: string }
-  | { readonly storage: "owner-only-file" };
+  | { readonly storage: "owner-only-file" }
+) & { readonly earlier?: readonly string[] };
 
 interface KeychainFileV2 {
   version: 2;
@@ -234,6 +247,9 @@ function isKdfParamsShape(value: unknown): value is KdfParams {
 function isGuardRef(value: unknown): value is GuardRef {
   if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
+  if (v.earlier !== undefined && !(Array.isArray(v.earlier) && v.earlier.every((e) => typeof e === "string"))) {
+    return false;
+  }
   return (
     v.storage === "owner-only-file" ||
     (v.storage === "system-vault" && typeof v.value === "string")
@@ -339,7 +355,7 @@ function persistGuard(dir: string, file: KeychainFile, payload: GuardPayload): v
   if (file.guard.storage === "system-vault") {
     writeKeychainFileAtomic(dir, {
       ...file,
-      guard: { storage: "system-vault", value: encryptGuard(payload) },
+      guard: { ...file.guard, value: encryptGuard(payload) },
     });
     return;
   }
@@ -376,6 +392,15 @@ function publishRecoveredKeychain(
     }
     throw error;
   }
+}
+
+/** The `earlier` field to carry on into a new guard, with the present guard added where it is being given up. */
+function earlierGuards(file: KeychainFile, givingUpThisOne = false): Pick<GuardRef, "earlier"> {
+  if (file.version === 1) return {};
+  const kept = file.guard.earlier ?? [];
+  const earlier =
+    givingUpThisOne && file.guard.storage === "system-vault" ? [...kept, file.guard.value] : kept;
+  return earlier.length === 0 ? {} : { earlier };
 }
 
 function encryptGuard(payload: GuardPayload): string {
@@ -421,6 +446,20 @@ function protectionOf(file: KeychainFile): DeviceProtection | null {
   if (file.version === 1) return isUsableKeystore(safeStorage, process.platform) ? "system-vault" : null;
   if (file.guard.storage === "owner-only-file") return "owner-only-file";
   return isUsableKeystore(safeStorage, process.platform) ? "system-vault" : null;
+}
+
+/**
+ * Whether this is a guard the Keychain holds the key to and will not give in this run. Told apart from an account that
+ * comes from another computer by the error itself: there the Keychain works, and only the guard does not open. A version-1
+ * chain was never written on a Mac, so it always comes from another computer.
+ */
+function isKeychainRefused(file: KeychainFile): boolean {
+  return file.version === 2 && file.guard.storage === "system-vault" && isKeychainSilent();
+}
+
+/** macOS only: the Keychain does not answer this program in this run. A Mac always has one, so an unavailable vault means that its question was refused or closed. */
+export function isKeychainSilent(): boolean {
+  return process.platform === "darwin" && !isUsableKeystore(safeStorage, process.platform);
 }
 
 function readGuard(dir: string, file: KeychainFile): GuardPayload | null {
@@ -481,10 +520,22 @@ export function readStatus(dir: string): AuthStatus {
       deviceProtection: keystoreAvailable ? "system-vault" : "owner-only-file",
       requiresPasscode: true,
       requiresRecovery: false,
+      keychainRefused: false,
+    };
+  }
+  const requiresPasscode = file.version === 1 || file.passcodeWrap !== null;
+  if (isKeychainRefused(file)) {
+    return {
+      state: "locked",
+      lockedForMs: 0,
+      keystoreAvailable,
+      deviceProtection: "system-vault",
+      requiresPasscode,
+      requiresRecovery: false,
+      keychainRefused: true,
     };
   }
   const deviceProtection = protectionOf(file);
-  const requiresPasscode = file.version === 1 || file.passcodeWrap !== null;
   if (deviceProtection === null) {
     // A version-1 guard was encrypted on another machine or in a session whose
     // OS vault is no longer available. The Recovery Kit is the only usable
@@ -497,6 +548,7 @@ export function readStatus(dir: string): AuthStatus {
       deviceProtection: "owner-only-file",
       requiresPasscode,
       requiresRecovery: true,
+      keychainRefused: false,
     };
   }
 
@@ -511,6 +563,7 @@ export function readStatus(dir: string): AuthStatus {
       deviceProtection,
       requiresPasscode,
       requiresRecovery: true,
+      keychainRefused: false,
     };
   }
   const lockedForMs = remainingLockMs(
@@ -524,7 +577,14 @@ export function readStatus(dir: string): AuthStatus {
     deviceProtection,
     requiresPasscode,
     requiresRecovery: false,
+    keychainRefused: false,
   };
+}
+
+function assertKeychainAnswered(file: KeychainFile): void {
+  if (isKeychainRefused(file)) {
+    throw new AuthError("keychainRefused", "The Keychain did not give this program its entry.");
+  }
 }
 
 /**
@@ -535,6 +595,7 @@ export function readStatus(dir: string): AuthStatus {
  * correct would be a lie that sends them looking for the wrong problem.
  */
 function requireLocalGuard(dir: string, file: KeychainFile): GuardPayload {
+  assertKeychainAnswered(file);
   const guard = readGuard(dir, file);
   if (guard === null) {
     throw new AuthError(
@@ -773,6 +834,7 @@ export async function unlockWithRecovery(
   dir: string,
   recoveryCode: string,
   newPasscode: string | null,
+  options: { withoutKeychain?: boolean } = {},
 ): Promise<{
   dataKeyHex: string;
   clearedThrottle: ClearedThrottle | null;
@@ -795,6 +857,9 @@ export async function unlockWithRecovery(
   if (file === null) {
     throw new AuthError("notInitialized", "No local account exists yet.");
   }
+  // On a Mac whose Keychain did not answer, the code would open the account at the price of moving this computer's secret
+  // out of the Keychain, where a new start opens it with nothing lost. So only by name.
+  if (options.withoutKeychain !== true) assertKeychainAnswered(file);
   // A guard this machine cannot decrypt means the account was carried over
   // from another machine or Windows account — the case the Recovery Kit
   // exists to serve (ADR-018), since `recoveryWrap` was never device-bound.
@@ -854,6 +919,7 @@ export async function unlockWithRecovery(
         );
   const deviceWrap = newPasscode === null ? await wrapDataKey(dataKey, deviceSecret) : null;
   const guardPayload = { deviceSecret: toBase64(deviceSecret), ...INITIAL_ATTEMPT_STATE };
+  const earlier = earlierGuards(file, isKeychainRefused(file));
 
   const nextKeychain: KeychainFileV2 = {
     version: 2,
@@ -865,8 +931,8 @@ export async function unlockWithRecovery(
     recoveryWrap: file.recoveryWrap,
     guard:
       deviceProtection === "system-vault"
-        ? { storage: "system-vault", value: encryptGuard(guardPayload) }
-        : { storage: "owner-only-file" },
+        ? { storage: "system-vault", value: encryptGuard(guardPayload), ...earlier }
+        : { storage: "owner-only-file", ...earlier },
   };
   publishRecoveredKeychain(dir, nextKeychain, guardPayload);
 
@@ -1030,8 +1096,8 @@ export async function setAccountPasscode(
       recoveryWrap: file.recoveryWrap,
       guard:
         deviceProtection === "system-vault"
-          ? { storage: "system-vault", value: encryptGuard(guardPayload) }
-          : { storage: "owner-only-file" },
+          ? { storage: "system-vault", value: encryptGuard(guardPayload), ...earlierGuards(file) }
+          : { storage: "owner-only-file", ...earlierGuards(file) },
     });
   };
   writeWithCompanion(dir, writeAccount, writeBoth);
@@ -1064,6 +1130,68 @@ export function readDeviceSecret(dir: string): Uint8Array {
     throw new AuthError("notInitialized", "No local account exists yet.");
   }
   return fromBase64(requireLocalGuard(dir, file).deviceSecret);
+}
+
+/**
+ * The device secrets this account had before (`GuardRef`'s `earlier`), the newest first, as far as the Keychain opens
+ * them (on another computer: none), or that it did not answer in this run, so there are some and nobody can say yet what
+ * they open.
+ */
+export function readEarlierDeviceSecrets(dir: string): Uint8Array[] | "keychainRefused" {
+  const file = readKeychainFile(dir);
+  const earlier = file === null || file.version === 1 ? [] : (file.guard.earlier ?? []);
+  if (earlier.length === 0) return [];
+  if (isKeychainSilent()) return "keychainRefused";
+  return earlier.toReversed().flatMap((value) => {
+    try {
+      const guard = decryptGuard(value);
+      return guard === null ? [] : [fromBase64(guard.deviceSecret)];
+    } catch {
+      // The Keychain's encryption has no check of its own, so with another key it now and then opens to rubbish.
+      return [];
+    }
+  });
+}
+
+/**
+ * macOS only: puts a device secret that went into the owner-only file, because the Keychain did not answer, back into the
+ * Keychain once it does. The file goes last: only after what stands in `keychain.json` has been read back and opens to the
+ * same secret. Whatever fails before that leaves the file, and the account opens with it as before. Also removes a file that
+ * an interrupted move left behind. Answers whether the Keychain now holds the secret and the file is gone.
+ */
+export function moveGuardToKeychain(dir: string): boolean {
+  if (process.platform !== "darwin" || !isUsableKeystore(safeStorage, process.platform)) return false;
+  try {
+    const file = readKeychainFile(dir);
+    const raw = readOwnerGuard(dir);
+    if (file === null || file.version === 1 || raw === null) return false;
+    const guard: unknown = JSON.parse(raw);
+    if (!isGuardPayloadShape(guard)) return false;
+    const holdsIt = (chain: KeychainFile | null): boolean =>
+      chain?.version === 2 &&
+      chain.guard.storage === "system-vault" &&
+      decryptGuard(chain.guard.value)?.deviceSecret === guard.deviceSecret;
+
+    if (file.guard.storage === "owner-only-file") {
+      const next: KeychainFileV2 = {
+        ...file,
+        guard: { storage: "system-vault", value: encryptGuard(guard), ...earlierGuards(file) },
+      };
+      if (!holdsIt(next)) return false;
+      writeKeychainFileAtomic(dir, next);
+      if (!holdsIt(readKeychainFile(dir))) {
+        writeKeychainFileAtomic(dir, file);
+        return false;
+      }
+    } else if (!holdsIt(file)) {
+      return false;
+    }
+    rmSync(ownerGuardPath(dir));
+    return true;
+  } catch (error) {
+    console.error("Failed to move the account's guard into the Keychain:", error);
+    return false;
+  }
 }
 
 /**

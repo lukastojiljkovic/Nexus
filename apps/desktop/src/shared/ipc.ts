@@ -1132,6 +1132,8 @@ export type AuthErrorReason =
   | "passcodeNotSet"
   | "otherDevice"
   | "corruptKeychain"
+  /** `AuthStatus.keychainRefused`. */
+  | "keychainRefused"
   /** Only from `regenerateRecoveryCode`. Nothing was changed. */
   | PrivCodeLoss;
 
@@ -1194,6 +1196,8 @@ export interface AccountSummary {
    * Kit while the others on this machine unlock normally.
    */
   requiresRecovery: boolean;
+  /** `AuthStatus.keychainRefused` for this account. */
+  keychainRefused: boolean;
 }
 
 /** The local account's status (ADR-018) — the first thing the renderer asks about, before profiles or flags. */
@@ -1203,6 +1207,8 @@ export interface AuthStatus {
   lockedForMs: number;
   /** False when the OS keystore is unavailable. New accounts then use an owner-only local guard file. */
   keystoreAvailable: boolean;
+  /** macOS only: the Keychain does not answer in this run, so `keystoreAvailable` is false although this computer has a vault. A fact about the run; `keychainRefused` says whether the selected account needs it. */
+  keychainSilent: boolean;
   /** Where this account's device secret actually lives. */
   deviceProtection: DeviceProtection;
   /** False for convenience mode: the account opens without a credential on this device. */
@@ -1215,6 +1221,12 @@ export interface AuthStatus {
    * the recovery form instead of the passcode form.
    */
   requiresRecovery: boolean;
+  /**
+   * macOS only: the Keychain did not give Nexus its entry in this run (its question was refused or closed). Nothing is
+   * wrong with the account and a new start asks again; until then neither the passcode nor, unasked, the Recovery Kit is
+   * accepted.
+   */
+  keychainRefused: boolean;
   /**
    * Every local account on this device (ADR-044), oldest first. Empty on a
    * first-ever launch, which is exactly when `state` is `"uninitialized"`.
@@ -7010,6 +7022,8 @@ export interface PrivStatus {
   hasRecoveryKit: boolean;
   /** The account was opened with its Recovery Kit on a device that has no key of the previous one, so the section's own password cannot open it here: only the recovery code can (`priv:reopen`), and only while `hasRecoveryKit`. */
   needsRecoveryCode: boolean;
+  /** macOS only: the same, but the key of before lies in this Mac's Keychain, which did not give it in this run. A new start asks again, and once it is allowed the section's own password opens it. */
+  keychainRefused: boolean;
   autoLockMinutes: number;
   lockOnMinimize: boolean;
 }
@@ -9449,7 +9463,12 @@ export interface NexusApi {
   /** Opens a convenience-mode account without a credential; passcode-protected accounts refuse. */
   openWithoutPasscode(): Promise<AuthResult>;
   /** Recovers from a forgotten passcode: verifies the Recovery Kit code and sets a new passcode in the same call. */
-  unlockWithRecovery(recoveryCode: string, newPasscode: string): Promise<AuthResult>;
+  unlockWithRecovery(
+    recoveryCode: string,
+    newPasscode: string,
+    /** Goes on although the Keychain refused (`AuthStatus.keychainRefused`): this computer's key then goes into a file. */
+    withoutKeychain?: boolean,
+  ): Promise<AuthResult>;
   /** Rewraps the data key under a new passcode; never re-encrypts the database, never touches the Recovery Kit already written down. */
   changePasscode(currentPasscode: string | null, nextPasscode: string | null): Promise<AuthResult>;
   /** Issues a fresh Recovery Kit code, invalidating the old one. Unlocked session only. Refused with a `PrivCodeLoss` until `codeLoss` answers it. */

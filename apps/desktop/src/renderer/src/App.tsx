@@ -607,9 +607,11 @@ export function App() {
       state: "locked",
       lockedForMs: 0,
       keystoreAvailable: previous?.keystoreAvailable ?? true,
+      keychainSilent: previous?.keychainSilent ?? false,
       deviceProtection: previous?.deviceProtection ?? "system-vault",
       requiresPasscode: previous?.requiresPasscode ?? true,
       requiresRecovery: false,
+      keychainRefused: false,
       // Carried over rather than re-fetched: locking changes neither the
       // account list nor which one is selected (ADR-044), and AuthGate needs
       // both to decide whether to open on the picker or the passcode form.

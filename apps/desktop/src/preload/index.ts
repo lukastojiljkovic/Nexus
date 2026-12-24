@@ -36,8 +36,8 @@ const api: NexusApi = {
   deleteAccount: (accountId) => ipcRenderer.invoke(IpcChannel.authDeleteAccount, { accountId }),
   unlockWithPasscode: (passcode) => ipcRenderer.invoke(IpcChannel.authUnlock, { passcode }),
   openWithoutPasscode: () => ipcRenderer.invoke(IpcChannel.authOpenWithoutPasscode),
-  unlockWithRecovery: (recoveryCode, newPasscode) =>
-    ipcRenderer.invoke(IpcChannel.authRecover, { recoveryCode, newPasscode }),
+  unlockWithRecovery: (recoveryCode, newPasscode, withoutKeychain = false) =>
+    ipcRenderer.invoke(IpcChannel.authRecover, { recoveryCode, newPasscode, withoutKeychain }),
   changePasscode: (currentPasscode, nextPasscode) =>
     ipcRenderer.invoke(IpcChannel.authChangePasscode, { currentPasscode, nextPasscode }),
   regenerateRecoveryCode: (codeLoss) =>

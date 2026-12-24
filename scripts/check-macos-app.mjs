@@ -8,15 +8,17 @@
 //   quit       it ends when its window is closed, and on Cmd+Q
 //   restart    its own restart leaves one new copy, with the account closed
 //   menu       its menu bar offers no reload and no developer tools, and their shortcuts do nothing
+//   keychain   a refused Keychain question is named as that, with a new start and without deleting the account
 //
 // The first two are both needed. A hosted runner lets a page run whose bytes do not match the signature, so an app that a Mac calls
 // damaged starts there; only the signature says that it is broken. And a valid signature says nothing about whether the
 // program works.
 //
 // It starts the real program with the real data folder of the user it runs as, so it refuses to run where that folder
-// already exists. No dependencies: Node's `fetch` and `WebSocket` are enough for Chromium's debugging port.
+// or its Keychain entry already exists. No dependencies: Node's `fetch` and `WebSocket` are enough for Chromium's debugging port.
 
 import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -28,6 +30,8 @@ const PORT = 9333;
 /** The longest wait for one answer of the program, so that a program that hangs is a finding and not a stuck job. */
 const LIMIT = 15_000;
 const DATA = join(homedir(), "Library/Application Support/Nexus");
+/** The Keychain entry Chromium keeps the program's own key in. */
+const ENTRY = "Nexus Safe Storage";
 const PASSCODE = "Check-2026-first";
 
 // --- What the check decides, without a Mac -------------------------------------------------------
@@ -89,6 +93,26 @@ function press(program, key, modifiers) {
   must("osascript", ["-e", `tell application "System Events" to keystroke "${key}" using {${modifiers}}`]);
 }
 
+/** Presses "Deny" in every Keychain question that comes. Answers how many came; the program waits until they are answered. */
+async function denyKeychain() {
+  const script = `function run() {
+    const agent = Application("System Events").processes.whose({ name: "SecurityAgent" })();
+    for (const w of agent.flatMap((p) => p.windows())) for (const e of w.entireContents()) {
+      if (e.role() === "AXButton" && e.name() === "Deny") { e.click(); return "pressed"; }
+    }
+    return "no question";
+  }`;
+  let count = 0;
+  for (let quiet = 0; quiet < (count === 0 ? 20 : 3); quiet += 1) {
+    await sleep(2000);
+    // The window can go while it is read; the next look settles it.
+    if (run("osascript", ["-l", "JavaScript", "-e", script]).output !== "pressed") continue;
+    count += 1;
+    quiet = -1;
+  }
+  return count;
+}
+
 /** The names of all items in the program's menu bar. */
 function menuItems(program) {
   const script = `function run([pid]) {
@@ -145,9 +169,14 @@ class Program {
     return this.pids().length === 0;
   }
 
-  /** Opens the app through LaunchServices, as a double click does, and attaches to its window's page. */
-  async open() {
+  /** Opens the app through LaunchServices, as a double click does. */
+  launch() {
     must("open", ["-n", this.app, "--args", `--remote-debugging-port=${PORT}`]);
+  }
+
+  /** Opens the app and attaches to its window's page. */
+  async open() {
+    this.launch();
     return this.attach();
   }
 
@@ -294,6 +323,24 @@ const PARTS = {
     if ((await targets()).some((t) => t.url.startsWith("devtools:"))) problems.push("Cmd+Option+I opens the developer tools");
     return problems;
   },
+
+  async keychain({ program }) {
+    await openAccount(program);
+    await program.kill();
+    // An entry of another program, so that macOS asks, as it does after every update of an app without a certificate.
+    must("security", ["delete-generic-password", "-s", ENTRY]);
+    must("security", ["add-generic-password", "-s", ENTRY, "-a", "Nexus Key", "-w", randomBytes(16).toString("base64")]);
+    program.launch();
+    if ((await denyKeychain()) === 0) return ["macOS did not ask about the Keychain entry, so this part says nothing"];
+    await program.attach();
+    const problems = [];
+    const { state, keychainRefused } = await program.page("return await window.nexus.getAuthStatus()");
+    if (state !== "locked" || keychainRefused !== true) problems.push(`after "Deny" the account is ${state}, the Keychain refused: ${keychainRefused}`);
+    if (!(await program.until(`document.body.innerText.includes("Always Allow")`))) problems.push("the screen does not say how to answer macOS");
+    const text = await program.page("return document.body.innerText");
+    if (/another computer|delete/i.test(text)) problems.push(`the screen speaks of another computer or of deleting: ${text.slice(0, 300)}`);
+    return problems;
+  },
 };
 
 async function main() {
@@ -301,6 +348,7 @@ async function main() {
   if (values.dmg === undefined || values.report === undefined) throw new Error("usage: check-macos-app.mjs --dmg <file or folder> --report <folder>");
   if (process.platform !== "darwin") throw new Error("this check runs on macOS");
   if (existsSync(DATA)) throw new Error(`${DATA} exists: this check starts the real program and must not touch anyone's data`);
+  if (run("security", ["find-generic-password", "-s", ENTRY]).code === 0) throw new Error(`the Keychain has "${ENTRY}": this check replaces it and must not touch anyone's key`);
 
   const given = resolve(values.dmg);
   const dmg = statSync(given).isDirectory() ? join(given, theOnlyDmg(readdirSync(given))) : given;

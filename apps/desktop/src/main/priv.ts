@@ -112,6 +112,9 @@ export function shouldCaptureVersion(writeCount: number): boolean {
   return writeCount > 0 && writeCount % PRIV_VERSION_WRITE_CADENCE === 0;
 }
 
+/** See `PrivDeps.earlierDeviceSecrets`. */
+export type EarlierDeviceSecrets = readonly Uint8Array[] | "keychainRefused";
+
 /** The account-passcode check's outcome, adapted from `main/auth.ts`'s `verifyPasscode` by the deps wiring — this module never imports `auth.ts` (it pulls `electron`, which would end testability under Vitest). */
 export type AccountPasscodeCheck =
   | { ok: true }
@@ -130,6 +133,8 @@ export interface PrivDeps {
   listProfileIds(): string[];
   /** The account's device secret (`main/auth.ts`'s `readDeviceSecret`) — `derivePrivCredentialKey`'s HKDF salt. */
   deviceSecret(): Uint8Array;
+  /** The device secrets the account had before the present one, the newest first, or that the Keychain did not give them in this run (`main/auth.ts`'s `readEarlierDeviceSecrets`). Only a Mac ever has any. */
+  earlierDeviceSecrets(): EarlierDeviceSecrets;
   /** The Argon2id parameters a NEW wrap is derived under (main wires `DEFAULT_KDF_PARAMS`; tests pass fast ones). Unlock always reads the ROW's recorded parameters instead, so raising these never locks anyone out. */
   kdfParams(): KdfParams;
   /** Proves `credential` IS the account passcode against the live session — `main/auth.ts`'s `verifyPasscode` seam, charging the lock screen's own throttle counter. */
@@ -445,17 +450,21 @@ export function privStatus(deps: PrivDeps, profileId: string): PrivStatus {
       usesAccountPasscode: false,
       hasRecoveryKit: false,
       needsRecoveryCode: false,
+      keychainRefused: false,
       autoLockMinutes: DEFAULT_PRIV_AUTO_LOCK_MINUTES,
       lockOnMinimize: true,
     };
   }
+  const marked = needsCode(settings);
+  const earlier = marked ? deps.earlierDeviceSecrets() : [];
   return {
     setUp: true,
     unlocked: privSession !== null && privSession.profileId === profileId,
     usesAccountPasscode: followsAccount(deps, settings),
     // The row's CHECK holds salt and wrap both-or-neither, so either column answers.
     hasRecoveryKit: settings.kitSalt !== null,
-    needsRecoveryCode: needsCode(settings),
+    needsRecoveryCode: marked && earlier !== "keychainRefused" && earlier.length === 0,
+    keychainRefused: marked && earlier === "keychainRefused",
     autoLockMinutes: settings.autoLockMinutes,
     lockOnMinimize: settings.lockOnMinimize,
   };
@@ -577,23 +586,16 @@ export async function privUnlock(
   if (lockedForMs > 0) return { ok: false, reason: "throttled", lockedForMs };
 
   const mine = beginOpening(profileId);
-  const kek = await derivePrivCredentialKey(
-    credential,
-    fromBase64(settings.passSalt),
-    deps.deviceSecret(),
-    parseKdf(settings.kdf),
-  );
-  try {
-    const dek = await unwrapPrivDek(parseWrap(settings.passWrap), kek);
-    unlockAttempts.delete(profileId);
-    await adoptPrivDek(deps, mine, dek);
-    if (needsCode(settings)) forgetNeedsCode(deps, profileId, settings);
-    return { ok: true, status: privStatus(deps, profileId) };
-  } catch (error) {
-    if (!(error instanceof KeyUnwrapError)) throw error;
+  const opened = await dekByCredential(deps, settings, credential);
+  if (opened === null) {
     unlockAttempts.set(profileId, registerFailedAttempt(state, nowIso));
     return { ok: false, reason: "wrongCredential" };
   }
+  unlockAttempts.delete(profileId);
+  // Before the session takes the key: a lock wipes it, and a wiped key must never be what gets wrapped.
+  await settleOpenedRow(deps, profileId, settings, opened, credential);
+  await adoptPrivDek(deps, mine, opened.dek);
+  return { ok: true, status: privStatus(deps, profileId) };
 }
 
 // --- Changing what opens the section -----------------------------------------
@@ -620,34 +622,57 @@ interface PassWrapChange {
   next: PassWrap;
 }
 
-/** Takes the mark off a section that its own password has just opened: the old device secret is back. The section is open either way, so a failure here is only logged. */
-function forgetNeedsCode(deps: PrivDeps, profileId: string, before: PrivateSettings): void {
-  const { passSalt, usesAccountPasscode } = before;
-  try {
-    const passWrap = JSON.stringify(parseWrap(before.passWrap));
-    replacePassWraps(deps, [{ profileId, before, next: { passSalt, passWrap, usesAccountPasscode } }]);
-  } catch (error) {
-    console.error("Failed to note that the private section opens with its own password again:", error);
-  }
+/** The DEK that a credential opened. The caller owns the bytes and zeroes them. */
+interface OpenedDek {
+  dek: Uint8Array;
+  /** It took a device secret from before the present one: only a Mac whose Keychain once refused has any. */
+  byEarlierSecret: boolean;
 }
 
-/** The DEK, or null when `credential` is not what the row was locked with. The caller owns the bytes and zeroes them. */
+/** What the credential opens under the present device secret, else under an earlier one; null when it is not what the row was locked with. */
 async function dekByCredential(
   deps: PrivDeps,
   settings: PrivateSettings,
   credential: string,
-): Promise<Uint8Array | null> {
-  const kek = await derivePrivCredentialKey(
-    credential,
-    fromBase64(settings.passSalt),
-    deps.deviceSecret(),
-    parseKdf(settings.kdf),
-  );
+): Promise<OpenedDek | null> {
+  const earlier = deps.earlierDeviceSecrets();
+  const secrets = [deps.deviceSecret(), ...(earlier === "keychainRefused" ? [] : earlier)];
+  for (const [index, secret] of secrets.entries()) {
+    const kek = await derivePrivCredentialKey(
+      credential,
+      fromBase64(settings.passSalt),
+      secret,
+      parseKdf(settings.kdf),
+    );
+    try {
+      return { dek: await unwrapPrivDek(parseWrap(settings.passWrap), kek), byEarlierSecret: index > 0 };
+    } catch (error) {
+      if (!(error instanceof KeyUnwrapError)) throw error;
+    }
+  }
+  return null;
+}
+
+/**
+ * The row of a section that its own password has just opened: under the present device secret where it took an earlier
+ * one, and without the mark. The section opens either way, so a failure here is only logged, and the next unlock does it.
+ */
+async function settleOpenedRow(
+  deps: PrivDeps,
+  profileId: string,
+  before: PrivateSettings,
+  { dek, byEarlierSecret }: OpenedDek,
+  credential: string,
+): Promise<void> {
+  if (!byEarlierSecret && !needsCode(before)) return;
+  const { passSalt, usesAccountPasscode } = before;
   try {
-    return await unwrapPrivDek(parseWrap(settings.passWrap), kek);
+    const next = byEarlierSecret
+      ? await wrapFor(deps, before, dek, credential)
+      : { passSalt, passWrap: JSON.stringify(parseWrap(before.passWrap)) };
+    replacePassWraps(deps, [{ profileId, before, next: { ...next, usesAccountPasscode } }]);
   } catch (error) {
-    if (error instanceof KeyUnwrapError) return null;
-    throw error;
+    console.error("Failed to note that the private section opens with its own password again:", error);
   }
 }
 
@@ -820,7 +845,7 @@ export async function privReopen(
 
   const dek =
     input.with === "previousPasscode"
-      ? await dekByCredential(deps, before, input.previousPasscode)
+      ? ((await dekByCredential(deps, before, input.previousPasscode))?.dek ?? null)
       : canonical === null
         ? null
         : await dekByCode(deps, profileId, before, canonical);
@@ -868,15 +893,17 @@ export async function privFollowPasscodeChange(
   for (const profileId of deps.listProfileIds()) {
     const before = deps.privateSettings(profileId).get();
     if (before === null || !before.usesAccountPasscode) continue;
-    let dek: Uint8Array | null = null;
+    let opened: OpenedDek | null = null;
     try {
-      dek = await dekByCredential(deps, before, from);
+      opened = await dekByCredential(deps, before, from);
     } catch (error) {
       console.error("A private section's record cannot be read, so it does not follow the account passcode:", error);
     }
-    if (dek === null) continue;
+    if (opened === null) continue;
+    const { dek, byEarlierSecret } = opened;
     try {
-      const { passSalt, passWrap } = to === null ? before : await wrapFor(deps, before, dek, to);
+      const { passSalt, passWrap } =
+        to === null && !byEarlierSecret ? before : await wrapFor(deps, before, dek, to ?? from);
       changes.push({ profileId, before, next: { passSalt, passWrap, usesAccountPasscode: to !== null } });
     } finally {
       dek.fill(0);

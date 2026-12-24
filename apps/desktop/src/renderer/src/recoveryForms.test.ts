@@ -2,14 +2,14 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { PrivStatus } from "../../shared/ipc.js";
+import type { AuthStatus, PrivStatus } from "../../shared/ipc.js";
 
 vi.mock("react", async (original) => ({
   ...(await original<object>()),
   ...(await import("./drivenComponent.js")).hooks,
 }));
 
-import { authErrorMessage, RecoveryKitCode } from "./AuthGate.js";
+import { AuthGate, authErrorMessage, RecoveryForm, RecoveryKitCode } from "./AuthGate.js";
 import { drive } from "./drivenComponent.js";
 import { NewRecoveryCodeDialog, useNewRecoveryCode } from "./newRecoveryCode.js";
 import { PresentCodeField } from "./privCodeLoss.js";
@@ -19,6 +19,7 @@ import { strings } from "./strings.js";
 
 /** What the forms that take or make a recovery code send to main, and what they do with its answer. */
 const nexus = {
+  unlockWithRecovery: vi.fn(),
   regenerateRecoveryCode: vi.fn(),
   changePasscode: vi.fn(),
   getAuthStatus: vi.fn(),
@@ -43,6 +44,56 @@ beforeEach(() => {
   for (const call of Object.values(nexus)) call.mockReset();
   nexus.getAuthStatus.mockResolvedValue({ requiresPasscode: true });
   vi.stubGlobal("window", Object.assign(new EventTarget(), { nexus }));
+});
+
+describe("the recovery kit on the lock screen", () => {
+  const { recovery, keychain } = strings.auth;
+  async function sent(reason: "forgotten" | "keychain"): Promise<unknown[]> {
+    nexus.unlockWithRecovery.mockResolvedValue({ ok: true });
+    const onUnlocked = vi.fn();
+    const form = drive(RecoveryForm, { reason, onBack: () => undefined, onUnlocked });
+    form.type(recovery.codeLabel, CODE);
+    form.type(recovery.newPasscodeLabel, PASSWORD);
+    form.type(recovery.confirmLabel, PASSWORD);
+    if (reason === "keychain") {
+      expect(form.press(recovery.submit)).toBe("disabled");
+      const box = form.find("Checkbox", { children: keychain.fileConfirm });
+      (box?.onChange as (event: unknown) => void)({ target: { checked: true } });
+    }
+    expect(form.press(recovery.submit)).toBe("pressed");
+    await settled();
+    expect(onUnlocked).toHaveBeenCalledOnce();
+    return nexus.unlockWithRecovery.mock.lastCall ?? [];
+  }
+
+  it("goes without the Keychain only from the screen that asks about that", async () => {
+    expect(await sent("keychain")).toEqual([CODE, PASSWORD, true]);
+    expect(await sent("forgotten")).toEqual([CODE, PASSWORD, false]);
+  });
+
+  it("leads back to the screen it came from", () => {
+    const status = {
+      state: "locked",
+      lockedForMs: 0,
+      requiresPasscode: true,
+      requiresRecovery: false,
+      accounts: [{ id: "a", label: "Lični", requiresPasscode: true, requiresRecovery: false }],
+      selectedAccountId: "a",
+    };
+    const gate = (keychainRefused: boolean) =>
+      drive(AuthGate, {
+        status: { ...status, keychainRefused, keychainSilent: keychainRefused } as unknown as AuthStatus,
+        onUnlocked: () => undefined,
+      });
+    const refused = gate(true);
+    (refused.find("KeychainScreen")?.onUseKit as () => void)();
+    (refused.find("RecoveryForm")?.onBack as () => void)();
+    expect(refused.find("KeychainScreen")).not.toBeNull();
+    const forgotten = gate(false);
+    (forgotten.find("UnlockForm")?.onForgot as () => void)();
+    (forgotten.find("RecoveryForm")?.onBack as () => void)();
+    expect(forgotten.find("UnlockForm")).not.toBeNull();
+  });
 });
 
 describe("a new recovery code in Settings", () => {

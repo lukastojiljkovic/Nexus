@@ -326,6 +326,8 @@ export const en = {
       passcodeToggle: "Protect this account with a passcode",
       ownerFileNote:
         "This computer has no usable system vault. Nexus will keep the account's device key in a file readable only by your operating-system user. That protects other users, but not someone already running as you.",
+      keychainSilentNote:
+        "The Keychain did not answer Nexus this time. You can create the account now: its key goes into a file that only your user account can read, and Nexus moves it into the Keychain once that answers. Or quit Nexus, open it again and choose “Always Allow”.",
       noPasscodeNote:
         "Without an account passcode, anyone who can use this operating-system session can open the account. Private Notes still requires its own passcode.",
       submit: "Create account",
@@ -360,6 +362,7 @@ export const en = {
       description: "There are several accounts on this computer. Each has its own passcode and its own data.",
       stateLocked: "Locked",
       stateRecovery: "Needs a recovery kit",
+      stateKeychain: "The Keychain did not answer",
       stateNoPasscode: "No account passcode",
       rename: "Rename",
       renameFieldLabel: "New account name",
@@ -405,6 +408,24 @@ export const en = {
       submit: "Unlock",
       back: "Back to unlock",
     },
+    /** macOS only: the Keychain did not give Nexus the account's key in this run. "Always Allow" and "Nexus Safe Storage" stand as macOS shows them. */
+    keychain: {
+      title: "The Keychain did not answer",
+      description:
+        "Nexus keeps the key of this account in your Mac's Keychain, and macOS did not let it read the key this time. Your data is safe, and nothing has changed.",
+      steps:
+        "Quit Nexus and open it again. When macOS asks about “Nexus Safe Storage”, enter your Mac's password and choose “Always Allow”.",
+      restart: "Quit and open again",
+      restartError: "Nexus did not restart. Quit it and open it by hand.",
+      useKit: "Open with the recovery kit",
+      kitTitle: "Open without the Keychain",
+      kitDescription:
+        "Use this only if the Keychain still refuses after Nexus was opened again. The code from your recovery kit opens the account without it, and you set a new passcode here.",
+      fileNote:
+        "Nexus then keeps the key of this Mac in a file that only your user account can read. That protects it from other users of this Mac, but not from a program that runs as you. Once the Keychain answers again, Nexus moves the key back into it and deletes the file.",
+      fileConfirm: "The key may stay in a file until then",
+      back: "Back",
+    },
     /** AuthErrorReason → Serbian, one sentence each; `generic` is the exhaustive-switch fallback. */
     error: {
       notInitialized: "There is no account on this device yet.",
@@ -417,6 +438,8 @@ export const en = {
       passcodeNotSet: "This account currently has no account passcode.",
       otherDevice: "This data comes from another computer or Windows account — unlock it with a recovery kit.",
       corruptKeychain: "The key file is damaged and cannot be read.",
+      keychainRefused:
+        "The Keychain did not give Nexus the key of this account. Quit Nexus, open it again and choose “Always Allow”.",
       /** The four `PrivCodeLoss` reasons, shown as a question. A field for the present code stands below all but the last. */
       privateLocked:
         "The new code would not open private notes that are locked now. Open them first, or enter the present recovery code below. If you make the new code without that, only their password opens them. If it does not open them on this computer, they are lost.",
@@ -2102,6 +2125,8 @@ export const en = {
         "This is the account's recovery code, but it does not open the private notes: they were locked with an earlier code, or their record is damaged. If you have an earlier recovery code, try that one.",
       otherComputerNoCode:
         "Private notes are locked with a key from the previous computer, so their password does not work here. No recovery code was set for them, so they open only in Nexus on that computer.",
+      keychainRefused:
+        "Private notes are still locked with a key that is in your Mac's Keychain, and the Keychain did not answer this time. Quit Nexus, open it again and choose “Always Allow”; after that, they open again.",
     },
     /** The unlocked section: header, list, search, delete. */
     section: {

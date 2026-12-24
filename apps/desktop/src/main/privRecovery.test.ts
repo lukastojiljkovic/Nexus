@@ -8,16 +8,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * account passcode it was locked with before that passcode changed.
  *
  * The account, its key chain, the database and the section are written by the real functions. Only the system vault is a
- * stand-in, which refuses what another computer wrote.
+ * stand-in, which refuses what another computer wrote and, as a Mac's Keychain may, everything for a whole start.
  */
-const vault = vi.hoisted(() => ({ computer: "first" }));
+const vault = vi.hoisted(() => ({ computer: "first", answers: true }));
 vi.mock("electron", () => ({
   safeStorage: {
-    isEncryptionAvailable: () => true,
+    isEncryptionAvailable: () => vault.answers,
     getSelectedStorageBackend: () => "gnome_libsecret",
     encryptString: (value: string) => Buffer.from(`${vault.computer}:${value}`, "utf8"),
     decryptString: (value: Buffer) => {
       const text = value.toString("utf8");
+      if (!vault.answers) throw new Error("the vault does not answer");
       if (!text.startsWith(`${vault.computer}:`)) throw new Error("written on another computer");
       return text.slice(vault.computer.length + 1);
     },
@@ -47,7 +48,9 @@ import {
   AuthError,
   createAccount,
   isRecoveryCodeOf,
+  moveGuardToKeychain,
   readDeviceSecret,
+  readEarlierDeviceSecrets,
   regenerateRecoveryCode,
   setAccountPasscode,
   unlockWithPasscode,
@@ -82,6 +85,8 @@ const B = "p-b";
 /** Small enough for a test run. The section stores its own parameters, so the account's full-size ones are not touched by it. */
 const FAST: KdfParams = { algorithm: "argon2id", memoryKiB: 8, iterations: 1, parallelism: 1 };
 
+const REAL_PLATFORM = process.platform;
+
 let root: string;
 let dir: string;
 let code: string;
@@ -106,6 +111,7 @@ function deps(overrides: Partial<PrivDeps> = {}): PrivDeps {
     privateSettings: (id) => new PrivateSettingsStore(raw(), id),
     listProfileIds: () => (raw().prepare("SELECT id FROM profiles ORDER BY id").all() as { id: string }[]).map((row) => row.id),
     deviceSecret: () => readDeviceSecret(dir),
+    earlierDeviceSecrets: () => readEarlierDeviceSecrets(dir),
     kdfParams: () => FAST,
     accountHasPasscode: () => hasPasscode,
     verifyAccountPasscode: async (credential) => {
@@ -215,10 +221,11 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "nexus-priv-recovery-"));
   dir = join(root, "first");
   mkdirSync(dir);
-  vault.computer = "first";
+  Object.assign(vault, { computer: "first", answers: true });
 });
 
 afterEach(() => {
+  Object.defineProperty(process, "platform", { value: REAL_PLATFORM });
   resetPrivStateForTests();
   db?.close();
   db = null;
@@ -329,6 +336,108 @@ describe("the recovery code opens the private section", { timeout: 60_000 }, () 
     privLock();
     expect(row().usesAccountPasscode).toBe(false);
     expect(await privUnlock(deps(), A, NEXT_PASSWORD)).toMatchObject({ ok: true });
+  });
+});
+
+describe("after the recovery kit was used because a Mac's Keychain refused", { timeout: 60_000 }, () => {
+  /** The account is open with a new device secret, and the section is still locked with the one the Keychain holds. */
+  async function openedWithoutKeychain(options: { usesAccountPasscode?: boolean }, newPasscode: string): Promise<void> {
+    await section({ ...options, kit: false });
+    Object.defineProperty(process, "platform", { value: "darwin" }); // after the database module, which picks its file by the platform
+    vault.answers = false;
+    const { deviceChanged } = await unlockWithRecovery(dir, code, newPasscode, { withoutKeychain: true });
+    await privAfterAccountRecovery(deps(), { recoveryCode: code, newPasscode, deviceChanged });
+  }
+
+  it("the section's own password does not open it, and the status says why instead of naming another computer", async () => {
+    await openedWithoutKeychain({}, PASSCODE);
+    expect(await privUnlock(deps(), A, PRIVATE_PASSWORD)).toEqual({ ok: false, reason: "wrongCredential" });
+    expect(privStatus(deps(), A)).toMatchObject({ unlocked: false, needsRecoveryCode: false, keychainRefused: true });
+  });
+
+  it("the password opens it again once the Keychain answers, and from then on without the earlier secret", async () => {
+    await openedWithoutKeychain({}, PASSCODE);
+    vault.answers = true;
+    expect(privStatus(deps(), A)).toMatchObject({ needsRecoveryCode: false, keychainRefused: false });
+    expect(await privUnlock(deps(), A, PRIVATE_PASSWORD)).toMatchObject({ ok: true });
+    expect(await titles()).toEqual(["Tajna"]);
+
+    privLock();
+    const withoutEarlier = deps({ earlierDeviceSecrets: () => [] });
+    expect(privStatus(withoutEarlier, A).needsRecoveryCode).toBe(false);
+    expect(await privUnlock(withoutEarlier, A, PRIVATE_PASSWORD)).toMatchObject({ ok: true });
+    expect(await titles()).toEqual(["Tajna"]);
+  });
+
+  it("the password opens it also when the Keychain refused twice before that", async () => {
+    await openedWithoutKeychain({}, PASSCODE);
+    vault.answers = true;
+    expect(moveGuardToKeychain(dir)).toBe(true);
+    vault.answers = false;
+    await unlockWithRecovery(dir, code, PASSCODE, { withoutKeychain: true });
+    vault.answers = true;
+    expect(await privUnlock(deps(), A, PRIVATE_PASSWORD)).toMatchObject({ ok: true });
+    expect(await titles()).toEqual(["Tajna"]);
+  });
+
+  it("a section set up since then keeps its password when the kit is used once more", async () => {
+    await openedWithoutKeychain({}, PASSCODE);
+    profile(B);
+    await privSetup(deps(), B, { credential: NEXT_PASSWORD, usesAccountPasscode: false, regenerateKit: false });
+    privLock();
+    const again = await unlockWithRecovery(dir, code, NEXT_PASSCODE, { withoutKeychain: true });
+    await privAfterAccountRecovery(deps(), { recoveryCode: code, newPasscode: NEXT_PASSCODE, deviceChanged: again.deviceChanged });
+    expect(again.deviceChanged).toBe(false);
+    expect(await privUnlock(deps(), B, NEXT_PASSWORD)).toMatchObject({ ok: true });
+  });
+
+  it("a wrong password stays wrong, costs one attempt and writes nothing", async () => {
+    await openedWithoutKeychain({}, PASSCODE);
+    vault.answers = true;
+    const before = row();
+    expect(await privUnlock(deps(), A, NEXT_PASSWORD)).toEqual({ ok: false, reason: "wrongCredential" });
+    expect(row()).toEqual(before);
+    expect(await privUnlock(deps(), A, PRIVATE_PASSWORD)).toMatchObject({ ok: true });
+  });
+
+  it("the section opens although its new record cannot be written, and the next unlock tries again", async () => {
+    await openedWithoutKeychain({}, PASSCODE);
+    vault.answers = true;
+    const before = row();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failing = deps({
+      runInTransaction: () => {
+        throw new Error("disk full");
+      },
+    });
+    expect(await privUnlock(failing, A, PRIVATE_PASSWORD)).toMatchObject({ ok: true, status: { unlocked: true } });
+    expect(await titles()).toEqual(["Tajna"]);
+    expect(log).toHaveBeenCalledOnce();
+    log.mockRestore();
+    expect(row()).toEqual(before);
+    privLock();
+    expect(await privUnlock(deps(), A, PRIVATE_PASSWORD)).toMatchObject({ ok: true });
+    expect(row().passWrap).not.toBe(before.passWrap);
+  });
+
+  it("a section on the account passcode opens with the previous passcode, and uses the present one from then on", async () => {
+    await openedWithoutKeychain({ usesAccountPasscode: true }, NEXT_PASSCODE);
+    vault.answers = true;
+    expect(await privReopen(deps(), A, byPrevious(PASSCODE, NEXT_PASSCODE))).toMatchObject({ ok: true });
+    privLock();
+    expect(await privUnlock(deps({ earlierDeviceSecrets: () => [] }), A, NEXT_PASSCODE)).toMatchObject({ ok: true });
+    expect(await titles()).toEqual(["Tajna"]);
+  });
+
+  it("a passcode removed afterwards becomes the section's own password, and that without the earlier secret", async () => {
+    await openedWithoutKeychain({ usesAccountPasscode: true }, PASSCODE);
+    vault.answers = true;
+    const change = { from: PASSCODE, to: null };
+    await setAccountPasscode(dir, PASSCODE, null, dataKey, () => privFollowPasscodeChange(deps(), change));
+    hasPasscode = false;
+    expect(row().usesAccountPasscode).toBe(false);
+    expect(await privUnlock(deps({ earlierDeviceSecrets: () => [] }), A, PASSCODE)).toMatchObject({ ok: true });
+    expect(await titles()).toEqual(["Tajna"]);
   });
 });
 
@@ -768,6 +877,25 @@ describe("a section that is locked while it is being opened", { timeout: 60_000 
     const handedOver = (made.ok ? made.recoveryCode : null) ?? "";
     expect(await privUnlock(deps(), B, PRIVATE_PASSWORD)).toMatchObject({ ok: true });
     expect(await privReopen(deps(), B, byCode(handedOver))).toMatchObject({ ok: true });
+  });
+
+  it("is not wrapped again under a wiped key, where it opened with a secret from before", async () => {
+    await section({ kit: false });
+    const first = readDeviceSecret(dir);
+    let asked = 0;
+    // The first question for the present secret is the unlock's, the second the new wrap's: the lock comes there.
+    const moved = deps({
+      deviceSecret: () => {
+        asked += 1;
+        if (asked === 2) privLock();
+        return new Uint8Array(first.length).fill(7);
+      },
+      earlierDeviceSecrets: () => [first],
+    });
+    expect(await privUnlock(moved, A, PRIVATE_PASSWORD)).toMatchObject({ ok: true, status: { unlocked: false } });
+    expect(asked).toBe(2);
+    expect(await privUnlock(deps({ ...moved, earlierDeviceSecrets: () => [] }), A, PRIVATE_PASSWORD)).toMatchObject({ ok: true });
+    expect(await titles()).toEqual(["Tajna"]);
   });
 });
 
