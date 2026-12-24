@@ -64,8 +64,9 @@ sidebar's groups and rows. You can even keep your
 ## What you can do with it today
 
 Nexus is a **desktop program** for Windows, Linux and macOS that you install like
-any other app. It is unsigned for now, so Windows warns on first run and macOS asks
-for a right-click → Open. It has been in daily use since 2 August 2026.
+any other app. It has no paid certificate for now, so Windows warns on first run and
+macOS stops the first start until you choose Open Anyway in System Settings → Privacy &
+Security. It has been in daily use since 2 August 2026.
 
 **Getting in.** The first time you open it, Nexus creates a locally named personal
 profile and opens the shell directly. Your account lives on your computer; it can

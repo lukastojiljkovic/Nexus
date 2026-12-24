@@ -357,7 +357,7 @@ describes the intended product in full.
   [defect-classes.md](defect-classes.md) could not be caught by review.
 - **Not yet true, and worth stating plainly:** there is no performance harness, so
   the budgets in [architecture/overview.md](architecture/overview.md) are targets
-  nothing measures. Nothing is code-signed: the release workflow signs nothing (`.github/workflows/release.yml`), so Windows shows a SmartScreen warning on first run, and the macOS build is unsigned and not notarised ([CHANGELOG.md](../CHANGELOG.md)). The integrity the signature would give is carried by
+  nothing measures. Nothing is signed with a certificate: the release workflow has none (`.github/workflows/release.yml`), so Windows shows a SmartScreen warning on first run, and the macOS app is signed ad hoc and not notarised ([CHANGELOG.md](../CHANGELOG.md)). The integrity the signature would give is carried by
   `SHA256SUMS.txt` and its Ed25519 signature, which every installed copy verifies
   against a key compiled into the app before it updates.
 

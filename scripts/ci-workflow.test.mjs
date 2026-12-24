@@ -153,3 +153,45 @@ describe("every workflow turns off the defaults it must not have", () => {
     for (const step of steps) expect(step).toMatch(/^ +package-manager-cache: false\s*$/m);
   });
 });
+
+/**
+ * The macOS app of 3.0.0 did not open on any Mac: the fuses are written into
+ * Electron's framework after Electron's own signature, and nothing signed the
+ * app again. Every step was green, because the job only looked whether a dmg
+ * existed. Both halves are held here: the app is signed after the fuses, and the
+ * finished dmg is checked before the job hands it on.
+ */
+describe("the macOS package", () => {
+  const builder = readFileSync(join(root, "apps", "desktop", "electron-builder.yml"), "utf8");
+  const release = readFileSync(join(root, ".github", "workflows", "release.yml"), "utf8");
+  const macos = /^ {2}macos:\r?\n([\s\S]*?)(?=^ {2}\S|^\S)/m.exec(release)?.[1] ?? "";
+  const steps = macos.split(/^ {6}- /m).slice(1);
+  const stepWith = (text) => steps.findIndex((step) => step.includes(text));
+
+  it("is signed after its fuses are written, with no certificate", () => {
+    expect(builder).toMatch(/^electronFuses:\s*$/m);
+    const mac = /^mac:\r?\n([\s\S]*?)(?=^\S)/m.exec(builder)?.[1] ?? "";
+    // `null` means that nothing signs; "-" is codesign's ad-hoc identity.
+    expect(/^ {2}identity:\s*(\S+)/m.exec(mac)?.[1]).toBe('"-"');
+  });
+
+  it("is checked as the finished dmg, after it is built and before it is handed on", () => {
+    const built = stepWith("pnpm --filter @nexus/desktop dist");
+    const checked = stepWith("node scripts/check-macos-app.mjs");
+    const uploaded = steps.findIndex((step) => /^ +path: \|\s*\r?\n +apps\/desktop\/release\/\*\.dmg/m.test(step));
+    expect(built).toBeGreaterThan(-1);
+    expect(uploaded).toBeGreaterThan(-1);
+    expect(checked).toBeGreaterThan(built);
+    expect(checked).toBeLessThan(uploaded);
+    expect(steps[checked]).toContain("--dmg apps/desktop/release");
+    // A red check has to stop the release: nothing may turn it into a note.
+    expect(steps[checked]).not.toMatch(/continue-on-error|\|\| *true|^ +if:/m);
+  });
+
+  it("is what the signing and publishing jobs wait for", () => {
+    for (const job of ["sign", "publish"]) {
+      const needs = new RegExp(`^ {2}${job}:[\\s\\S]*?^ {4}needs: \\[(.*)\\]`, "m").exec(release)?.[1] ?? "";
+      expect(needs.split(/, */)).toContain("macos");
+    }
+  });
+});

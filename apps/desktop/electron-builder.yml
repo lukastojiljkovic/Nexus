@@ -442,22 +442,24 @@ mac:
   # Apple's own name for a tool the user runs directly and that is not a game.
   category: public.app-category.productivity
   artifactName: "Nexus-${version}-${arch}.dmg"
-  # UNSIGNED, deliberately, and the consequence written down rather than left
-  # to be discovered. `identity: null` stops electron-builder looking for a
-  # keychain certificate, which is this project's Windows position one platform
-  # over (the NSIS installer ships without an Authenticode certificate): no
-  # code-signing certificate is bought, and no notarisation is asked for.
+  # SIGNED AD HOC, with no certificate. `"-"` is codesign's own name for that
+  # identity: it seals the app's files and names nobody, so no account and no
+  # notarisation are involved. It has to happen here. `electronFuses` above writes
+  # into Electron's framework, which arrives already signed, and an app whose
+  # bytes no longer match its signature does not open on Apple silicon at all:
+  # with `identity: null` nothing signed it again, and macOS called Nexus 3.0.0
+  # damaged. `scripts/check-macos-app.mjs` checks the finished dmg in the release
+  # job.
   #
-  # What that costs the person installing it is stated plainly, because it is
-  # worse than the Windows first run: macOS quarantines a downloaded app and
-  # refuses to open it until it is allowed once through System Settings →
-  # Privacy & Security → „Open Anyway". Buying an Apple Developer ID and
-  # notarising removes that step, and it is a yearly cost plus a secret in CI
-  # rather than a flag — so it is Luka's decision, and this comment is where
-  # whoever revisits it finds out that it was made.
-  identity: null
-  # No assessment to run: it exists to check a signature this build does not
-  # have, and leaving it on turns a deliberate decision into a build failure.
+  # What is still missing is Apple's paid Developer ID. Without it macOS refuses
+  # a downloaded app until it is allowed once through System Settings → Privacy &
+  # Security → „Open Anyway", and every new version counts as another program to
+  # the keychain, which asks once per version whether Nexus may use its own
+  # entry. Buying a Developer ID and notarising removes both, at a yearly cost and
+  # with a secret in CI.
+  identity: "-"
+  # No assessment to run: it checks for a Developer ID, which this build does
+  # not have, and leaving it on turns a deliberate decision into a build failure.
   gatekeeperAssess: false
   hardenedRuntime: false
 

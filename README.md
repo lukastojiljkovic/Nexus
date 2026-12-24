@@ -16,9 +16,11 @@ Nexus is a desktop application that keeps your tasks, calendar, notes, documents
 | `Nexus-Setup-<version>.exe` | Windows 10 or 11, x64 — per-user NSIS installer |
 | `Nexus-<version>-x86_64.AppImage` | Linux x64 with glibc — mark it executable and run it |
 | `nexus-<version>-linux-x64.tar.gz` | Linux x64 — the payload the Gentoo ebuild installs |
-| `Nexus-<version>-arm64.dmg` | macOS on Apple silicon — unsigned, so open it the first time with right-click → Open |
+| `Nexus-<version>-arm64.dmg` | macOS 13 or newer on Apple silicon (M1 or newer; there is no Intel version) |
 
-Every release also carries `SHA256SUMS.txt` with its Ed25519 signature `SHA256SUMS.txt.sig`, a CycloneDX SBOM, the rendered `THIRD-PARTY-NOTICES.md`, and build-provenance attestations. On Linux the app uses the Secret Service when one is available and falls back to an owner-only local guard when it is not. Code signing is paused for now, so SmartScreen warns on first run; the source is all here for anyone who wants to check what the installer does, and the attestations tie each file to the commit and workflow that built it. The macOS build is unsigned and has no update path yet: a new version is installed by downloading the next `.dmg`.
+**The first start on a Mac.** Nexus has no Apple Developer ID, so macOS stops it once. Drag it into Applications, open it and close the message with **Done**. Then open System Settings → Privacy & Security, scroll to Security, choose **Open Anyway** next to Nexus and confirm with your Mac's password. After every update macOS also asks once whether Nexus may use its own keychain entry, “Nexus Safe Storage”: enter your Mac's password and choose **Always Allow**.
+
+Every release also carries `SHA256SUMS.txt` with its Ed25519 signature `SHA256SUMS.txt.sig`, a CycloneDX SBOM, the rendered `THIRD-PARTY-NOTICES.md`, and build-provenance attestations. On Linux the app uses the Secret Service when one is available and falls back to an owner-only local guard when it is not. Code signing is paused for now, so SmartScreen warns on first run; the source is all here for anyone who wants to check what the installer does, and the attestations tie each file to the commit and workflow that built it. The macOS build has no update path yet: a new version is installed by downloading the next `.dmg`.
 
 ## What it does
 

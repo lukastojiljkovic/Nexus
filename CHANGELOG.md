@@ -45,6 +45,11 @@ dependency updates since 3.0.0.
 
 ### Fixed
 
+- **Nexus did not open on a Mac, in 3.0.0 or earlier.** The app in the macOS
+  package was changed after it was signed, so macOS called it damaged or closed it
+  at once. It is now signed last, and every release checks the finished package on a Mac before it is
+  published. The first start needs **Open Anyway** in System Settings → Privacy &
+  Security; the README has the steps.
 - **Backups that named a deleted Culture venue or a removed pantry item could
   not be restored.** A visit or plan whose venue was deleted, or a shopping line
   whose pantry item was removed, kept its link in the backup, and restoring

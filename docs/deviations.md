@@ -308,8 +308,10 @@ the user is not sitting at.
   releases only CI-built, signed artifacts. Every release from 1.4.0 to 2.1.1
   is CI-built but unsigned: the Windows installers and the Linux files carry no
   Authenticode signature, and Windows shows a SmartScreen warning on first run.
-  The macOS dmg, first released with 2.0.0, is unsigned and not notarised, so
-  SEC-EL-07's macOS notarisation clause is open here too.
+  The macOS dmg, first released with 2.0.0, has no Developer ID signature and is
+  not notarised, so SEC-EL-07's macOS notarisation clause is open here too. The app
+  in it is signed ad hoc, because Apple silicon runs no program without a valid
+  signature: this one shows that the app is undamaged, not who made it.
 - **Why accepted:** no signing route is in place yet, and the source of the
   release is public. Anyone can read what the installer does, and the files can
   be tied to the code they came from without trusting a publisher name.
@@ -320,7 +322,8 @@ the user is not sitting at.
      CycloneDX SBOM and a build-provenance attestation
      (`gh attestation verify <file> --repo lukastojiljkovic/Nexus`).
   3. **Said where it is downloaded.** The release notes state that signing is
-     paused, and the macOS notes say the dmg is unsigned and un-notarised.
+     paused, and the macOS notes say that the app has no Apple Developer ID and
+     how to allow its first start.
   4. **Updates are gated by a key, not by the certificate.** ADR-089 (2026-10-07)
      replaced the updater rather than re-arming one: 1.4.0 shipped
      `electron-updater` as a dependency but never called it, and the 2026-10-08
