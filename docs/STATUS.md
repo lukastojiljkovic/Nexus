@@ -24,11 +24,10 @@ stale the moment anything is pushed.
 [SPECIFICATION.md](SPECIFICATION.md) (the whole product) ·
 [roadmap.md](roadmap.md) (what order).
 
-**Where things stand (2026-10-24).** The desktop application is finished and
-the repository is public. The latest published release is **2.5.0**, tagged
-`v2.5.0`; it was built by the release workflow and published with its checksums,
-their Ed25519 signature, an SBOM and build provenance. The **3.0.0** release
-candidate is in final verification. Every
+**Where things stand (2026-12-24).** The desktop application is finished and
+the repository is public. The latest published release is **3.0.1**, tagged
+`v3.0.1`; it was built by the release workflow and published with its checksums,
+their Ed25519 signature, an SBOM and build provenance. Every
 release ships unsigned ([DEV-008](deviations.md)), and sync, cloud and the web
 app are on hold permanently.
 
@@ -43,8 +42,8 @@ The network boundary has three modes, and `offline`, the default, cannot make a
 request at all; the two that can reach anything, `updates` and `downloads`, are
 each opt-in and each fixed for the life of a launch. It installs like an
 ordinary Windows program and the founder has used it daily since 2026-08-02.
-Eight releases are tagged — **1.4.0** (2026-10-05, `v1.4.0`, the first public
-one) through **2.5.0** (2026-10-23, `v2.5.0`, the latest); every installer
+Eleven releases are tagged — **1.4.0** (2026-10-05, `v1.4.0`, the first public
+one) through **3.0.1** (2026-12-24, `v3.0.1`, the latest); every installer
 before 1.4.0 was built by hand and never tagged, the last being 1.3.0, from
 `eceb07e` on 2026-09-23.
 
@@ -98,7 +97,7 @@ no round has run for real. It is the head of the web/sync queue.
 
 |  |  |
 | --- | --- |
-| Desktop version | **3.0.0** release candidate; latest published release **2.5.0**, unsigned per [DEV-008](deviations.md) |
+| Desktop version | **3.0.1**, the latest published release, unsigned per [DEV-008](deviations.md) |
 | Windows | an NSIS installer, per user |
 | Linux | an AppImage and a tarball, plus a Gentoo ebuild |
 | macOS | an arm64 dmg — signed ad hoc, no Developer ID, un-notarised |
@@ -107,8 +106,8 @@ no round has run for real. It is the head of the web/sync queue.
 | Server | 14 Supabase migrations, 3 Edge Functions, 165 pgTAP assertions |
 | Static gates | **30** (`check:*` in `package.json`), each its own CI step |
 | Commits | **1 380** through the `v2.5.0` base (`git rev-list --count 0b9374dd`) |
-| Changes since the release | The v3.0 release in [CHANGELOG.md](../CHANGELOG.md) |
-| Git tags / GitHub releases | `v1.4.0` through `v2.5.0` — nine tags, each a published release |
+| Changes since the release | Under `[Unreleased]` in [CHANGELOG.md](../CHANGELOG.md) |
+| Git tags / GitHub releases | `v1.4.0` through `v3.0.1` — eleven tags, each a published release |
 | Repository | public since 2026-10-05; `main` changes only through a pull request with CI green (ruleset `main`, no bypass, admins included) |
 
 ---
@@ -981,7 +980,7 @@ and the app is finished where it is.**
   `main` with more packages in it. Fix on the branch, push, and merge promptly;
   the window between push and merge is the window in which the branch can be
   recreated underneath the fix.
-- **The latest published tag is `v2.5.0`.** The 3.0.0 release candidate is
+- **The latest published tag is `v3.0.1`.** Its changes are
   recorded in `CHANGELOG.md`; whether anything is open on GitHub is not a fact
   this file can carry, so ask the repository.
 

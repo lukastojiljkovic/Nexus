@@ -6,7 +6,7 @@ the user's global instructions (identity, communication style, general git rules
 add what is specific to this repository. When the two agree, follow both; when
 this file is more specific, it wins.
 
-Nexus is Luka's offline-first, all-in-one life-management platform, licensed
+Nexus is an offline-first, all-in-one life-management platform, licensed
 under Apache-2.0.
 
 ## Read these before touching anything
@@ -171,7 +171,7 @@ choice of backend**; whatever in them is about the data model still applies.
 - Commits are **allowed without asking** for work that is **100% finished and
   verified** (green typecheck + tests + build + smoke, reviewed). **Never push,
   open PRs, or merge** without an explicit, one-time authorization.
-- Always Luka's identity (`Luka Stojiljkovic` / `luka.d.stojiljkovic@gmail.com`),
+- Always the maintainer's identity (`Luka Stojiljkovic` / `luka.d.stojiljkovic@gmail.com`),
   plain `git commit -m` — never `-c user.email`/`--author` overrides. **Never** add
   `Co-Authored-By` trailers or "Generated with …" footers from any tool.
 - **Stage explicit paths only** — never `git add .`. English conventional-commit

@@ -7,13 +7,13 @@ Security reports are welcome and are taken seriously.
 
 ## Supported versions
 
-The current release line is **2.0.x**. The latest release is supported, and
+The current release line is **3.0.x**. The latest release is supported, and
 nothing earlier is.
 
 | Version | Supported |
 | --- | --- |
-| `2.0.x` (latest release) | Yes |
-| Everything before 2.0 | No |
+| `3.0.x` (latest release) | Yes |
+| Everything before 3.0 | No |
 | `main` (development) | Not supported, but fixes land here first |
 
 ## Reporting a vulnerability
