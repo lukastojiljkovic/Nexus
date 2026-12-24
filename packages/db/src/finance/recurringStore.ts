@@ -81,7 +81,7 @@ export interface CreateFinRecurringInput {
 
 /**
  * A partial patch. An omitted key is left untouched; an explicit `null` clears a
- * nullable field. Changing `startDate` or `recurrence` re-anchors the cursor —
+ * nullable field. A different `startDate` or `recurrence` re-anchors the cursor —
  * see `update`.
  */
 export interface UpdateFinRecurringFields {
@@ -335,6 +335,9 @@ export class FinRecurringStore {
    * different schedule is a different series, and keeping a position inside one
    * that no longer exists would charge dates the new rule never names. Charges
    * already generated are untouched, because they are money that already moved.
+   * Sending the schedule the row already has changes nothing: the form always
+   * sends it, and re-anchoring there would charge every month the user paused. A
+   * different END names the same days, so the position is kept there too.
    *
    * A PAUSED subscription is edited on exactly these terms — `requireActive`
    * filters on `deleted_at` alone, and that is right: the pause says „ne
@@ -358,10 +361,19 @@ export class FinRecurringStore {
         "reminderDays" in fields ? (fields.reminderDays ?? null) : current.reminderDays,
     });
 
-    const rescheduled = fields.startDate !== undefined || fields.recurrence !== undefined;
-    const nextRun = rescheduled
-      ? occurrenceOnOrAfter(resolved.recurrence, resolved.startDate, resolved.startDate)
-      : current.nextRun;
+    const sameDays =
+      resolved.startDate === current.startDate &&
+      daysOf(resolved.recurrence) === daysOf(current.recurrence);
+    const sameSchedule =
+      sameDays &&
+      serializeRecurrenceRule(resolved.recurrence) === serializeRecurrenceRule(current.recurrence);
+    const nextRun = sameSchedule
+      ? current.nextRun
+      : occurrenceOnOrAfter(
+          resolved.recurrence,
+          resolved.startDate,
+          sameDays && current.nextRun !== null ? current.nextRun : resolved.startDate,
+        );
 
     this.updateFields.run(
       resolved.accountId, resolved.categoryId, resolved.name, resolved.amount, resolved.payee,
@@ -686,6 +698,11 @@ function occurrenceOnOrAfter(
  * remainder simply catches up on the next pass, which is a minute away.
  */
 const MAX_CATCH_UP_CHARGES = 1200;
+
+/** Which days a rule names, whenever it ends, in a form two rules can be compared by. */
+function daysOf(rule: RecurrenceRule): string {
+  return serializeRecurrenceRule({ ...rule, end: { kind: "never" } });
+}
 
 /**
  * Structural validation of a rule from an untrusted caller, through ADR-024's

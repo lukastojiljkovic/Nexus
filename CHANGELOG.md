@@ -187,6 +187,10 @@ dependency updates since 3.0.0.
   dialog now says what failed.
 - **The source links of Cookbook recipes did nothing when clicked.** They now open
   in your browser.
+- **Correcting a subscription could charge the months it had been paused.** After
+  a pause, a change of its price, name or note wrote a payment for every month in
+  between. Now only a change of its start date or of the days it falls on moves
+  the next payment.
 - **Two texts promised more than Nexus does.** An automatic backup has no private
   notes in it, and the transactions of a deleted account stay in the ledger.
 
