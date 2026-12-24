@@ -27,6 +27,7 @@ import {
   RestoreStore,
   SqliteFlagStore,
   TaskListStore,
+  mergeSearchIndex,
   openDatabase,
   rebuildSearchIndex,
   type NexusDatabase,
@@ -162,6 +163,7 @@ const moveDeps: PrivMoveDeps = {
   sniffMime,
   runInTransaction: (write) => db.raw.transaction(write)(),
   rebuildSearchIndex: () => rebuildSearchIndex(db.raw),
+  mergeSearchIndex: () => mergeSearchIndex(db.raw),
   settleUndoAfterCrossing,
   now: () => new Date(),
 };

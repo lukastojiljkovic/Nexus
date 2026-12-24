@@ -732,15 +732,14 @@ export async function privCaptureAndLock(deps: PrivDeps): Promise<void> {
  * while a row deleted after a failed envelope read would strand every blob it
  * names, which is why the references are collected FIRST. An envelope that no
  * longer opens (a corrupt row being disposed of) simply has no references to
- * collect — its blobs, if any, stay behind sealed. `afterRowDeleted` runs in
- * one step with the row's delete, for a caller whose own bookkeeping depends on
- * the note being gone.
+ * collect — its blobs, if any, stay behind sealed. `around` runs the row's
+ * delete, for a caller with writes that must land in one step with it.
  */
 export async function privDelete(
   deps: PrivDeps,
   profileId: string,
   id: string,
-  afterRowDeleted: () => void = () => {},
+  around: (deleteRow: () => void) => void = (deleteRow) => deleteRow(),
 ): Promise<void> {
   requirePrivDek(deps, profileId);
   const store = deps.privateNotes(profileId);
@@ -750,8 +749,7 @@ export async function privDelete(
   } catch (error) {
     if (!(error instanceof PrivSealError)) throw error;
   }
-  store.delete(id);
-  afterRowDeleted();
+  around(() => store.delete(id));
   sessionWriteCounts.delete(id);
   uncapturedWrites.delete(id); // a deleted note owes no close capture
   sessionIndex?.delete(id);

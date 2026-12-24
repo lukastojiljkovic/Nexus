@@ -96,6 +96,17 @@ dependency updates since 3.0.0.
   option to undo, and both dialogs say so before you confirm. After a restore
   that also brought back private notes, undoing still works and takes the move
   back too.
+- **A private note with a file larger than 50 MB could not be moved to Notes,
+  and every try left an empty note there with some of its files.** The dialog now
+  says that the file is too large, and a move that fails, or that a lock
+  interrupts, leaves nothing of the note in Notes. An empty note from an earlier
+  try is still there and can be deleted.
+- **Words of a note you moved into Private could stay in the search index's
+  data, inside the encrypted database.** Search no longer found them. A move into
+  Private now clears them, and any that earlier moves left there.
+- **A move into Private was reported as failed, although the note had moved,
+  when one of the note's files could not be deleted from the disk.** The move now
+  finishes and is reported as done; such a file stays on the disk, encrypted.
 
 ### Security
 

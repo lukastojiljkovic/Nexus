@@ -2155,6 +2155,7 @@ export const en = {
       submit: "Move",
       cancel: "Cancel",
       tooLarge: "The note is too large to move in one go.",
+      fileTooLarge: "The note has a file larger than 50 MB, the most a note outside Private can carry. It stays private.",
       error: "Moving failed. Nothing was changed — try again.",
     },
   },

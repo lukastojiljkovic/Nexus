@@ -362,6 +362,7 @@ import {
   PrivateSettingsStore,
   PROFILE_KINDS,
   ProfileStore,
+  mergeSearchIndex,
   rebuildSearchIndex,
   RestoreStore,
   type ScopeCutProposal,
@@ -7830,6 +7831,7 @@ function privMoveDeps(): PrivMoveDeps {
     rebuildSearchIndex: () => {
       rebuildSearchIndex(requireDb().raw);
     },
+    mergeSearchIndex: () => mergeSearchIndex(requireDb().raw),
     settleUndoAfterCrossing,
     now: () => new Date(),
   };

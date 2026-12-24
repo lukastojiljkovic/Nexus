@@ -7017,9 +7017,13 @@ export type PrivMoveInResult =
 /**
  * `priv:move-out`'s outcome (private note → public). `too-large` is a private
  * document past the public creation path's own per-update cap — the same
- * honest limit `notes:duplicate` inherits; the private note stands untouched.
+ * honest limit `notes:duplicate` inherits. `file-too-large` is an attached file
+ * past `NOTE_ATTACHMENT_MAX_BYTES`, half of what the private section takes. The
+ * private note stands untouched both times.
  */
-export type PrivMoveOutResult = { ok: true; note: NoteMeta } | { ok: false; reason: "too-large" };
+export type PrivMoveOutResult =
+  | { ok: true; note: NoteMeta }
+  | { ok: false; reason: "too-large" | "file-too-large" };
 
 /** A private note's entire decrypted payload — `@nexus/core`'s `PrivNoteEnvelope`, redeclared on `PrivAttachmentRef`'s terms. Crosses the bridge ONLY while the section is unlocked. */
 export interface PrivNoteEnvelopePayload {

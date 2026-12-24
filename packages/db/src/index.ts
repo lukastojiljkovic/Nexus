@@ -676,6 +676,8 @@ export {
   MAX_SEARCH_LIMIT,
   SEARCH_SOURCE_VIEWS,
   TITLE_BM25_WEIGHT,
+  mergeFullTextIndex,
+  mergeSearchIndex,
   rebuildSearchIndex,
 } from "./search/searchStore.js";
 export type { RecentOptions, SearchOptions } from "./search/searchStore.js";

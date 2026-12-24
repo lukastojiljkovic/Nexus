@@ -653,7 +653,11 @@ function PrivSection({ profileId, onStatusChange, onRecheck }: PrivSectionProps)
     try {
       const result = await crossPrivateLine(window.nexus.privMoveOut(profileId, entry.id));
       if (!result.ok) {
-        setDialogError(strings.priv.moveOutDialog.tooLarge);
+        setDialogError(
+          result.reason === "file-too-large"
+            ? strings.priv.moveOutDialog.fileTooLarge
+            : strings.priv.moveOutDialog.tooLarge,
+        );
         return;
       }
       if (selectedId === entry.id) setSelectedId(null);

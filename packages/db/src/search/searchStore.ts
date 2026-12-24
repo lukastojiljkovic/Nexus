@@ -352,3 +352,24 @@ export function rebuildSearchIndex(db: DatabaseHandle): number {
 
   return rebuild();
 }
+
+/**
+ * Merges a full-text index into one segment. A delete in FTS5 only marks a row
+ * as gone; its words stay in the index's own data until a merge writes that data
+ * anew. A note that goes into the private section must not leave them there.
+ *
+ * It takes two runs: when the index is in the middle of a merge, the first one
+ * only ends that merge, whose segment can already hold words of a row that was
+ * deleted since. The second then writes that segment anew; it changes nothing
+ * when no deleted row is left.
+ */
+export function mergeFullTextIndex(db: DatabaseHandle, index: "search_fts" | "knowledge_fts"): void {
+  const optimize = db.prepare(`INSERT INTO ${index} (${index}) VALUES ('optimize')`);
+  optimize.run();
+  optimize.run();
+}
+
+/** `mergeFullTextIndex` for the whole file's search index. */
+export function mergeSearchIndex(db: DatabaseHandle): void {
+  mergeFullTextIndex(db, "search_fts");
+}

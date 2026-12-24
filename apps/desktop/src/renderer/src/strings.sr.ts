@@ -2158,6 +2158,7 @@ export const sr = {
       submit: "Premesti",
       cancel: "Otkaži",
       tooLarge: "Beleška je prevelika da bi se premestila odjednom.",
+      fileTooLarge: "Beleška ima prilog veći od 50 MB, a toliko najviše može da nosi beleška van Privatnog. Ostaje privatna.",
       error: "Premeštanje nije uspelo. Ništa nije promenjeno — pokušaj ponovo.",
     },
   },

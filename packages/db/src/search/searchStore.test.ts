@@ -22,6 +22,7 @@ import {
   TaskAttachmentStore,
   TaskListStore,
   TaskStore,
+  mergeSearchIndex,
   openDatabase,
   rebuildSearchIndex,
   uuidv7,
@@ -452,5 +453,46 @@ describe("rebuildSearchIndex", () => {
       db.raw.prepare("SELECT count(*) AS n FROM search_fts").get() as { n: number }
     ).n;
     expect(ftsCountAfter).toBe(1); // only the real task's row survives
+  });
+});
+
+describe("mergeSearchIndex", () => {
+  const rowsNaming = (word: string): number => {
+    const sql = "SELECT count(*) AS n FROM search_fts_data WHERE instr(block, CAST(? AS BLOB)) > 0";
+    return (db.raw.prepare(sql).get(word) as { n: number }).n;
+  };
+
+  it("leaves nothing of a deleted row's words in the index's own data, and every other row findable", () => {
+    const profileId = createProfile();
+    const tasks = new TaskStore(db.raw, profileId);
+    for (let i = 0; i < 5; i += 1) tasks.create({ title: `Običan zadatak ${i}` });
+    const secret = tasks.create({ title: "zebrica" });
+    db.raw.prepare("DELETE FROM tasks WHERE id = ?").run(secret.id);
+    expect(rowsNaming("zebrica")).toBeGreaterThan(0);
+
+    mergeSearchIndex(db.raw);
+
+    expect(rowsNaming("zebrica")).toBe(0);
+    expect(new SearchStore(db.raw, profileId).search({ match: '"zadatak"*' })).toHaveLength(5);
+    db.raw.prepare("INSERT INTO search_fts (search_fts) VALUES ('integrity-check')").run();
+  });
+
+  it("leaves nothing of them either when the index was in the middle of a merge as the row was deleted", () => {
+    const tasks = new TaskStore(db.raw, createProfile());
+    // The one step of a merge below stops after the first words, "0zebrica" among them.
+    db.raw.prepare("INSERT INTO search_fts (search_fts, rank) VALUES ('automerge', 0)").run();
+    const secret = tasks.create({ title: "0zebrica" });
+    for (let task = 1; task < 8; task += 1) {
+      const words = Array.from({ length: 900 }, (_, i) => `w${task}x${i}`);
+      tasks.create({ title: "Zadatak", description: words.join(" ") });
+    }
+    db.raw.prepare("INSERT INTO search_fts (search_fts, rank) VALUES ('merge', 1)").run();
+    db.raw.prepare("DELETE FROM tasks WHERE id = ?").run(secret.id);
+    expect(rowsNaming("0zebrica")).toBeGreaterThan(0);
+
+    mergeSearchIndex(db.raw);
+
+    expect(rowsNaming("0zebrica")).toBe(0);
+    db.raw.prepare("INSERT INTO search_fts (search_fts) VALUES ('integrity-check')").run();
   });
 });
