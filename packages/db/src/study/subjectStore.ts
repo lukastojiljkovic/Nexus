@@ -87,6 +87,7 @@ const COLUMNS =
 export class SubjectStore {
   private readonly insert: Database.Statement;
   private readonly selectActive: Database.Statement;
+  private readonly selectForExport: Database.Statement;
   private readonly selectActiveById: Database.Statement;
   private readonly updateFields: Database.Statement;
   private readonly markDeleted: Database.Statement;
@@ -105,6 +106,19 @@ export class SubjectStore {
       `SELECT ${COLUMNS} FROM subjects
        WHERE profile_id = ? AND deleted_at IS NULL
        ORDER BY name, id`,
+    );
+    this.selectForExport = db.prepare(
+      `SELECT id, profile_id, name, color, semester,
+              CASE WHEN deleted_at IS NULL THEN archived ELSE 1 END AS archived,
+              target_retention, created_at, updated_at
+         FROM subjects s
+        WHERE s.profile_id = ? AND (
+          s.deleted_at IS NULL
+          OR EXISTS (SELECT 1 FROM decks d
+                      WHERE d.profile_id = s.profile_id AND d.deleted_at IS NULL AND d.subject_id = s.id)
+          OR EXISTS (SELECT 1 FROM exams e
+                      WHERE e.profile_id = s.profile_id AND e.deleted_at IS NULL AND e.subject_id = s.id))
+        ORDER BY name, id`,
     );
     this.selectActiveById = db.prepare(
       `SELECT ${COLUMNS} FROM subjects
@@ -128,6 +142,17 @@ export class SubjectStore {
   /** Active subjects for this profile ordered by name (archived included; soft-deleted excluded). */
   listActive(): Subject[] {
     const rows = this.selectActive.all(this.profileId) as SubjectRow[];
+    return rows.map(toSubject);
+  }
+
+  /**
+   * The subjects an export carries: the live ones, and every deleted one a live
+   * deck or exam still names, as archived. Deleting a subject leaves its cards in
+   * the daily review and its exams in the calendar, and an archive can only carry
+   * a deck or an exam together with its subject.
+   */
+  listForExport(): Subject[] {
+    const rows = this.selectForExport.all(this.profileId) as SubjectRow[];
     return rows.map(toSubject);
   }
 

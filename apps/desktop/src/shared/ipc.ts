@@ -6611,10 +6611,22 @@ export interface ImexExportRequest {
  */
 export type PrivateNotesExportSkip = "locked" | "plaintext";
 
+/** Why an export wrote nothing: what a restore would have refused the archive for. */
+export interface ArchiveRefusal {
+  /** The archive, or the data of the named module, is larger than a restore opens. */
+  tooLarge: boolean;
+  /** The module it is about, or null when it is about none or about several. */
+  module: string | null;
+  /** The user's own name for the record at fault, or null when it has none. */
+  recordName: string | null;
+}
+
 export type ExportResult =
   | { canceled: true }
+  | ({ canceled: false; refused: true } & ArchiveRefusal)
   | {
       canceled: false;
+      refused: false;
       path: string;
       totalRecords: number;
       missingAttachments: number;
@@ -6911,6 +6923,8 @@ export type BackupRunStatus = "ok" | "failed";
 export type BackupRunErrorCode =
   | "folder-unreachable" // the configured folder is missing or not a directory at run time
   | "passphrase-unreadable" // the stored wrap does not open under this account's data key (an edited/corrupt row)
+  | "archive-unreadable" // a restore would refuse the archive, so nothing was written
+  | "files-missing" // the archive was written without some stored files, so no older one was deleted
   | "write-failed"; // the archive write or its rename into place failed
 
 /** The keep-last choices the settings card offers; main validates the store's whole 2..50 range, so the curated list is UX, never the gate. */
@@ -7186,6 +7200,20 @@ export type RestorePickResult =
   | { canceled: false; path: string; fileName: string; encrypted: boolean };
 
 /**
+ * The records of one module that point at something the archive does not have,
+ * because it was deleted before the backup was made. `kept` ones are restored on
+ * their own; the others cannot stand alone and are left out.
+ */
+export interface RestoreSettledGroup {
+  /** Null for the private section, which belongs to no module. */
+  module: ArchiveModuleName | null;
+  kept: boolean;
+  count: number;
+  /** The user's own names for them, as many as a preview can show; `count` says how many there are. */
+  names: string[];
+}
+
+/**
  * A dry run of a real restore, computed by actually parsing the picked
  * archive (ADR-023 section 1) — never an estimate. `current`/`incoming` are
  * the SAME module grouping (`countProfileModules`), so the confirmation
@@ -7206,6 +7234,8 @@ export interface RestorePreview {
   incoming: RestoreModuleCounts;
   /** Warning-severity problems only (today: a `missing-blob` per attachment row whose file the archive lacks). Errors never reach a preview — they refuse it. */
   warnings: RestoreProblem[];
+  /** The records whose parent is not in the archive, and what the restore does with each. Empty for an archive without any. */
+  settled: RestoreSettledGroup[];
   /** Blobs present in the archive whose bytes did not hash to their own name: their attachment rows restore, their files do not. */
   corruptBlobs: number;
   /**

@@ -115,7 +115,8 @@ The boundary checks, in the order a hostile file meets them:
 | Zip shape | Entry count, per-entry uncompressed size, and total uncompressed size are capped (zip bomb, SEC-FILE). Entry names are matched against the layout ADR-022 fixes; anything else is ignored, never opened. Names are never used as filesystem paths. |
 | `schemaVersion` | Refused when **newer than ours in major or minor**. Older majors within N-2 get migration functions when they exist; today `1.0.0` is the only released version, so the rule reduces to "major 1, minor ≤ 0". |
 | Checksums | The manifest's sha256 per `data/*.ndjson` must match. A mismatch is corruption and refuses. |
-| Rows | Every field of every record is validated against the interchange contract — types, enums, ISO-8601 shapes, id references. An unknown `type` is an **error** (see below); a known type with a bad field is an error. |
+| Rows | Every field of every record is validated against the interchange contract — types, enums, ISO-8601 shapes. An unknown `type` is an **error** (see below); a known type with a bad field is an error. |
+| References | A row that names another row the archive does not carry is **settled**, not refused (see below). A cycle is an error. |
 | Yjs state | Every `.ydoc` is applied to a fresh `Y.Doc` before the restore begins. A blob that does not parse is an error, not a note that silently arrives empty. |
 | Blobs | `blobs/<name>` must be 64 lowercase hex characters, and the bytes must hash to that name. An attachment row whose blob is absent from the archive is a **warning**, shown in the preview and counted — the row is restored and the file is missing, which is what the export already does in the other direction (`missingAttachments`). |
 
@@ -131,9 +132,40 @@ from a backup. The two rules were in tension, and the version rule is the one
 worth keeping: for a backup, refusing to restore a file we cannot fully read
 beats restoring most of it.
 
-The only surviving warning is therefore a missing blob — the one case where
-what is lost is visible to the user (an image that will not render) rather than
-silent.
+**Why a reference to an absent row is settled and not refused.** The stores
+soft-delete one row at a time, so a live row can outlive its parent: a card its
+deck, a subtask its task, a transfer its second account. That is an ordinary
+state of a profile, and an export of it is not a damaged file; refusing it
+refused whole backups that nothing was wrong with. The reader has one rule per
+reference for what becomes of the row. A row that means something alone is kept
+and gives up the reference: a subtask becomes a task, a transfer keeps the
+account that is left, with its amount seen from that side. A deck or an exam
+whose subject is absent gets the subject back, archived and called after the first
+of them, because its cards are still reviewed. A row that does not mean anything
+alone is left out: a card without its deck, a review without its card. Neither is
+silent, which is what the refusal was there to prevent: the preview says how
+many records of which module, by the user's own names, are kept or left out,
+before anything is confirmed. Every other check is as strict as it was.
+
+The exporter settles by the same rules (`settleProfileReferences`), so a new
+archive has nothing to settle, and neither has the undo snapshot, which is
+written under the same foreign keys. Two parents the export carries along when
+they are deleted, as archived: an account that a live transaction still names, and
+a subject that a live deck or exam does. What hung off a deleted card or exam and
+only counts in the statistics, its reviews and its finished study blocks, is not in
+an archive.
+
+What warns is therefore a settled row and a missing blob — both visible to the
+user before they confirm.
+
+**The export reads itself back.** Before an archive is written, the entries go
+through this same reader in memory, its size limits first, and each module reads
+its own section. An archive a restore would refuse is not written, the file it
+would have replaced stays, and the message names the module and the record at
+fault, or says that the archive is too large and what makes it smaller: fewer
+modules, or fewer large files, because the files of the kit's modules go with every
+export. Writer and reader state the same rules in two places, and this is where a
+difference between them shows while the data is still there to be backed up.
 
 ### 4. The preview is a dry run of the real parse
 
@@ -234,5 +266,5 @@ ADR-009 should be read as "the interchange layer", which is `core/imex`.
   offset divides directly into a frame index, and one pass over the frame
   prefixes builds the offset table.
 - A restore's atomicity is SQLite's: one transaction over the delete and every
-  insert. A failure mid-restore leaves the profile exactly as it was, with no
-  undo snapshot needed for that case.
+  insert, the modules' own tables included. A failure mid-restore leaves the
+  profile exactly as it was, with no undo snapshot needed for that case.

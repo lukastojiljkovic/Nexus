@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { rename, unlink, writeFile } from "node:fs/promises";
 import { Readable, Transform } from "node:stream";
 import type { BrowserWindow } from "electron";
 import { app, dialog } from "electron";
@@ -12,11 +12,13 @@ import type {
   ExportArchiveInput,
   ExportBinaryEntry,
   ExportModuleBlob,
+  ExportModuleData,
   ExportPrivateNotes,
 } from "@nexus/core";
 // Main-process-only subpath (pulls in Argon2id's WASM) — see that module's own
 // header comment on why the renderer must never import it.
 import { ARCHIVE_KDF_PARAMS, deriveArchiveKey, generateSalt } from "@nexus/core/auth";
+import { ArchiveUnreadableError, assertArchiveReadable } from "./archiveCheck.js";
 import { localToday } from "./clock.js";
 import { mainLocale } from "./locale.js";
 import { gatherProfileData, gatherProfileSettings, type ProfileDataDeps } from "./profileData.js";
@@ -54,6 +56,8 @@ export interface ImexArchiveDeps extends ProfileDataDeps {
    * scheduled backup) never sees this invoked.
    */
   readPrivateBlob(id: string): Promise<Uint8Array | null>;
+  /** Throws when a kit module would refuse its own payload - the check a restore's preview makes (`RestoreDeps`), made here before the file is written. */
+  assertImportable(modules: readonly ExportModuleData[]): void;
 }
 
 /**
@@ -143,6 +147,9 @@ export async function writeProfileArchive(
   // which is every scheduled backup and every gated-out manual export.
   if (privateNotes !== undefined) archiveInput.privateNotes = privateNotes;
   const archive = buildExportArchive(archiveInput);
+  // Before the file is touched: an archive that no restore would take must
+  // neither be reported as a backup nor push an older one out.
+  assertArchiveReadable(archive, (section) => deps.assertImportable(section));
 
   const missingAttachments = await writeZip(
     archive.files,
@@ -227,17 +234,30 @@ export async function handleExport(
   // the result says so — a silent exclusion of exactly the notes the user
   // guards hardest would be the least forgivable quiet omission in this file.
   const priv = await deps.collectPrivateNotes(profile.id, passphrase !== null);
-  const outcome = await writeProfileArchive(
-    deps,
-    profile,
-    passphrase,
-    filePath,
-    modules,
-    priv.data ?? undefined,
-  );
+  // Written beside the chosen file and renamed over it at the end, as the
+  // scheduled backup does: an export that fails leaves the older one standing.
+  const partialPath = `${filePath}.partial`;
+  let outcome: ArchiveWriteOutcome;
+  try {
+    outcome = await writeProfileArchive(
+      deps,
+      profile,
+      passphrase,
+      partialPath,
+      modules,
+      priv.data ?? undefined,
+    );
+    await rename(partialPath, filePath);
+  } catch (error) {
+    await unlink(partialPath).catch(() => {}); // best-effort: there may be nothing to remove
+    if (!(error instanceof ArchiveUnreadableError)) throw error;
+    console.error(error.message);
+    return { canceled: false, refused: true, ...error.at };
+  }
 
   return {
     canceled: false,
+    refused: false,
     path: filePath,
     ...outcome,
     encrypted: passphrase !== null,
@@ -493,6 +513,9 @@ async function writeZip(
     zipfile.end();
   } catch (error) {
     output.destroy();
+    // A write that was on its way ends only now. Whoever removes the unfinished
+    // file finds it closed, and an error of that write is not a second report.
+    await closed.catch(() => undefined);
     throw error;
   }
 

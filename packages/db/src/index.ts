@@ -837,6 +837,7 @@ export type {
  * archive wiring arrive with the module kit.
  */
 export {
+  assertCarExport,
   CarStore,
   DEFAULT_DUE_SOON_DAYS,
   DEFAULT_DUE_SOON_DISTANCE,
@@ -893,6 +894,7 @@ export type {
 // of importing half of it.
 export {
   DEFAULT_PANTRY_EXPIRY_WINDOW_DAYS,
+  MAX_PANTRY_EXPORT_CHANGES,
   MAX_PANTRY_EXPORT_ROWS,
   MAX_PANTRY_EXPIRY_WINDOW_DAYS,
   PANTRY_EXPORT_VERSION,

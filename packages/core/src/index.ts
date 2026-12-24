@@ -722,7 +722,13 @@ export type {
   ProfileData,
 } from "./imex/exportArchive.js";
 
-export { INTERCHANGE_SCHEMA_VERSION, parseImportArchive } from "./imex/importArchive.js";
+export {
+  INTERCHANGE_SCHEMA_VERSION,
+  archiveModuleOf,
+  archiveRecordName,
+  parseImportArchive,
+  settleProfileReferences,
+} from "./imex/importArchive.js";
 export type {
   ArchiveRecordType,
   ImportArchiveInput,
@@ -733,6 +739,7 @@ export type {
   ImportMode,
   ImportProblem,
   ImportProblemCode,
+  SettledRow,
 } from "./imex/importArchive.js";
 
 export {

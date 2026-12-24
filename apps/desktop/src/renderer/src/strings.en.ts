@@ -6247,6 +6247,16 @@ export const en = {
       plaintextConfirmLabel:
         "I understand that the archive will not be encrypted and that anyone who gets the file can open it.",
       exportButton: "Export all data…",
+      /** Shown when nothing was written because a restore would refuse the archive (`exportRefusalText`); the ones that end in a colon are followed by a name. */
+      unreadable:
+        "Nothing was saved: the archive could not be read back, so it could not have been restored either. Copies made earlier are untouched.",
+      unreadableRecord:
+        "Nothing was saved: the archive could not be read back because of one record. Change or delete it, then export again. The record:",
+      unreadableModule:
+        "Nothing was saved: the archive could not be read back because of the data of one module. Change or delete that data, then export again. The module:",
+      unreadableTooLarge:
+        "Nothing was saved: the archive would be larger than a restore can open. Choose fewer modules under “What gets exported” or delete large files (recordings, music, pictures and books always go along), then export again.",
+      unreadableTooLargeModule: "The module that is too large:",
       savedPrefix: "Saved:",
       savedEncryptedSuffix: "encrypted",
       /** "N zapis"/"N zapisa" — Serbian numeral agreement via `dayUnit`. */
@@ -6331,6 +6341,9 @@ export const en = {
       runErrors: {
         "folder-unreachable": "the folder is not reachable",
         "passphrase-unreadable": "the saved password cannot be read",
+        "archive-unreadable": "a restore could not open the archive — export by hand to see why",
+        "files-missing":
+          "some attachments are missing on this device; the copy was saved without them, and no older copy was deleted",
         "write-failed": "writing the archive failed",
         unknown: "unknown error",
       } satisfies Record<string, string>,
@@ -6448,6 +6461,14 @@ export const en = {
       corruptBlobsUnitOne: "attachment",
       corruptBlobsUnitMany: "attachments",
       corruptBlobsSuffix: "with damaged content — those files will not be restored.",
+      /**
+       * The records whose parent the archive does not have (`RestoreSettledGroup`):
+       * one sentence for those that come back on their own, one for those that
+       * cannot. Each opens a list of modules, counts and the user's own names.
+       */
+      settledKept: "Restored on their own, because what they belonged to was deleted before this archive was made:",
+      settledSkipped: "Not restored, because what they belonged to was deleted before this archive was made:",
+      settledPrivate: "Private notes",
       /**
        * Privatne beleške u pregledu (ADR-057 §6). The carries line renders as
        * „… (N).“ — the count in parentheses, one form for every count (the

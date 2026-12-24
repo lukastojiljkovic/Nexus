@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -86,6 +86,7 @@ import type {
   RestoreModuleCounts,
   RestorePreview,
   RestoreProblem,
+  RestoreSettledGroup,
   Subject,
   TaskList,
   UnlockPolicy,
@@ -168,6 +169,7 @@ import { moduleName } from "./moduleName.js";
 import { formatArchiveInstant } from "./timeFormat.js";
 import { SyncSection } from "./SyncSettings.js";
 import { NetworkSettings } from "./NetworkSettings.js";
+import { exportRefusalText } from "./exportRefusal.js";
 import { PacksSettings } from "./PacksSettings.js";
 import { PackLicences } from "./PackLicences.js";
 import { UpdateAbout } from "./UpdateAbout.js";
@@ -892,7 +894,10 @@ function BackupSection({ profileId }: BackupSectionProps) {
         encrypt ? passphrase : null,
         ARCHIVE_MODULES.filter((module) => modules.has(module)),
       );
-      if (!outcome.canceled) {
+      if (outcome.canceled) return;
+      if (outcome.refused) {
+        setError(exportRefusalText(outcome));
+      } else {
         setSaved({
           path: outcome.path,
           totalRecords: outcome.totalRecords,
@@ -1500,6 +1505,32 @@ function RestoreProblemRow({ problem, tone }: { problem: RestoreProblem; tone: "
   );
 }
 
+/**
+ * What a restore does with the records whose parent the archive does not have:
+ * one sentence for each of the two outcomes, then the modules they belong to and
+ * the names the user gave them.
+ */
+function RestoreSettledRows({ settled }: { settled: readonly RestoreSettledGroup[] }) {
+  const s = strings.settings.restore;
+  return [true, false].map((kept) => {
+    const groups = settled.filter((group) => group.kept === kept);
+    if (groups.length === 0) return null;
+    return (
+      <Fragment key={String(kept)}>
+        <p className="nx-hint">{kept ? s.settledKept : s.settledSkipped}</p>
+        <ul className="set__restore-problems">
+          {groups.map(({ module, count, names }) => (
+            <li key={module ?? ""} className="nx-hint">
+              {module === null ? s.settledPrivate : s.modules[module]} ({count})
+              {names.length > 0 && <>: {names.join("; ")}{count > names.length && "; …"}</>}
+            </li>
+          ))}
+        </ul>
+      </Fragment>
+    );
+  });
+}
+
 interface RestoreSectionProps {
   profileId: string;
   /** SET-014 search hits; the section reads only its own entry ids out of it. */
@@ -1747,6 +1778,7 @@ function RestoreSection({ profileId, hits }: RestoreSectionProps) {
               ))}
             </ul>
           )}
+          <RestoreSettledRows settled={state.preview.settled} />
           {state.preview.corruptBlobs > 0 && (
             <p className="nx-hint">
               {s.corruptBlobsPrefix} {state.preview.corruptBlobs}{" "}

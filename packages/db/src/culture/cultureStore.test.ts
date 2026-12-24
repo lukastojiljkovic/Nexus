@@ -1492,21 +1492,26 @@ describe("the stage 2 archive members", () => {
     }
   });
 
-  it("refuses a value whose links dangle, rather than writing half of it", () => {
+  it("carries a plan whose visit was deleted without that visit, and reads a value that names one", () => {
     const source = store();
     source.createVisit(
       { kind: "museum", title: "Tesla", venue: "Narodni muzej", date: "2026-05-01" },
       NOW,
     );
-    source.createPlan(PLAN, NOW);
+    const { visit } = source.completePlan(source.createPlan(PLAN, NOW).id, {}, NOW);
+    source.softDeleteVisit(visit.id, NOW);
     const exported = source.exportData();
-    const target = freshStore();
+    expect(exported.plans.map((plan) => plan.visitId)).toEqual([null]);
 
-    const danglingVisit = broken(exported);
-    const plans = danglingVisit["plans"] as Mutable[];
-    plans[0] = { ...plans[0], visitId: "nema-ove-posete" };
-    expect(() => target.importData(danglingVisit, LAST)).toThrow(/does not carry/);
-    expect(target.listPlans()).toEqual([]);
+    // What 3.0.0 wrote for the same profile: the link itself.
+    const written = broken(exported);
+    const plans = written["plans"] as Mutable[];
+    plans[0] = { ...plans[0], visitId: visit.id };
+    for (const value of [exported, written]) {
+      const target = freshStore();
+      target.importData(value, LAST);
+      expect(target.listPlans().map((plan) => [plan.title, plan.visitId])).toEqual([[PLAN.title, null]]);
+    }
   });
 
   it("refuses a preference that is not a boolean", () => {

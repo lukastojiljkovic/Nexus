@@ -14,7 +14,7 @@
  * path that depends on this be exercised under plain Node/Vitest.
  */
 
-import { extractNoteLinkTargets, mergeNoteState } from "@nexus/core";
+import { extractNoteLinkTargets, mergeNoteState, settleProfileReferences } from "@nexus/core";
 import type {
   ExportNote,
   ExportCanvasBoard,
@@ -246,6 +246,11 @@ function gatherNotes(
  * profile) speak. Synchronous, because every store read here is synchronous
  * SQLite; only the feature flags are async, which is why settings are gathered
  * separately below.
+ *
+ * The stores answer one table at a time, so a live row can come back without the
+ * row it points at (a deck of a deleted subject). `settleProfileReferences` sees
+ * to those last, over the whole of it: an archive or an undo snapshot that
+ * carried one could not be put back.
  */
 export function gatherProfileData(deps: ProfileDataDeps, profileId: string): ProfileData {
   const documentsStore = deps.documentStore(profileId);
@@ -277,11 +282,12 @@ export function gatherProfileData(deps: ProfileDataDeps, profileId: string): Pro
 
   // Subject materials are read one subject at a time too (migration 035's store
   // is scoped through its subject, exactly as the task one is through its task),
-  // so the live subject list is read once and reused for the fan-out below.
-  const subjects = deps.subjectStore(profileId).listActive();
+  // over the live subjects: the store answers for no other, and a deleted one
+  // rides only for the decks and exams it left behind (`listForExport`).
+  const subjectStore = deps.subjectStore(profileId);
   const subjectAttachmentsStore = deps.subjectAttachmentStore(profileId);
 
-  return {
+  return settleProfileReferences({
     tasks,
     taskLists,
     taskSections: taskLists.flatMap((list) => listsStore.listSections(list.id)),
@@ -308,8 +314,10 @@ export function gatherProfileData(deps: ProfileDataDeps, profileId: string): Pro
     // has, so the archive says "no term set" out loud — and the undo snapshot
     // can put back the dates the user had set, which an omission could not.
     calendarSettings: [{ profileId, ...deps.calendarSettingsStore(profileId).get() }],
-    subjects,
-    subjectAttachments: subjects.flatMap((subject) => subjectAttachmentsStore.list(subject.id)),
+    subjects: subjectStore.listForExport(),
+    subjectAttachments: subjectStore
+      .listActive()
+      .flatMap((subject) => subjectAttachmentsStore.list(subject.id)),
     // A profile-wide read (migration 035), and filtered to live BOTH ends by the
     // store itself — a link running through a trashed note or subject is not
     // part of what the profile currently IS, which is what an export carries.
@@ -364,7 +372,7 @@ export function gatherProfileData(deps: ProfileDataDeps, profileId: string): Pro
     // tables and in its own shape, so the only thing that can produce it is the
     // module itself - `deps.moduleExports` asks the host that adopted it.
     modules: deps.moduleExports(profileId),
-  };
+  });
 }
 
 /**
@@ -598,8 +606,9 @@ interface GatheredFinanceData {
  * attachment stores), and a budget is read with its categories.
  *
  * Every store here already excludes soft-deleted rows — `listActive` on the
- * accounts and the transactions, and the categories have no soft delete —
- * so nothing extra is needed for ADR-022's "live rows only" rule. And nothing
+ * transactions, and the categories have no soft delete — so nothing extra is
+ * needed for ADR-022's "live rows only" rule. The accounts are the exception
+ * `listForExport` explains. And nothing
  * DERIVED travels: an account's balance is computed from these rows on every
  * read, so an archive carrying one could only ever contradict them.
  */
@@ -612,7 +621,7 @@ function gatherFinance(
 ): GatheredFinanceData {
   const categories = deps.finCategoryStore(profileId);
   return {
-    finAccounts: deps.finAccountStore(profileId).listActive(),
+    finAccounts: deps.finAccountStore(profileId).listForExport(),
     finCategories: categories.list(),
     // A subscription's `nextRun` cursor travels with it, deliberately: the
     // charges it has already generated are in this same archive, so a restore

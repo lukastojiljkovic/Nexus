@@ -431,6 +431,27 @@ describe("translateCsvFinance", () => {
     expect(result.report.drops).toEqual([{ row: 1, code: "text-truncated" }]);
   });
 
+  it("leaves no space at the end of a description it cuts between two words", () => {
+    const result = translateCsvFinance(
+      [["31.08.2026.", `${"X".repeat(499)} ostatak`, "-100,00"]],
+      roles,
+      target(),
+    );
+    if (result.status !== "ready") throw new Error(result.status);
+    expect(result.data.finTransactions[0]?.note).toBe("X".repeat(499));
+  });
+
+  it("still recognises a line that an earlier version cut at a space and imported with it", () => {
+    const line = [["31.08.2026.", `${"X".repeat(499)} ostatak`, "-100,00"]];
+    const earlier = finImportKey({
+      date: "2026-08-31", amount: -10_000, payee: null, note: `${"X".repeat(499)} `, ordinal: 1,
+    });
+    const result = translateCsvFinance(line, roles, target({ knownKeys: new Map([[earlier, true]]) }));
+    if (result.status !== "ready") throw new Error(result.status);
+    expect(result.data.finTransactions).toEqual([]);
+    expect(result.report.skips).toEqual([{ row: 1, code: "already-imported" }]);
+  });
+
   // --- refusals -------------------------------------------------------------
 
   it("refuses the whole file when the amount column admits two readings", () => {

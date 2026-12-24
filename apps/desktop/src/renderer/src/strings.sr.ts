@@ -6276,6 +6276,16 @@ export const sr = {
       plaintextConfirmLabel:
         "Razumem da arhiva neće biti šifrovana i da je može otvoriti svako ko dođe do fajla.",
       exportButton: "Izvezi sve podatke…",
+      /** Shown when nothing was written because a restore would refuse the archive (`exportRefusalText`); the ones that end in a colon are followed by a name. */
+      unreadable:
+        "Ništa nije sačuvano: arhiva ne bi mogla da se pročita, pa ni da se vrati. Ranije kopije su ostale netaknute.",
+      unreadableRecord:
+        "Ništa nije sačuvano: arhiva ne bi mogla da se pročita zbog jednog zapisa. Izmeni ga ili obriši, pa ponovi izvoz. Zapis:",
+      unreadableModule:
+        "Ništa nije sačuvano: arhiva ne bi mogla da se pročita zbog podataka jednog modula. Izmeni ih ili obriši, pa ponovi izvoz. Modul:",
+      unreadableTooLarge:
+        "Ništa nije sačuvano: arhiva bi bila veća nego što vraćanje može da otvori. Izaberi manje modula pod „Šta se izvozi“ ili obriši velike fajlove (snimci, muzika, slike i knjige uvek idu u arhivu), pa ponovi izvoz.",
+      unreadableTooLargeModule: "Prevelik je modul:",
       savedPrefix: "Sačuvano:",
       savedEncryptedSuffix: "šifrovano",
       /** "N zapis"/"N zapisa" — Serbian numeral agreement via `dayUnit`. */
@@ -6360,6 +6370,9 @@ export const sr = {
       runErrors: {
         "folder-unreachable": "fascikla nije dostupna",
         "passphrase-unreadable": "sačuvanu lozinku nije moguće pročitati",
+        "archive-unreadable": "arhiva ne bi mogla da se vrati — ručni izvoz kaže zašto",
+        "files-missing":
+          "nekih priloga nema na ovom uređaju; kopija je sačuvana bez njih, a nijedna starija nije obrisana",
         "write-failed": "pisanje arhive nije uspelo",
         unknown: "nepoznata greška",
       } satisfies Record<string, string>,
@@ -6477,6 +6490,14 @@ export const sr = {
       corruptBlobsUnitOne: "prilog",
       corruptBlobsUnitMany: "priloga",
       corruptBlobsSuffix: "sa oštećenim sadržajem — te datoteke neće biti vraćene.",
+      /**
+       * The records whose parent the archive does not have (`RestoreSettledGroup`):
+       * one sentence for those that come back on their own, one for those that
+       * cannot. Each opens a list of modules, counts and the user's own names.
+       */
+      settledKept: "Vraćaju se samostalno, jer je ono čemu su pripadali obrisano pre nego što je arhiva napravljena:",
+      settledSkipped: "Ne vraćaju se, jer je ono čemu su pripadali obrisano pre nego što je arhiva napravljena:",
+      settledPrivate: "Privatne beleške",
       /**
        * Privatne beleške u pregledu (ADR-057 §6). The carries line renders as
        * „… (N).“ — the count in parentheses, one form for every count (the

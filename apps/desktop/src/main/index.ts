@@ -7628,6 +7628,7 @@ function imexArchiveDeps(): ImexArchiveDeps {
     // share this literal, so neither can drift into carrying rows without their
     // bytes.
     moduleBlobs: (profileId) => moduleHost.collectBlobs([profileId]),
+    assertImportable: (modules) => moduleHost.assertImportable(modules),
     flagStore,
     readBlob: (sha256) => readBlob(blobStorePathsFor(), requireBlobKeys(), sha256),
     // A private attachment's decrypted bytes, under whatever section is open
@@ -7662,9 +7663,8 @@ function backupRunnerDeps(): BackupRunnerDeps {
     // The PRIV card promises private notes stay out of automatic copies, and a
     // backup whose contents depended on whether the section happened to be
     // unlocked at run time would be one nobody could reason about.
-    writeArchive: async (profile, passphrase, filePath) => {
-      await writeProfileArchive(imexArchiveDeps(), profile, passphrase, filePath);
-    },
+    writeArchive: (profile, passphrase, filePath) =>
+      writeProfileArchive(imexArchiveDeps(), profile, passphrase, filePath),
     stillThisSession: () => db === session,
     now: () => new Date(),
   };

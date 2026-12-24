@@ -46,6 +46,7 @@ import {
   type ImportSkipReason as CoreImportSkipReason,
   type ExportPrivateNotes,
   type ImportProblem,
+  type SettledRow,
   type LlmAnswerReport,
   type LlmDeckChoice,
   type LlmRecords,
@@ -147,6 +148,7 @@ import type {
   RestorePreview,
   RestorePreviewResult,
   RestoreProblem,
+  RestoreSettledGroup,
   RestoreProblemCode,
   RestoreStatus,
   RestoreUndoResult,
@@ -533,6 +535,25 @@ function toRestoreProblem(problem: ImportProblem): RestoreProblem {
   };
 }
 
+/** How many names one settled group carries to the preview: enough to recognise what is meant, few enough to read. */
+const SETTLED_NAMES_SHOWN = 20;
+
+/** The rows the reader settled, one group per module and outcome, in the order the reader met them. */
+function settledGroups(settled: readonly SettledRow[]): RestoreSettledGroup[] {
+  const groups = new Map<string, RestoreSettledGroup>();
+  for (const { module, kept, name } of settled) {
+    const key = `${module ?? ""}|${String(kept)}`;
+    let group = groups.get(key);
+    if (group === undefined) {
+      group = { module, kept, count: 0, names: [] };
+      groups.set(key, group);
+    }
+    group.count += 1;
+    if (name !== null && group.names.length < SETTLED_NAMES_SHOWN) group.names.push(name);
+  }
+  return [...groups.values()];
+}
+
 /**
  * Maps one core `ImportSkipReason` onto the wire. The three annotated
  * assignments are the drift checks `toRestoreProblem`'s `code` line is: a skip
@@ -769,8 +790,10 @@ export async function previewRestore(
     };
   }
   const incoming = countProfileModules(parsed.data);
+  // A reference the reader settled is told as a group (`settledGroups`), with the
+  // user's own names in it, rather than as one line per record.
   const warnings: RestoreProblem[] = parsed.problems
-    .filter((problem) => problem.severity === "warning")
+    .filter((problem) => problem.severity === "warning" && problem.code !== "unknown-reference")
     .map(toRestoreProblem);
   const token = randomBytes(16).toString("hex");
 
@@ -855,6 +878,7 @@ export async function previewRestore(
     current,
     incoming,
     warnings,
+    settled: settledGroups(parsed.settled),
     corruptBlobs: archive.corruptBlobNames.size,
     // ADR-057 §6: the archive carrying N private notes is stated whenever it
     // does, and `willRestore` is the section's gate as it stands NOW — the
@@ -1012,15 +1036,14 @@ export async function applyRestore(
       privateSealed,
     },
     now,
+    // The kit's section (ADR-090), applied last inside the same transaction. A kit
+    // module's tables are deliberately NOT on `RESTORE_WIPE_TABLES` (section 6 of
+    // the ADR says why), so the replace leaves them standing and THIS is what
+    // puts them where the archive says they belong: every adopted module runs,
+    // and one the section does not name is handed `undefined` and resets its own
+    // archived state to empty. A module that refuses leaves the profile untouched.
+    () => deps.restoreModuleData(profileId, ready.data.modules),
   );
-
-  // The kit's section (ADR-090), applied immediately after the replace. A kit
-  // module's tables are deliberately NOT on `RESTORE_WIPE_TABLES` (section 6 of
-  // the ADR says why), so the replace above left them standing and THIS is what
-  // puts them where the archive says they belong: every adopted module runs,
-  // and one the section does not name is handed `undefined` and resets its own
-  // archived state to empty. All of it, or none of it, in one transaction.
-  deps.restoreModuleData(profileId, ready.data.modules);
 
   // Private attachment files the archive could not supply count beside the
   // content-addressed ones: both are attachment rows restored without their
@@ -1112,13 +1135,12 @@ export async function undoRestore(deps: RestoreDeps, profileId: string): Promise
       privateSealed: toUndo.privateSealed,
     },
     now,
+    // The kit's section is replayed on the same terms as every other member of
+    // the snapshot (ADR-090): the pre-operation payload goes in with the
+    // pre-operation rows, so undoing a restore - or a foreign import - puts the
+    // profile's modules back exactly where they were.
+    () => deps.restoreModuleData(profileId, toUndo.snapshot.data.modules),
   );
-
-  // The kit's section is replayed on the same terms as every other member of
-  // the snapshot (ADR-090): the pre-operation payload went in with the
-  // pre-operation rows, so undoing a restore - or a foreign import - puts the
-  // profile's modules back exactly where they were.
-  deps.restoreModuleData(profileId, toUndo.snapshot.data.modules);
 
   let blobsRemoved = 0;
   for (const sha256 of toUndo.addedBlobs) {

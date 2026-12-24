@@ -301,12 +301,14 @@ export interface ModuleBlobSource {
 export type ModuleImportProblemCode = "unknown-module" | "invalid-module-data";
 
 export class ModuleImportError extends Error {
-  readonly code: ModuleImportProblemCode;
-
-  constructor(code: ModuleImportProblemCode, message: string) {
+  constructor(
+    readonly code: ModuleImportProblemCode,
+    /** The module whose data it is about. */
+    readonly moduleId: string,
+    message: string,
+  ) {
     super(message);
     this.name = "ModuleImportError";
-    this.code = code;
   }
 }
 
@@ -837,6 +839,7 @@ export class ModuleHost implements ModuleHostSurface {
       if (!this.adoptedIds.has(moduleId)) {
         throw new ModuleImportError(
           "unknown-module",
+          moduleId,
           `This archive carries data for module "${moduleId}", which this build does not know. Update Nexus or import the archive with the build that wrote it.`,
         );
       }
@@ -846,6 +849,7 @@ export class ModuleHost implements ModuleHostSurface {
       if (importer === undefined) {
         throw new ModuleImportError(
           "unknown-module",
+          moduleId,
           `This archive carries data for module "${moduleId}", which this build cannot restore.`,
         );
       }
@@ -857,6 +861,7 @@ export class ModuleHost implements ModuleHostSurface {
         // leave the wire with a problem code and nothing to explain it.
         throw new ModuleImportError(
           "invalid-module-data",
+          moduleId,
           `This archive carries data for module "${moduleId}" that this build cannot read: ${
             error instanceof Error ? error.message : String(error)
           }`,

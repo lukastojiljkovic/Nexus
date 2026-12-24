@@ -71,9 +71,9 @@ import {
   type ArchiveHeader,
 } from "@nexus/core";
 import { deriveArchiveKey } from "@nexus/core/auth";
+import { MAX_RECORDING_BYTES } from "@nexus/db";
 
 import {
-  NOTE_ATTACHMENT_MAX_BYTES,
   PRIV_ATTACHMENT_MAX_BYTES,
   type ArchiveReadErrorCode,
 } from "../shared/ipc.js";
@@ -111,7 +111,8 @@ export interface ArchiveLimits {
    */
   maxEntries: number;
   /**
-   * Maximum uncompressed size of any single entry this reader opens. Bounds
+   * Maximum uncompressed size of any single text or `.ydoc` entry this reader
+   * opens; the two kinds of blob have their own bounds below. Bounds
    * a classic "zip bomb" entry — a tiny compressed size unpacking into
    * something enormous — from ever being read: checked against the entry's
    * declared `uncompressedSize` BEFORE a read stream is opened.
@@ -140,10 +141,12 @@ export interface ArchiveLimits {
 }
 
 /**
- * `maxBlobBytes` is `NOTE_ATTACHMENT_MAX_BYTES` (`shared/ipc.ts`) — the app's
- * own 50 MB attachment ceiling — because a blob bigger than that could never
+ * `maxBlobBytes` is `MAX_RECORDING_BYTES` (`@nexus/db`), the largest file any
+ * store of this app accepts, because a blob bigger than that could never
  * have come from this app's own export writer; anything larger is simply not
- * a legitimate attachment, whichever archive it arrived in.
+ * a legitimate attachment, whichever archive it arrived in. A test holds it to
+ * every store's own cap, so a store that accepts larger files cannot make an
+ * archive this reader refuses.
  * `maxPrivateBlobBytes` is `PRIV_ATTACHMENT_MAX_BYTES` (100 MB) by the same
  * argument applied to the private picker's own cap.
  */
@@ -152,7 +155,7 @@ export const DEFAULT_ARCHIVE_LIMITS: ArchiveLimits = {
   maxEntryBytes: 209_715_200,
   maxTotalBytes: 21_474_836_480,
   maxResidentBytes: 1_073_741_824,
-  maxBlobBytes: NOTE_ATTACHMENT_MAX_BYTES,
+  maxBlobBytes: MAX_RECORDING_BYTES,
   maxPrivateBlobBytes: PRIV_ATTACHMENT_MAX_BYTES,
 };
 
@@ -312,6 +315,53 @@ function classifyEntryName(name: string): EntryClass {
   return { kind: "skip" };
 }
 
+/**
+ * Counts the entries of one archive, one call an entry, and says what each is.
+ * Throws `ArchiveReadError` at the first that breaks a limit or repeats a name.
+ * One count for both ends: the reader runs it on what an entry declares, before
+ * it opens a stream, and the export on what it is about to write.
+ */
+export function createEntryMeter(limits: ArchiveLimits): (name: string, size: number) => EntryClass {
+  const seenNames = new Set<string>();
+  let entryCount = 0;
+  let totalBytes = 0;
+  let residentBytes = 0;
+  const atMost = (value: number, limit: number, what: string): void => {
+    if (value > limit) {
+      throw new ArchiveReadError("too-large", `${what} (${value}) exceeds the limit of ${limit}.`);
+    }
+  };
+  return (name, size) => {
+    entryCount += 1;
+    atMost(entryCount, limits.maxEntries, "The number of entries");
+
+    const entry = classifyEntryName(name);
+    // Not on the allowlist: a human-readable mirror, or anything a hostile
+    // file added. Never opened, so what it claims about itself costs nothing.
+    if (entry.kind === "skip") return entry;
+
+    if (seenNames.has(name)) {
+      throw new ArchiveReadError("damaged", `Archive contains more than one entry named "${name}".`);
+    }
+    seenNames.add(name);
+
+    const resident = entry.kind === "text" || entry.kind === "ydoc";
+    const entryLimit = resident
+      ? limits.maxEntryBytes
+      : entry.kind === "blob"
+        ? limits.maxBlobBytes
+        : limits.maxPrivateBlobBytes;
+    atMost(size, entryLimit, `The size of "${name}"`);
+    totalBytes += size;
+    atMost(totalBytes, limits.maxTotalBytes, "The size of the opened entries together");
+    if (resident) {
+      residentBytes += size;
+      atMost(residentBytes, limits.maxResidentBytes, "The size of the text and .ydoc entries together");
+    }
+    return entry;
+  };
+}
+
 /** Drains a `yauzl` entry stream into one buffer. Exported for `apkgReader.ts`, which reads whole entries on the same terms this module reads its text ones. */
 export async function collectStream(stream: Readable): Promise<Buffer> {
   const chunks: Buffer[] = [];
@@ -413,68 +463,13 @@ export async function openArchive(
     const corruptBlobNames = new Set<string>();
     const blobEntries = new Map<string, Entry>();
     const privateBlobEntries = new Map<string, Entry>();
-    const seenNames = new Set<string>();
-
-    let entryCount = 0;
-    let totalBytes = 0;
-    let residentBytes = 0;
+    const meter = createEntryMeter(limits);
 
     try {
       for await (const entry of zipFile.eachEntry()) {
-        entryCount += 1;
-        if (entryCount > limits.maxEntries) {
-          throw new ArchiveReadError("too-large", `Archive has more than ${limits.maxEntries} entries.`);
-        }
-
-        const classified = classifyEntryName(entry.fileName);
-        // Not on the allowlist: a human-readable mirror, or anything a
-        // hostile file added. Never opened — no stream, no size check, no
-        // memory cost — regardless of what the entry claims about itself.
+        // Before a stream is opened, on the size the entry declares.
+        const classified = meter(entry.fileName, entry.uncompressedSize);
         if (classified.kind === "skip") continue;
-
-        if (seenNames.has(entry.fileName)) {
-          throw new ArchiveReadError(
-            "damaged",
-            `Archive contains more than one entry named "${entry.fileName}".`,
-          );
-        }
-        seenNames.add(entry.fileName);
-
-        const size = entry.uncompressedSize;
-        if (size > limits.maxEntryBytes) {
-          throw new ArchiveReadError(
-            "too-large",
-            `Entry "${entry.fileName}" (${size} bytes) exceeds the ${limits.maxEntryBytes}-byte per-entry cap.`,
-          );
-        }
-        if (classified.kind === "blob" && size > limits.maxBlobBytes) {
-          throw new ArchiveReadError(
-            "too-large",
-            `Blob "${entry.fileName}" (${size} bytes) exceeds the ${limits.maxBlobBytes}-byte blob cap.`,
-          );
-        }
-        if (classified.kind === "private-blob" && size > limits.maxPrivateBlobBytes) {
-          throw new ArchiveReadError(
-            "too-large",
-            `Private blob "${entry.fileName}" (${size} bytes) exceeds the ${limits.maxPrivateBlobBytes}-byte cap.`,
-          );
-        }
-        totalBytes += size;
-        if (totalBytes > limits.maxTotalBytes) {
-          throw new ArchiveReadError(
-            "too-large",
-            `Archive's opened entries exceed the ${limits.maxTotalBytes}-byte total cap.`,
-          );
-        }
-        if (classified.kind === "text" || classified.kind === "ydoc") {
-          residentBytes += size;
-          if (residentBytes > limits.maxResidentBytes) {
-            throw new ArchiveReadError(
-              "too-large",
-              `Archive's text/.ydoc entries exceed the ${limits.maxResidentBytes}-byte resident cap.`,
-            );
-          }
-        }
 
         if (classified.kind === "text") {
           const stream = await zipFile.openReadStreamPromise(entry);

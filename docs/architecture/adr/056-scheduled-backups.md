@@ -59,6 +59,9 @@ right through a restore, which is exactly when backups matter most).
   matching OUR OWN `nexus-auto-<this-profile-slug>-*` pattern beyond
   `keep_last`. Never anything else — not manual exports, not other profiles'
   files, nothing unmatched.
+- **Missing files**: an archive written without some stored file is kept, but the
+  run is a failed one (`files-missing`) and nothing is deleted after it. An older
+  backup may be the only place where that file still is.
 - **Concurrency/failure**: one run at a time (a module-level in-flight guard);
   write to a `.partial` name and rename on success so a crash never leaves a
   plausible-looking truncated archive; any error lands in

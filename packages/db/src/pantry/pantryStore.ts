@@ -40,6 +40,14 @@ export const PANTRY_EXPORT_VERSION = 1;
  */
 export const MAX_PANTRY_EXPORT_ROWS = 10_000;
 
+/**
+ * The same bound for the log, which is no list a person keeps: every change of a
+ * quantity adds a row and nothing removes one, so years of use pass the number
+ * above. A profile whose own backup the reader refuses is worse than a longer
+ * transaction; at twenty changes a day this is more than twenty-five years.
+ */
+export const MAX_PANTRY_EXPORT_CHANGES = 200_000;
+
 /** One location: a named place the user keeps things, in the order they put them in. */
 export interface PantryLocation {
   id: string;
@@ -1324,7 +1332,7 @@ export function parsePantryExport(value: unknown): PantryExport {
   const items = readRows(value["items"], "items").map((row, index) =>
     readExportItem(row, index),
   );
-  const log = readRows(value["log"], "log").map((row, index) =>
+  const log = readRows(value["log"], "log", MAX_PANTRY_EXPORT_CHANGES).map((row, index) =>
     readExportLogEntry(row, index),
   );
 
@@ -1360,14 +1368,14 @@ export function parsePantryExport(value: unknown): PantryExport {
   return { version: PANTRY_EXPORT_VERSION, locations, items, log };
 }
 
-function readRows(value: unknown, field: string): unknown[] {
+function readRows(value: unknown, field: string, most = MAX_PANTRY_EXPORT_ROWS): unknown[] {
   if (!Array.isArray(value)) {
     throw new PantryValidationError(`A pantry export's "${field}" must be an array.`);
   }
-  if (value.length > MAX_PANTRY_EXPORT_ROWS) {
+  if (value.length > most) {
     throw new PantryValidationError(
       `A pantry export's "${field}" carries ${value.length} rows, past the ` +
-        `${MAX_PANTRY_EXPORT_ROWS} this build accepts.`,
+        `${most} this build accepts.`,
     );
   }
   return value;

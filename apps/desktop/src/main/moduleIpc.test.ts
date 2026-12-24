@@ -319,13 +319,14 @@ describe("ModuleHost's archive section", () => {
     // The code is what `restore.ts` turns into its `invalid-module-data` problem,
     // and the module's own sentence rides inside the message: "which module
     // refused, and why" is what a reader can act on.
-    expect(refused.code).toBe("invalid-module-data");
+    expect(refused).toMatchObject({ code: "invalid-module-data", moduleId: "sample" });
     expect(refused.message).toMatch(/module "sample"/);
     expect(refused.message).toMatch(/not a payload this module knows/);
     // A module id this build did not adopt keeps its own code.
-    expect(refusalOf(() => host.assertImportable([{ moduleId: "ghost", payload: null }])).code).toBe(
-      "unknown-module",
-    );
+    expect(refusalOf(() => host.assertImportable([{ moduleId: "ghost", payload: null }]))).toMatchObject({
+      code: "unknown-module",
+      moduleId: "ghost",
+    });
   });
 
   it("writes nothing when it refuses a section, previewed or applied", () => {

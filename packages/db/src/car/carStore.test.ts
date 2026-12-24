@@ -1202,6 +1202,40 @@ describe("CarStore.exportData / importData", () => {
     }
   });
 
+  it("carries a fault whose service entry was deleted without the link, and reads a value that has it", () => {
+    const source = store();
+    const car = source.createVehicle(PASAT, NOW);
+    const service = source.createService(car.id, { date: "2026-05-01", category: "oil", description: "Mali servis" }, NOW);
+    source.createFault(car.id, { date: "2026-03-01", symptom: "Škripi", status: "fixed", serviceId: service.id }, NOW);
+    source.softDeleteService(car.id, service.id, NOW);
+    const exported = source.exportData();
+    expect(exported.faults.map((fault) => fault.serviceId)).toEqual([null]);
+
+    // What 3.0.0 wrote for the same car: the link itself.
+    const written = { ...exported, faults: exported.faults.map((fault) => ({ ...fault, serviceId: service.id })) };
+    for (const value of [exported, written]) {
+      const target = otherStore();
+      target.importData(value);
+      const faults = target.listFaults(target.listVehicles()[0]?.id ?? "");
+      expect(faults.map((fault) => [fault.symptom, fault.serviceId])).toEqual([["Škripi", null]]);
+    }
+  });
+
+  it("takes back two readings of one day whichever was written first, and still refuses a real decrease", () => {
+    const source = store();
+    const car = source.createVehicle(PASAT, NOW);
+    for (const [date, reading] of [["2026-03-01", 100_050], ["2026-03-01", 100_000], ["2026-03-02", 100_050]] as const) {
+      source.addReading(car.id, { date, reading }, NOW);
+    }
+    const exported = source.exportData();
+    const target = otherStore();
+    target.importData(exported);
+    expect(target.exportData().readings).toHaveLength(3);
+
+    const readings = exported.readings.map((row) => (row.date === "2026-03-02" ? { ...row, reading: 100_049 } : row));
+    expect(() => target.importData({ ...exported, readings })).toThrow(/goes backwards/);
+  });
+
   it("validates the WHOLE value before writing any of it", () => {
     const source = store();
     seedEverything(source);
@@ -1209,12 +1243,17 @@ describe("CarStore.exportData / importData", () => {
     const kept = target.createVehicle(PASAT, NOW);
 
     // Six independent ways the value can be wrong: an unknown enum in a child
-    // table, a dangling service reference, a duplicate id, a reading that
+    // table, a link to another vehicle's service entry, a duplicate id, a reading that
     // decreases inside one segment, a row that is not an object, and a
     // cross-vehicle reference. Each must leave the target exactly as it was.
     const broken: readonly ((value: ReturnType<CarStore["exportData"]>) => unknown)[] = [
       (value) => ({ ...value, fuel: [{ ...value.fuel[0], fullTank: "yes" }] }),
-      (value) => ({ ...value, faults: [{ ...faultRow(), serviceId: "nema-me" }] }),
+      (value) => ({
+        ...value,
+        services: [{ ...value.services[0], vehicleId: value.vehicles[1]?.id }],
+        serviceAttachments: [],
+        faults: [{ ...faultRow(), vehicleId: value.vehicles[0]?.id, serviceId: value.services[0]?.id }],
+      }),
       (value) => ({ ...value, vehicles: [...value.vehicles, value.vehicles[0]] }),
       (value) => ({
         ...value,

@@ -227,11 +227,32 @@ export interface ImportManifest {
  * silence.
  *
  * The GRAMMAR is identical in both: one parser, one set of rules, two
- * strictness policies. Archive-level problems (bad manifest, bad checksums,
+ * strictness policies. The one per-row problem that refuses neither is a
+ * reference to a row the archive does not carry: see `SettledRow`.
+ * Archive-level problems (bad manifest, bad checksums,
  * unsupported version, a malformed NDJSON line) stay hard errors in both
  * modes — a corrupt container is not something to guess at.
  */
 export type ImportMode = "restore" | "import";
+
+/**
+ * One row a RESTORE settled because the row it points at is not in the archive.
+ *
+ * A checksum-clean archive with such a row is not a damaged one: Nexus itself
+ * wrote them, because deleting a parent used to leave its children live while
+ * the archive carries only what is live. Refusing the whole archive over it
+ * costs the user every other row they backed up, so the one row is settled and
+ * named here instead, for the preview to say which.
+ */
+export interface SettledRow {
+  /** The archive module the row belongs to, or null for a private-section row. */
+  module: ArchiveModuleId | null;
+  type: ArchiveRecordType;
+  /** True when the row is restored without the reference; false when it could not stand without it and is left out. */
+  kept: boolean;
+  /** What the user called the row (its title, name, question, payee), or null for a row that has no name of its own. */
+  name: string | null;
+}
 
 /** The `ImportProblemCode`s that cost a row its place in import mode (see `ImportDrop`). */
 export type ImportDropReason =
@@ -298,6 +319,8 @@ export interface ImportArchiveResult {
   privateNotes: ExportPrivateNotes | null;
   /** Every row import mode salvaged past, in discovery order. Always empty in restore mode. */
   dropped: readonly ImportDrop[];
+  /** Every row a restore settled because what it points at is not in the archive. Always empty in import mode, whose `dropped` says it instead. */
+  settled: readonly SettledRow[];
 }
 
 /**
@@ -2173,8 +2196,10 @@ function parseCard(raw: Record<string, unknown>, era: ArchiveEra): ExportCard {
   const id = idStr(raw.id, "id");
   const profileId = idStr(raw.profileId, "profileId");
   const deckId = idStr(raw.deckId, "deckId");
-  const front = nonEmptyStr(raw.front, "front");
-  const back = nonEmptyStr(raw.back, "back");
+  // Either side may be empty: a card imported from an Anki deck has no text on a
+  // side that was only a picture or a sound, and a reversed card has it in front.
+  const front = str(raw.front, "front");
+  const back = str(raw.back, "back");
   const sourceNoteId = nullableIdStr(raw.sourceNoteId, "sourceNoteId");
   const sourceBlockKey = nullableIdStr(raw.sourceBlockKey, "sourceBlockKey");
   // Both or neither. No SQL CHECK backs this — `CardStore` enforces it
@@ -2877,8 +2902,8 @@ function parseFinTransaction(raw: Record<string, unknown>): ExportFinTransaction
   const date = bareDate(raw.date, "date");
   const amount = minorUnits(raw.amount, "amount");
   if (amount === 0) throw new InvalidFieldError("amount");
-  const payee = nullableTrimmedStr(raw.payee, "payee", MAX_FIN_PAYEE_LENGTH);
-  const note = nullableTrimmedStr(raw.note, "note", MAX_FIN_NOTE_LENGTH);
+  const payee = cutText(raw.payee, "payee", MAX_FIN_PAYEE_LENGTH);
+  const note = cutText(raw.note, "note", MAX_FIN_NOTE_LENGTH);
   if (counterAccountId !== null) {
     if (counterAccountId === accountId) throw new InvalidFieldError("counterAccountId");
     if (categoryId !== null) throw new InvalidFieldError("categoryId");
@@ -2978,6 +3003,15 @@ function parseFinBudget(raw: Record<string, unknown>): ExportFinBudget {
 /** An optional free-text field the writing store keeps trimmed: null stays null, and a value carrying outer whitespace or exceeding the cap is refused rather than silently fixed (`trimmedNonEmptyStr`'s rule, made nullable). */
 function nullableTrimmedStr(value: unknown, field: string, maxLength: number): string | null {
   return value === null ? null : trimmedNonEmptyStr(value, field, maxLength);
+}
+
+/**
+ * `nullableTrimmedStr` for a field the bank statement import shortens to its
+ * cap: the cut can fall on a space, which earlier versions stored and exported.
+ * That one trailing space is trimmed here instead of refusing the archive.
+ */
+function cutText(value: unknown, field: string, maxLength: number): string | null {
+  return nullableTrimmedStr(typeof value === "string" ? value.trimEnd() : value, field, maxLength);
 }
 
 // --- HABIT (migration 055) ---------------------------------------------------
@@ -3861,6 +3895,8 @@ interface ParseContext {
   mode: ImportMode;
   problems: ImportProblem[];
   drops: ImportDrop[];
+  /** What restore mode settled, keyed by the entry so a row settled twice (repaired, then left out) counts once, as what finally happened to it. */
+  settled: Map<Located<unknown>, SettledRow>;
 }
 
 /** The severity a PER-ROW problem carries: an error that refuses the archive in restore mode, a warning that drops one row in import mode (ADR-043). */
@@ -4678,10 +4714,10 @@ function isValidYUpdate(bytes: Uint8Array): boolean {
 // --- Reference integrity & cycle detection -----------------------------------
 //
 // The archive's whole reference graph is declared ONCE, as the ordered table
-// `referenceRules` builds. Restore mode walks it a single time and reports each
-// dangling reference as an error; import mode walks it to a fixpoint, resolving
-// each dangling reference the way the table says (ADR-043 section 1) — two
-// strictness policies over one grammar, exactly as the row parsers are.
+// `referenceRules` builds, and both modes walk it to a fixpoint, resolving each
+// dangling reference the way the table says (ADR-043 section 1). A restore
+// keeps more: `onRestore` names what it does where leaving the row out would
+// lose something of the user's own.
 
 /**
  * What a dangling reference costs its row.
@@ -4697,8 +4733,11 @@ function isValidYUpdate(bytes: Uint8Array): boolean {
  * deck. Each is nullable in the interchange contract precisely because the row
  * is complete without it, and losing a whole note because a folder row was
  * damaged would be the opposite of salvage.
+ *
+ * A `detach` may answer null: the row turned out to have nothing left to stand
+ * on, and it goes after all.
  */
-type DanglingPolicy<T> = "drop" | { detach: (row: T) => T };
+type DanglingPolicy<T> = "drop" | { detach: (row: T) => T | null };
 
 /**
  * One reference in the archive's graph, erased to a uniform closure so the
@@ -4706,10 +4745,60 @@ type DanglingPolicy<T> = "drop" | { detach: (row: T) => T };
  * inside `referenceRule`, never in the table.
  */
 interface ReferenceRule {
-  /** Reports every dangling reference as an error, changing nothing (restore mode). */
-  report(problems: ImportProblem[]): void;
-  /** Drops or detaches every dangling reference, warning as it goes; returns true when it dropped at least one row (import mode). */
+  /** Drops or detaches every dangling reference, warning as it goes; returns true when it changed at least one row. */
   resolve(ctx: ParseContext): boolean;
+}
+
+/** What the user calls this row: the first of the fields that carry a name, a question or a payee. */
+function nameOfRow(row: unknown): string | null {
+  if (!isRecord(row)) return null;
+  for (const field of ["title", "name", "front", "payee", "fileName", "label", "scope", "date", "examDate"]) {
+    const value = row[field];
+    if (typeof value === "string" && value.trim() !== "") return value;
+  }
+  return null;
+}
+
+/** The module whose rows or note documents one entry of an archive holds, or null for the entries that belong to none. */
+export function archiveModuleOf(path: string): ArchiveModuleId | null {
+  if (path.startsWith("data/notes/") || path.startsWith("data/note-versions/")) return "notes";
+  return (MODULE_OF_DATA_FILE as Partial<Record<string, ArchiveModuleId | null>>)[path] ?? null;
+}
+
+/** What the user calls the record on one line (1-based) of a data file, or null when the line holds none with a name. */
+export function archiveRecordName(file: string, line: number): string | null {
+  try {
+    return nameOfRow(JSON.parse(file.split("\n")[line - 1] ?? ""));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Records one dangling reference. Import mode reports a dropped row, as it does
+ * for every other bad one. Restore mode warns — whatever the severity of its
+ * other row problems — and notes what became of the row (`SettledRow`).
+ */
+function danglingProblem(
+  ctx: ParseContext,
+  type: ArchiveRecordType,
+  entry: Located<unknown>,
+  detail: string,
+  kept: boolean,
+): void {
+  if (ctx.mode === "import") {
+    rowProblem(ctx, "unknown-reference", type, entry.path, entry.line, detail);
+    return;
+  }
+  ctx.problems.push(
+    problem("warning", "unknown-reference", { path: entry.path, line: entry.line, detail }),
+  );
+  ctx.settled.set(entry, {
+    module: MODULE_OF_DATA_FILE[entry.path],
+    type,
+    kept,
+    name: nameOfRow(entry.row),
+  });
 }
 
 function referenceRule<T>(spec: {
@@ -4727,6 +4816,13 @@ function referenceRule<T>(spec: {
    */
   resolver: () => (ref: string, row: T) => boolean;
   onDangling: DanglingPolicy<T>;
+  /**
+   * What a RESTORE does instead, where the two differ. An import adds somebody
+   * else's rows to a profile that loses nothing by leaving one out; a restore
+   * puts back the user's own, so it keeps every row that can stand alone.
+   * Absent means the same policy in both.
+   */
+  onRestore?: DanglingPolicy<T>;
 }): ReferenceRule {
   /** Every entry whose reference is present but unresolvable, with the id at fault. */
   function dangling(): { entry: Located<T>; ref: string }[] {
@@ -4741,29 +4837,22 @@ function referenceRule<T>(spec: {
   }
 
   return {
-    report(problems) {
-      for (const { entry, ref } of dangling()) {
-        problems.push(
-          problem("error", "unknown-reference", {
-            path: entry.path,
-            line: entry.line,
-            detail: `${spec.field}=${ref}`,
-          }),
-        );
-      }
-    },
     resolve(ctx) {
       const found = dangling();
       if (found.length === 0) return false;
-      const policy = spec.onDangling;
+      const policy = (ctx.mode === "restore" ? spec.onRestore : undefined) ?? spec.onDangling;
       const doomed = new Set<Located<T>>();
       for (const { entry, ref } of found) {
-        rowProblem(ctx, "unknown-reference", spec.type, entry.path, entry.line, `${spec.field}=${ref}`);
-        if (policy === "drop") doomed.add(entry);
-        else entry.row = policy.detach(entry.row);
+        const row = policy === "drop" ? null : policy.detach(entry.row);
+        danglingProblem(ctx, spec.type, entry, `${spec.field}=${ref}`, row !== null);
+        if (row === null) doomed.add(entry);
+        else entry.row = row;
       }
-      if (doomed.size === 0) return false;
-      spec.bucket.entries = spec.bucket.entries.filter((entry) => !doomed.has(entry));
+      if (doomed.size > 0) {
+        spec.bucket.entries = spec.bucket.entries.filter((entry) => !doomed.has(entry));
+      }
+      // A detach asks for another sweep too: it may have moved the row onto a
+      // second reference (`accountId`), and that one has to resolve as well.
       return true;
     },
   };
@@ -4775,9 +4864,9 @@ function referenceRule<T>(spec: {
  * back-edge to a node still "visiting" is a cycle, reported once (not once per
  * node on it); a dangling reference (already reported by the reference rules)
  * just ends the walk, since an absent id can never be part of a cycle.
- * Returns the id each cycle was closed at — restore mode only reports them,
- * import mode drops those rows, which is what breaks the cycle so the
- * reference pass can cascade normally.
+ * Returns the id each cycle was closed at — those rows are dropped, which is
+ * what breaks the cycle so the reference pass can cascade normally. In restore
+ * mode the drop is an error like any other bad row, so the archive is refused.
  */
 function findParentCycles<T>(
   bucket: Bucket<T>,
@@ -4810,25 +4899,14 @@ function findParentCycles<T>(
   return closedAt;
 }
 
-/** One self-referencing parent chain, erased the way `ReferenceRule` is, so the three chains read as one table. */
-interface CycleRule {
-  report(problems: ImportProblem[]): void;
-  resolve(ctx: ParseContext): boolean;
-}
-
+/** One self-referencing parent chain as a `ReferenceRule`, so the three chains read as one table. */
 function cycleRule<T>(spec: {
   bucket: Bucket<T>;
   type: ArchiveRecordType;
-  path: DataFilePath;
   id: (row: T) => string;
   parentId: (row: T) => string | null;
-}): CycleRule {
+}): ReferenceRule {
   return {
-    report(problems) {
-      for (const id of findParentCycles(spec.bucket, spec.id, spec.parentId)) {
-        problems.push(problem("error", "reference-cycle", { path: spec.path, detail: id }));
-      }
-    },
     resolve(ctx) {
       const closedAt = new Set(findParentCycles(spec.bucket, spec.id, spec.parentId));
       if (closedAt.size === 0) return false;
@@ -4856,12 +4934,12 @@ function captureClaimants(collections: Collections) {
 }
 
 /**
- * The archive's whole reference graph, in the order restore mode has always
- * reported it. Each rule's target set is read through a closure rather than
- * captured as a value, because import mode re-runs the table after every drop
- * and a captured set would go stale the moment a row disappeared.
+ * The archive's whole reference graph, in the order its problems are reported.
+ * Each rule's target set is read through a closure rather than captured as a
+ * value, because the table is re-run after every drop and a captured set would
+ * go stale the moment a row disappeared.
  */
-function referenceRules(collections: Collections): ReferenceRule[] {
+function referenceRules(collections: Collections, mode: ImportMode): ReferenceRule[] {
   const idsOf = <T extends { id: string }>(bucket: Bucket<T>): ReadonlySet<string> =>
     new Set(bucket.entries.map((entry) => entry.row.id));
   const taskIds = () => idsOf(collections.tasks);
@@ -4897,6 +4975,9 @@ function referenceRules(collections: Collections): ReferenceRule[] {
         return (ref) => ids.has(ref);
       },
       onDangling: "drop",
+      // Deleting a task leaves its subtasks live, and the list shows them at the
+      // top level from then on - which is where a restore puts them.
+      onRestore: { detach: (row) => ({ ...row, parentId: null }) },
     }),
     referenceRule({
       bucket: collections.tasks,
@@ -4925,6 +5006,7 @@ function referenceRules(collections: Collections): ReferenceRule[] {
         return (ref) => ids.has(ref);
       },
       onDangling: "drop",
+      onRestore: { detach: (row) => ({ ...row, parentId: null }) },
     }),
     referenceRule({
       bucket: collections.taskSections,
@@ -5090,6 +5172,10 @@ function referenceRules(collections: Collections): ReferenceRule[] {
       // one, and `syncFromNote` would then generate a second card for the
       // block the next time that note was opened.
       onDangling: "drop",
+      // Neither reason holds for a restore: it replaces the profile, so a note
+      // the archive does not carry is not there to be opened, and the card holds
+      // everything the user has learnt on it.
+      onRestore: { detach: (row) => ({ ...row, sourceNoteId: null, sourceBlockKey: null }) },
     }),
     referenceRule({
       bucket: collections.reviewLog,
@@ -5178,6 +5264,9 @@ function referenceRules(collections: Collections): ReferenceRule[] {
         return (ref) => ids.has(ref);
       },
       onDangling: "drop",
+      // The statistics count the time of a deleted subject's sessions, so a
+      // restore that left them out would shorten the user's own totals.
+      onRestore: { detach: (row) => ({ ...row, subjectId: null }) },
     }),
     referenceRule({
       bucket: collections.renewals,
@@ -5243,6 +5332,7 @@ function referenceRules(collections: Collections): ReferenceRule[] {
         return (ref) => ids.has(ref);
       },
       onDangling: "drop",
+      onRestore: { detach: (row) => ({ ...row, parentId: null }) },
     }),
     // ADR-036: the quick-capture folder is a per-profile SINGLETON, an
     // invariant no single row can break and therefore no per-row parser can
@@ -5253,17 +5343,6 @@ function referenceRules(collections: Collections): ReferenceRule[] {
     // a flag, the folder is data, and losing a folder over a flag would be
     // the opposite of salvage.
     {
-      report(problems) {
-        for (const entry of captureClaimants(collections).slice(1)) {
-          problems.push(
-            problem("error", "invalid-record", {
-              path: entry.path,
-              line: entry.line,
-              detail: "isCaptureDefault",
-            }),
-          );
-        }
-      },
       resolve(ctx) {
         for (const entry of captureClaimants(collections).slice(1)) {
           rowProblem(ctx, "invalid-record", "note-folder", entry.path, entry.line, "isCaptureDefault");
@@ -5375,6 +5454,24 @@ function referenceRules(collections: Collections): ReferenceRule[] {
         return (ref) => ids.has(ref);
       },
       onDangling: "drop",
+      // Half a transfer still counts in the balance of the account that is left,
+      // so a restore turns the row round onto that account. `amount` is signed
+      // from `accountId`'s side, and a transfer's other side receives its
+      // negative (`FinAccountStore`), so the balance comes out the same.
+      onRestore: {
+        detach: (row) =>
+          row.counterAccountId === null
+            ? null
+            : {
+                ...row,
+                accountId: row.counterAccountId,
+                counterAccountId: null,
+                amount: -row.amount,
+                // It names a line of the missing account's statement, and the
+                // account that is left may hold one with the same key.
+                importKey: null,
+              },
+      },
     }),
     // A transfer's OTHER side, and the one FIN reference a plain id set cannot
     // express: the counter account must exist AND share the first account's
@@ -5382,6 +5479,9 @@ function referenceRules(collections: Collections): ReferenceRule[] {
     // no exchange rate anywhere in this app, so a transfer between two
     // currencies is a row no build of Nexus could have written; the store
     // refuses it outright, and an archive carrying one is damaged or foreign.
+    // Unless it is the user's own: the currency of an account can be changed
+    // after the transfer, and both balances go on counting it. A restore puts
+    // back what was there, so it asks only whether the account exists.
     //
     // DROPPED rather than detached, unlike every other nullable reference here,
     // and this is the sharp end of "a transfer is ONE row": detaching would
@@ -5398,10 +5498,13 @@ function referenceRules(collections: Collections): ReferenceRule[] {
         const currencyOf = finAccountCurrencies();
         return (ref, row) => {
           const counter = currencyOf.get(ref);
-          return counter !== undefined && counter === currencyOf.get(row.accountId);
+          return counter !== undefined && (mode === "restore" || counter === currencyOf.get(row.accountId));
         };
       },
       onDangling: "drop",
+      // The user's own ledger is the other case: the money did leave
+      // `accountId`, and dropping the row would change that account's balance.
+      onRestore: { detach: (row) => ({ ...row, counterAccountId: null }) },
     }),
     // What the money was FOR — optional by construction, and uncategorized is a
     // first-class state rather than a damaged one. So it DETACHES like a note's
@@ -5618,13 +5721,6 @@ function openFitWorkouts(collections: Collections) {
  */
 function openWorkoutRule(collections: Collections): ReferenceRule {
   return {
-    report(problems) {
-      for (const entry of openFitWorkouts(collections).slice(1)) {
-        problems.push(
-          problem("error", "invalid-record", { path: entry.path, line: entry.line, detail: "endedAt" }),
-        );
-      }
-    },
     resolve(ctx) {
       const extra = openFitWorkouts(collections).slice(1);
       if (extra.length === 0) return false;
@@ -5640,27 +5736,24 @@ function openWorkoutRule(collections: Collections): ReferenceRule {
   };
 }
 
-/** The three self-referencing parent chains, in the order restore mode has always reported them. */
-function cycleRules(collections: Collections): CycleRule[] {
+/** The three self-referencing parent chains and the dependency graph. */
+function cycleRules(collections: Collections): ReferenceRule[] {
   return [
     cycleRule({
       bucket: collections.tasks,
       type: "task",
-      path: "data/tasks.ndjson",
       id: (row) => row.id,
       parentId: (row) => row.parentId,
     }),
     cycleRule({
       bucket: collections.taskLists,
       type: "task-list",
-      path: "data/tasks.ndjson",
       id: (row) => row.id,
       parentId: (row) => row.parentId,
     }),
     cycleRule({
       bucket: collections.noteFolders,
       type: "note-folder",
-      path: "data/notes.ndjson",
       id: (row) => row.id,
       parentId: (row) => row.parentId,
     }),
@@ -5669,9 +5762,6 @@ function cycleRules(collections: Collections): CycleRule[] {
     // smallest cut is the EDGE that closed the loop — dropping that one row
     // breaks the cycle and the fixpoint re-runs until none remain.
     {
-      report(problems) {
-        checkDependencyCycle(collections.taskDependencies, problems);
-      },
       resolve(ctx) {
         const edge = findDependencyCycleEdge(collections.taskDependencies);
         if (edge === null) return false;
@@ -5693,16 +5783,17 @@ function cycleRules(collections: Collections): CycleRule[] {
 }
 
 /**
- * Import mode's reference pass: drop, detach and break cycles until nothing
- * changes. A fixpoint rather than a single sweep because every drop can strand
- * a row that resolved a moment ago — a dropped subject takes its decks, which
- * take their cards, which take their review log — and a cycle broken here can
- * strand rows the reference rules must then see. Termination is structural:
- * every iteration that returns true has removed at least one row from a finite
- * set, and rows are never added.
+ * The reference pass: drop, detach and break cycles until nothing changes. A
+ * fixpoint rather than a single sweep because every drop can strand a row that
+ * resolved a moment ago — a dropped subject takes its decks, which take their
+ * cards, which take their review log — and a cycle broken here can strand rows
+ * the reference rules must then see. Termination is structural:
+ * every iteration that returns true has removed a row or cleared a reference,
+ * both come from a finite set, and neither is ever added.
  */
-function resolveReferencesForImport(collections: Collections, ctx: ParseContext): void {
-  const references = referenceRules(collections);
+function resolveReferences(collections: Collections, ctx: ParseContext): void {
+  if (ctx.mode === "restore") addMissingSubjects(collections, ctx);
+  const references = referenceRules(collections, ctx.mode);
   const cycles = cycleRules(collections);
   let changed = true;
   while (changed) {
@@ -5713,13 +5804,75 @@ function resolveReferencesForImport(collections: Collections, ctx: ParseContext)
 }
 
 /**
- * Detects a cycle among the archive's task dependencies (ADR-037) — the store's
- * own acyclicity invariant, restated over parsed rows because an archive is the
+ * What a restore does for the decks and the exams whose subject is missing. Both
+ * outlive a deleted subject in plain sight - the cards stay in the daily review,
+ * the exam in the calendar - and neither can be stored without one. So the
+ * subject comes back, archived, under the id they name. All the archive still
+ * tells of it is what hung off it: it is called after its first deck, or else
+ * after its first exam.
+ */
+function addMissingSubjects({ subjects, decks, exams }: Collections, ctx: ParseContext): void {
+  const known = new Set(subjects.entries.map((entry) => entry.row.id));
+  const orphans = [
+    ...decks.entries.map((entry) => ({ type: "deck" as const, entry })),
+    ...exams.entries.map((entry) => ({ type: "exam" as const, entry })),
+  ].filter(({ entry }) => !known.has(entry.row.subjectId));
+  for (const { type, entry } of orphans) {
+    const { subjectId: id, profileId, createdAt, updatedAt } = entry.row;
+    danglingProblem(ctx, type, entry, `subjectId=${id}`, true);
+    if (known.has(id)) continue;
+    known.add(id);
+    const name = nameOfRow(entry.row) ?? id;
+    const row: ExportSubject = {
+      id, profileId, name, color: "jade", semester: null, archived: true, createdAt, updatedAt,
+    };
+    subjects.entries.push(locate(row, entry.path, entry.line));
+  }
+}
+
+/**
+ * `data` as an archive may carry it: every reference in it resolves inside it.
+ *
+ * The stores soft-delete one row at a time, so a live row can outlive the row it
+ * points at, and gathering the live rows of a profile alone gathers such rows
+ * too. They are settled by the table a restore settles them by, which is what
+ * keeps the writer unable to produce what the reader has to repair - and keeps
+ * an undo snapshot, which no reader ever sees, inside its foreign keys.
+ */
+export function settleProfileReferences(data: ProfileData): ProfileData {
+  const collections = newCollections();
+  const rows = data as unknown as Record<string, readonly unknown[] | undefined>;
+  const buckets = Object.entries(collections) as [string, Bucket<unknown>][];
+  for (const [name, bucket] of buckets) {
+    bucket.entries = (rows[name] ?? []).map((row) => locate(row, "data/tasks.ndjson", 0));
+  }
+  const settled: ParseContext["settled"] = new Map();
+  resolveReferences(collections, { mode: "restore", problems: [], drops: [], settled });
+  if (settled.size === 0) return data;
+  // A task whose list is gone goes to the Inbox. The reader says that with a
+  // null, which a restore reads as the target's Inbox; an archive has to name it.
+  const inbox = data.taskLists.find((list) => list.isInbox);
+  if (inbox !== undefined) {
+    for (const entry of collections.tasks.entries) {
+      if (entry.row.listId === null) entry.row = { ...entry.row, listId: inbox.id };
+    }
+  }
+  return {
+    ...data,
+    ...Object.fromEntries(
+      buckets.filter(([name]) => rows[name] !== undefined).map(([name, bucket]) => [name, rowsOf(bucket)]),
+    ),
+  };
+}
+
+/**
+ * The edge that closes a loop among the archive's task dependencies (ADR-037),
+ * or null — the store's own acyclicity invariant, restated over parsed rows because an archive is the
  * one way an edge can reach `task_dependencies` without passing through
  * `TaskDependencyStore.addDependency`, and no SQL `CHECK` can walk a graph.
  *
  * A three-colour DFS over the directed blocker → blocked graph, like
- * `checkParentCycle` above, with one difference the shape forces: a task may
+ * `findParentCycles` above, with one difference the shape forces: a task may
  * block many tasks, so the walk branches, and the thing worth naming is the EDGE
  * that closed the loop rather than the node it landed on — a node sits on the
  * cycle by accident of traversal order, while the edge is a line in a file the
@@ -5727,22 +5880,6 @@ function resolveReferencesForImport(collections: Collections, ctx: ParseContext)
  * either end that no task carries is `unknown-reference`'s business and is left
  * in the graph here (an absent task simply has no outgoing edges).
  */
-function checkDependencyCycle(
-  bucket: Bucket<ExportTaskDependency>,
-  problems: ImportProblem[],
-): void {
-  const found = findDependencyCycleEdge(bucket);
-  if (found === null) return;
-  problems.push(
-    problem("error", "reference-cycle", {
-      path: found.path,
-      line: found.line,
-      detail: `blockerId=${found.row.blockerId},blockedId=${found.row.blockedId}`,
-    }),
-  );
-}
-
-/** The edge that closes a dependency loop, or null — the DFS `checkDependencyCycle` reports through, shared with import mode's edge-dropping resolver. */
 function findDependencyCycleEdge(
   bucket: Bucket<ExportTaskDependency>,
 ): Located<ExportTaskDependency> | null {
@@ -5792,12 +5929,13 @@ export function parseImportArchive(input: ImportArchiveInput): ImportArchiveResu
   const drops: ImportDrop[] = [];
   // Absent means restore: the mode this reader was written against, and the one
   // every pre-ADR-043 caller silently relies on.
-  const ctx: ParseContext = { mode: input.mode ?? "restore", problems, drops };
+  const settled: ParseContext["settled"] = new Map();
+  const ctx: ParseContext = { mode: input.mode ?? "restore", problems, drops, settled };
 
   const manifestText = input.files.get("manifest.json");
   if (manifestText === undefined) {
     problems.push(problem("error", "missing-manifest", { path: "manifest.json" }));
-    return { problems, manifest: null, data: null, privateNotes: null, dropped: drops };
+    return { problems, manifest: null, data: null, privateNotes: null, dropped: drops, settled: [] };
   }
 
   const manifestOutcome = parseManifest(manifestText);
@@ -5811,7 +5949,7 @@ export function parseImportArchive(input: ImportArchiveInput): ImportArchiveResu
           : { path: "manifest.json" },
       ),
     );
-    return { problems, manifest: null, data: null, privateNotes: null, dropped: drops };
+    return { problems, manifest: null, data: null, privateNotes: null, dropped: drops, settled: [] };
   }
   const { manifest, checksums } = manifestOutcome;
 
@@ -5819,7 +5957,7 @@ export function parseImportArchive(input: ImportArchiveInput): ImportArchiveResu
     problems.push(
       problem("error", "unsupported-schema-version", { path: "manifest.json", detail: manifest.schemaVersion }),
     );
-    return { problems, manifest, data: null, privateNotes: null, dropped: drops };
+    return { problems, manifest, data: null, privateNotes: null, dropped: drops, settled: [] };
   }
 
   // --- Checksums (rule 4). Iterating the UNION of the files this build knows
@@ -6032,17 +6170,14 @@ export function parseImportArchive(input: ImportArchiveInput): ImportArchiveResu
   }
 
   // --- Reference integrity and cycles ------------------------------------------
-  // One table (`referenceRules` / `cycleRules`), two policies: restore reports
-  // and refuses, import resolves and salvages.
-  if (ctx.mode === "import") {
-    resolveReferencesForImport(collections, ctx);
-  } else {
-    for (const rule of referenceRules(collections)) rule.report(problems);
-    for (const rule of cycleRules(collections)) rule.report(problems);
-  }
+  // One table (`referenceRules` / `cycleRules`) settles both modes. A dangling
+  // reference never refuses an archive; a cycle, a second capture folder and a
+  // second open workout still refuse a restore (`rowProblem`), because no store
+  // ever leaves one behind.
+  resolveReferences(collections, ctx);
 
-  // Built only now, from the rows that survived: import mode's reference pass
-  // can drop a note or a version after its state was read.
+  // Built only now, from the rows that survived: the reference pass can drop a
+  // note or a version after its state was read.
   const notes: ExportNote[] = collections.notes.entries.map((entry) => ({
     ...entry.row,
     snapshot: noteSnapshots.get(entry.row.id) ?? null,
@@ -6183,5 +6318,5 @@ export function parseImportArchive(input: ImportArchiveInput): ImportArchiveResu
         versions: rowsOf(collections.privateNoteVersions),
       };
 
-  return { problems, manifest, data, privateNotes, dropped: drops };
+  return { problems, manifest, data, privateNotes, dropped: drops, settled: [...settled.values()] };
 }

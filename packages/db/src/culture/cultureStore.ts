@@ -2080,14 +2080,16 @@ export class CultureStore {
     const carriedVenue = (venueId: string | null): string | null =>
       venueId !== null && carriedVenueIds.has(venueId) ? venueId : null;
 
+    const visits = (this.selectVisits.all(this.profileId) as VisitRow[]).map(toVisit);
+    const carriedVisitIds = new Set(visits.map((visit) => visit.id));
+
     return {
       version: CULTURE_EXPORT_VERSION,
       // The places first, because every `venueId` below names one: a section a
       // reader walks in order should be able to resolve a link it has already
       // met, which is the rule this store's own `parseCultureExport` enforces.
       venues,
-      visits: (this.selectVisits.all(this.profileId) as VisitRow[]).map((row) => {
-        const visit = toVisit(row);
+      visits: visits.map((visit) => {
         return {
           id: visit.id,
           kind: visit.kind,
@@ -2119,7 +2121,8 @@ export class CultureStore {
           startTime: plan.startTime,
           link: plan.link,
           notes: plan.notes,
-          visitId: plan.visitId,
+          // The visit a plan became can be deleted after it: `carriedVenue`'s rule.
+          visitId: plan.visitId !== null && carriedVisitIds.has(plan.visitId) ? plan.visitId : null,
           createdAt: plan.createdAt,
           updatedAt: plan.updatedAt,
         };
@@ -3179,14 +3182,11 @@ function parseExportPlan(
     link: asNullableString(row["link"], `${where}.link`),
     notes: asString(row["notes"], `${where}.notes`),
   });
-  const visitId = asNullableString(row["visitId"], `${where}.visitId`);
-  // A plan carries the answer to its own question, so the visit it names has to
-  // be in the same value - the same reference rule the entries' `trackId` keeps.
-  if (visitId !== null && !visitIds.has(visitId)) {
-    throw new CultureValidationError(
-      `${where}.visitId names the visit "${visitId}", which this value does not carry.`,
-    );
-  }
+  // A plan carries the answer to its own question. A visit this value does not
+  // carry is read as none, on `linkedVenue`'s terms: 3.0.0 exported such a link
+  // whenever the visit had been deleted after the plan was answered.
+  const named = asNullableString(row["visitId"], `${where}.visitId`);
+  const visitId = named !== null && visitIds.has(named) ? named : null;
   return {
     id: asId(row["id"], `${where}.id`),
     ...resolved,

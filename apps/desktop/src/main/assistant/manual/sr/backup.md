@@ -17,7 +17,7 @@ Automatska rezervna kopija:
 
 1. Klikni „Izaberi fasciklu…“ i postavi „Lozinku arhive“ („Postavi lozinku“).
 2. Uključi „Uključi automatsku rezervnu kopiju“ i izaberi „Učestalost“ („Dnevno“ ili „Nedeljno“) i koliko kopija se čuva.
-3. „Napravi odmah“ pravi kopiju odmah; ispod stoji „Poslednja:“ sa ishodom.
+3. „Napravi odmah“ pravi kopiju odmah; ispod stoji „Poslednja:“ sa ishodom. Ako nekih priloga nema na ovom uređaju, tu to i piše: kopija je sačuvana bez njih, a nijedna starija nije obrisana.
 
 Ograničenja: lozinka arhive se ne čuva nigde — ako je izgubiš, arhiva se više ne može otvoriti. Automatska kopija je uvek šifrovana i nikada ne nosi privatne beleške; ručni izvoz ih nosi samo dok je sekcija otključana i samo uz lozinku, a ako sekcija nije otključana, stoji da nisu izvezene. Propušten termin se nadoknađuje pri prvom sledećem otključavanju.
 

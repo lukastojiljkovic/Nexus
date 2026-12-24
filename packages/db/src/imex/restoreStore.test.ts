@@ -1501,6 +1501,73 @@ describe("RestoreStore", () => {
     }
   });
 
+  // What a foreign key does to a row whose parent goes first is not always
+  // harmless: `SET NULL` is an UPDATE, and an UPDATE can be refused.
+  it("T2b: empties every child before the row it hangs off, so no foreign key ever acts", () => {
+    const place = new Map<string, number>(RESTORE_WIPE_TABLES.map((table, index) => [table, index]));
+    const parentFirst: string[] = [];
+    for (const [child, childPlace] of place) {
+      const keys = db.raw.prepare('SELECT "table" AS parent, "from" AS key FROM pragma_foreign_key_list(?)').all(child) as {
+        parent: string;
+        key: string;
+      }[];
+      for (const { parent, key } of keys) {
+        const parentPlace = place.get(parent);
+        if (parentPlace !== undefined && parentPlace < childPlace) parentFirst.push(`${parent} before ${child}.${key}`);
+      }
+    }
+    expect(parentFirst).toEqual([]);
+  });
+
+  it("T2c: replaces a profile whose study plan has a day with several topics", () => {
+    const profileB = createProfile(db, "B");
+    const subject = new SubjectStore(db.raw, profileB).create({ name: "Analiza" });
+    const exam = new ExamStore(db.raw, profileB).create({ subjectId: subject.id, examType: "pismeni", examDate: "2026-02-20" });
+    const topics = new TopicStore(db.raw, profileB);
+    for (const name of ["Granične vrednosti", "Izvodi", "Integrali"]) topics.create({ examId: exam.id, name }, NOW);
+    new PlanStore(db.raw, profileB).createPlan(
+      { examId: exam.id, dailyMinutes: 180, startDate: "2026-02-01", examWeekBoost: false },
+      NOW,
+      "2026-02-01",
+    );
+    const { n } = db.raw
+      .prepare("SELECT count(*) AS n FROM (SELECT 1 FROM study_blocks GROUP BY plan_id, block_date, kind HAVING count(*) > 1)")
+      .get() as { n: number };
+    expect(n).toBeGreaterThan(0);
+
+    new RestoreStore(db.raw, profileB).replaceProfileData(
+      {
+        profileName: "T2c", profilePicture: null, settings: emptySettings(),
+        data: { ...emptyProfileData(), notes: [makeNote({ id: uuidv7() })] },
+        derived: new Map(),
+      },
+      NOW,
+    );
+    for (const table of ["study_blocks", "exam_topics", "study_plans", "exams", "subjects"]) {
+      expect(db.raw.prepare(`SELECT count(*) AS n FROM ${table}`).get(), table).toEqual({ n: 0 });
+    }
+    expect(new NoteStore(db.raw, profileB).list()).toHaveLength(1);
+  });
+
+  it("T2d: replaces nothing when what runs last in the transaction refuses", () => {
+    const profileB = createProfile(db, "B");
+    seedFixture(db, profileB, "Old");
+    const before = new TaskStore(db.raw, profileB).listActive();
+    expect(before.length).toBeGreaterThan(0);
+
+    expect(() =>
+      new RestoreStore(db.raw, profileB).replaceProfileData(
+        { profileName: "B replaced", profilePicture: null, settings: emptySettings(), data: freshArchiveData(), derived: new Map() },
+        NOW,
+        () => {
+          throw new Error("refused");
+        },
+      ),
+    ).toThrow("refused");
+    expect(new TaskStore(db.raw, profileB).listActive()).toEqual(before);
+    expect(new ProfileStore(db.raw).get(profileB)?.name).toBe("B");
+  });
+
   it("T3: RESTORE_WIPE_TABLES accounts for every table except the documented exemptions", () => {
     const tables = (
       db.raw

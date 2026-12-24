@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
+import fs from "node:fs";
+import { mkdtemp, readdir, readFile, rm, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,6 +24,7 @@ import {
 } from "@nexus/core";
 import { deriveArchiveKey, generateSalt } from "@nexus/core/auth";
 import {
+  BackupSettingsStore,
   CalendarSettingsStore,
   CardStore,
   DashboardSetStore,
@@ -96,7 +98,13 @@ import type {
   TaskTag,
 } from "@nexus/db";
 
+const { showSaveDialog } = vi.hoisted(() => ({ showSaveDialog: vi.fn() }));
+vi.mock("electron", () => ({ app: { getVersion: () => "0.1.0-test" }, dialog: { showSaveDialog } }));
+
 import * as apkgReaderModule from "./apkgReader.js";
+import { ArchiveUnreadableError, assertArchiveReadable } from "./archiveCheck.js";
+import { runBackupNow, type BackupRunnerDeps } from "./backup.js";
+import { handleExport, type ImexExportDeps } from "./imex.js";
 import { shellStrings } from "./shellStrings.js";
 import * as archiveReaderModule from "./archiveReader.js";
 import * as csvReaderModule from "./csvReader.js";
@@ -389,6 +397,7 @@ function makeTestDeps(
         if (!modules.knownIds.has(moduleId)) {
           throw new ModuleImportError(
             "unknown-module",
+            moduleId,
             `This archive carries data for module "${moduleId}", which this build does not know.`,
           );
         }
@@ -401,6 +410,7 @@ function makeTestDeps(
         } catch (error) {
           throw new ModuleImportError(
             "invalid-module-data",
+            moduleId,
             `This archive carries data for module "${moduleId}" that this build cannot read: ${
               error instanceof Error ? error.message : String(error)
             }`,
@@ -1857,6 +1867,490 @@ describe("restore", () => {
         name: "Target",
         pictureHash: null,
       });
+    });
+  });
+
+  describe("a profile in which rows were deleted", () => {
+    const deletedAt = "2026-02-01T00:00:00.000Z";
+
+    /** `deps` with one instance of each store, so its statements are prepared once and not once per deleted row. */
+    function withStandingStores(deps: ImportDeps): ImportDeps {
+      const standing = new Map<string, unknown>();
+      const members = Object.entries(deps as unknown as Record<string, (profileId: string) => unknown>);
+      return Object.fromEntries(
+        members.map(([name, member]) => {
+          if (!name.endsWith("Store")) return [name, member];
+          return [
+            name,
+            (profileId: string) => {
+              const key = `${name} ${profileId}`;
+              if (!standing.has(key)) standing.set(key, member(profileId));
+              return standing.get(key);
+            },
+          ];
+        }),
+      ) as unknown as ImportDeps;
+    }
+
+    /** `seedProfile` leaves out what no other test here needs: the rows that hang off its rows. */
+    function seedChildren(handle: NexusDatabase, profileId: string, ids: SeededFixture["ids"]): void {
+      const t0 = "2026-01-01T00:00:00.000Z";
+      new TaskStore(handle.raw, profileId).create({ title: "Podzadatak", parentId: ids.task.id });
+      new NoteOrgStore(handle.raw, profileId).createFolder({ parentId: ids.folder.id, name: "Unutra", color: null }, t0);
+      new CardStore(handle.raw, profileId).syncFromNote(
+        ids.note.id,
+        ids.deck.id,
+        [{ key: "k1", front: "Iz beleške", back: "Da", kind: "basic", clozeText: null, clozeOrdinal: null }],
+        t0,
+      );
+      new TopicStore(handle.raw, profileId).create({ examId: ids.exam.id, name: "Tema", deckId: ids.deck.id }, t0);
+      new PlanStore(handle.raw, profileId).createPlan(
+        { examId: ids.exam.id, dailyMinutes: 60, startDate: "2029-12-20", examWeekBoost: false },
+        t0,
+        "2029-12-01",
+      );
+      new FocusStore(handle.raw, profileId).create(
+        {
+          startedAt: "2026-01-02T10:00:00.000Z",
+          endedAt: "2026-01-02T10:25:00.000Z",
+          subjectId: ids.subject.id,
+          taskId: ids.task.id,
+        },
+        t0,
+      );
+      const documents = new DocumentStore(handle.raw, profileId);
+      const passport = documents.create({ docType: "pasos", label: "Pasoš", expiryDate: "2030-01-01" });
+      documents.renew(passport.id, "2040-01-01");
+    }
+
+    /** What a profile holds, with no meaning given to the order rows of equal rank come back in. */
+    function contentOf(data: ProfileData): Record<string, string[]> {
+      return Object.fromEntries(
+        Object.entries(data).map(([name, rows]) => [
+          name,
+          (rows as readonly unknown[]).map((row) => JSON.stringify(row)).sort(),
+        ]),
+      );
+    }
+
+    it("backs up, restores and undoes the restore whichever row was deleted", async () => {
+      const profile = createProfile(dbA, "A");
+      const fixture = seedProfile(dbA, profile, "A");
+      seedChildren(dbA, profile, fixture.ids);
+      const filePath = fixturePath("deleted-row.nexus.zip");
+      const deps = withStandingStores(makeTestDeps(dbA, filePath).deps);
+
+      const tables = dbA.raw
+        .prepare(
+          `SELECT t.name AS name FROM sqlite_master t JOIN pragma_table_info(t.name) c
+           WHERE t.type = 'table' AND c.name = 'deleted_at' ORDER BY t.name`,
+        )
+        .all() as { name: string }[];
+      const covered: string[] = [];
+      for (const { name: table } of tables) {
+        // The Inbox is the one row of all these that cannot be deleted.
+        const deletable = table === "task_lists" ? "is_inbox = 0" : "1";
+        const rows = dbA.raw
+          .prepare(`SELECT rowid AS id FROM "${table}" WHERE deleted_at IS NULL AND ${deletable}`)
+          .all() as { id: number }[];
+        if (rows.length > 0) covered.push(table);
+        for (const { id } of rows) {
+          const where = `with row ${String(id)} of ${table} deleted`;
+          dbA.raw.exec("SAVEPOINT one_deletion");
+          dbA.raw.prepare(`UPDATE "${table}" SET deleted_at = ? WHERE rowid = ?`).run(deletedAt, id);
+
+          const data = gatherProfileData(deps, profile);
+          const archive = buildArchiveFor({ ...fixture, data }, profile, "A");
+          await writeFile(filePath, await buildArchiveZip(archive, fixture.blobBytes));
+          await pickRestoreFile(deps);
+          const preview = await previewRestore(deps, profile, null);
+          expect(preview, where).toMatchObject({ status: "ready", preview: { warnings: [], settled: [] } });
+          if (preview.status !== "ready") unreachable();
+
+          await applyRestore(deps, profile, preview.preview.token);
+          expect(contentOf(gatherProfileData(deps, profile)), where).toEqual(contentOf(data));
+          await undoRestore(deps, profile);
+          expect(contentOf(gatherProfileData(deps, profile)), where).toEqual(contentOf(data));
+
+          dbA.raw.exec("ROLLBACK TO one_deletion");
+          dbA.raw.exec("RELEASE one_deletion");
+        }
+      }
+      // The rest of the tables with a `deleted_at` belong to kit modules, whose
+      // section this suite only carries.
+      expect(covered).toEqual([
+        "canvas_boards", "cards", "circuit_parts", "circuit_wires", "circuits", "decks", "events",
+        "exam_topics", "exams", "fin_accounts", "fin_recurring", "fin_transactions", "fit_exercises",
+        "fit_foods", "fit_meal_items", "fit_routines", "fit_workouts", "focus_sessions", "habits",
+        "notes", "people", "study_plans", "subjects", "task_lists", "tasks", "tracked_documents",
+      ]);
+    }, 300_000);
+
+    it("brings back a transfer whose account was given another currency later", async () => {
+      const profile = createProfile(dbA, "A");
+      const fixture = seedProfile(dbA, profile, "A");
+      const savings = fixture.data.finAccounts.find((account) => account.kind === "savings");
+      if (!savings) throw new Error("Test setup: a savings account.");
+      new FinAccountStore(dbA.raw, profile).update(savings.id, { currency: "EUR" }, "2026-02-01T00:00:00.000Z");
+      const filePath = fixturePath("currency.nexus.zip");
+      const { deps } = makeTestDeps(dbA, filePath);
+      const data = gatherProfileData(deps, profile);
+      expect(data.finTransactions.map((row) => row.counterAccountId)).toContain(savings.id);
+      await writeFile(filePath, await buildArchiveZip(buildArchiveFor({ ...fixture, data }, profile, "A"), fixture.blobBytes));
+
+      await pickRestoreFile(deps);
+      const preview = await previewRestore(deps, profile, null);
+      expect(preview).toMatchObject({ status: "ready", preview: { warnings: [], settled: [] } });
+      if (preview.status !== "ready") unreachable();
+      await applyRestore(deps, profile, preview.preview.token);
+      expect(contentOf(gatherProfileData(deps, profile))).toEqual(contentOf(data));
+    });
+
+    it("opens an archive whose records outlived their parents, and says what it does with each", async () => {
+      const profileA = createProfile(dbA, "A");
+      const fixtureA = seedProfile(dbA, profileA, "A");
+      // What an archive holds when the subject and the savings account were
+      // deleted and the records under them were not.
+      const data: ProfileData = {
+        ...fixtureA.data,
+        subjects: [],
+        finAccounts: fixtureA.data.finAccounts.filter((account) => account.kind !== "savings"),
+      };
+      const filePath = fixturePath("orphans.nexus.zip");
+      const archive = buildArchiveFor({ ...fixtureA, data }, profileA, "A");
+      await writeFile(filePath, await buildArchiveZip(archive, fixtureA.blobBytes));
+
+      const profileB = createProfile(dbB, "B");
+      const { deps } = makeTestDeps(dbB, filePath);
+      await pickRestoreFile(deps);
+      const preview = await previewRestore(deps, profileB, null);
+      if (preview.status !== "ready") unreachable();
+      expect(preview.preview.warnings).toEqual([]);
+      expect(preview.preview.settled.filter((group) => !group.kept)).toEqual([]);
+      const study = preview.preview.settled.find((group) => group.module === "study");
+      expect(study?.names).toContain("A deck");
+      expect(preview.preview.settled).toContainEqual(
+        expect.objectContaining({ module: "finance", kept: true, count: 1 }),
+      );
+
+      await applyRestore(deps, profileB, preview.preview.token);
+      // The transfer into the deleted account stays an outflow of the one left.
+      expect(
+        new FinTransactionStore(dbB.raw, profileB).listActive().map((row) => [row.amount, row.counterAccountId]),
+      ).toEqual(expect.arrayContaining([[-300_00, null]]));
+      // The deck keeps its cards under the subject's own id, out of the way.
+      expect(new SubjectStore(dbB.raw, profileB).listActive()).toMatchObject([
+        { id: fixtureA.ids.subject.id, name: "A deck", archived: true },
+      ]);
+      const restored = gatherProfileData(deps, profileB);
+      for (const rows of ["decks", "exams", "cards", "reviewLog"] as const) {
+        expect(restored[rows].map((row) => row.id)).toEqual(fixtureA.data[rows].map((row) => row.id));
+      }
+    });
+
+    it("leaves the profile as it was when a module refuses its own section", async () => {
+      const profileA = createProfile(dbA, "A");
+      const fixtureA = seedProfile(dbA, profileA, "A");
+      const filePath = fixturePath("refusing-module.nexus.zip");
+      await writeFile(
+        filePath,
+        await buildArchiveZip(buildArchiveFor(fixtureA, profileA, "A"), fixtureA.blobBytes),
+      );
+
+      const profileB = createProfile(dbB, "B");
+      new TaskStore(dbB.raw, profileB).create({ title: "Ostaje" });
+      const modules = moduleSeam();
+      const { deps } = makeTestDeps(dbB, filePath, null, null, null, null, modules);
+      const before = gatherProfileData(deps, profileB);
+      await pickRestoreFile(deps);
+      const preview = await previewRestore(deps, profileB, null);
+      if (preview.status !== "ready") unreachable();
+
+      modules.atApply = () => {
+        throw new Error("the module refuses");
+      };
+      await expect(applyRestore(deps, profileB, preview.preview.token)).rejects.toThrow("the module refuses");
+      expect(gatherProfileData(deps, profileB)).toEqual(before);
+      expect(restoreStatus(profileB).undo).toBeNull();
+
+      // Nor does an undo stop half way: it stays on offer, over a profile nothing touched.
+      const refuses = modules.atApply;
+      modules.atApply = null;
+      await applyRestore(deps, profileB, preview.preview.token);
+      const restored = gatherProfileData(deps, profileB);
+      modules.atApply = refuses;
+      await expect(undoRestore(deps, profileB)).rejects.toThrow("the module refuses");
+      expect(gatherProfileData(deps, profileB)).toEqual(restored);
+      expect(restoreStatus(profileB).undo).not.toBeNull();
+    });
+  });
+
+  describe("an export reads itself back before it is written", () => {
+    const profile = (id: string) => ({ id, name: "A", kind: "personal" as const, picture: null });
+
+    /** The deps of the manual export over the same database and the same blob store as `test`. */
+    function exportDeps(test: TestDepsHandle, blobBytes: ReadonlyMap<string, Uint8Array>): ImexExportDeps {
+      return {
+        ...test.deps,
+        moduleBlobs: () => [],
+        readBlob: async (sha256) => blobBytes.get(sha256) ?? null,
+        readPrivateBlob: async () => null,
+        getMainWindow: () => null,
+        collectPrivateNotes: async () => ({ data: null, skipped: null }),
+      };
+    }
+
+    it("writes a file that a restore opens", async () => {
+      const profileA = createProfile(dbA, "A");
+      const fixtureA = seedProfile(dbA, profileA, "A");
+      const filePath = fixturePath("export.nexus.zip");
+      const test = makeTestDeps(dbA, filePath);
+      showSaveDialog.mockResolvedValue({ canceled: false, filePath });
+
+      const result = await handleExport(exportDeps(test, fixtureA.blobBytes), profile(profileA), null);
+      expect(result).toMatchObject({ refused: false, path: filePath, missingAttachments: 0 });
+
+      await pickRestoreFile(test.deps);
+      expect(await previewRestore(test.deps, profileA, null)).toMatchObject({
+        status: "ready",
+        preview: { warnings: [], settled: [] },
+      });
+    });
+
+    it("names the record a restore would refuse, and leaves the file it would have replaced", async () => {
+      const profileA = createProfile(dbA, "A");
+      const fixtureA = seedProfile(dbA, profileA, "A");
+      // No store writes this; the ledger's own reader refuses it.
+      dbA.raw.prepare("UPDATE fin_transactions SET payee = ' Pijaca' WHERE payee = 'Maxi'").run();
+      const filePath = fixturePath("export.nexus.zip");
+      await writeFile(filePath, "the backup from last week");
+      showSaveDialog.mockResolvedValue({ canceled: false, filePath });
+      vi.spyOn(console, "error").mockImplementation(() => {});
+
+      const before = await readdir(dir);
+      const result = await handleExport(
+        exportDeps(makeTestDeps(dbA, null), fixtureA.blobBytes),
+        profile(profileA),
+        null,
+      );
+      expect(result).toEqual({
+        canceled: false,
+        refused: true,
+        tooLarge: false,
+        module: "finance",
+        recordName: " Pijaca",
+      });
+      expect(await readFile(filePath, "utf8")).toBe("the backup from last week");
+      expect(await readdir(dir)).toEqual(before);
+    });
+
+    it("leaves nothing of a file it could not finish, and the older one as it was", async () => {
+      const profileA = createProfile(dbA, "A");
+      const fixtureA = seedProfile(dbA, profileA, "A");
+      const filePath = fixturePath("export.nexus.zip");
+      await writeFile(filePath, "the backup from last week");
+      showSaveDialog.mockResolvedValue({ canceled: false, filePath });
+      const before = await readdir(dir);
+      const deps = exportDeps(makeTestDeps(dbA, null), fixtureA.blobBytes);
+      deps.readBlob = async () => {
+        await vi.waitFor(async () => { expect(await readdir(dir)).toContain("export.nexus.zip.partial"); }, 10_000);
+        throw new Error("the file is damaged");
+      };
+
+      await expect(handleExport(deps, profile(profileA), null)).rejects.toThrow("the file is damaged");
+      expect(await readFile(filePath, "utf8")).toBe("the backup from last week");
+      expect(await readdir(dir)).toEqual(before);
+    });
+
+    it("ends quietly when it fails in the middle of a write, and only once the file is closed", async () => {
+      const profileA = createProfile(dbA, "A");
+      const fixtureA = seedProfile(dbA, profileA, "A");
+      showSaveDialog.mockResolvedValue({ canceled: false, filePath: fixturePath("export.nexus.zip") });
+      const deps = exportDeps(makeTestDeps(dbA, null), fixtureA.blobBytes);
+      // Every write stays on its way to the disk for a while, and the read of an attachment fails during the first.
+      let begin = (): void => undefined;
+      const started = new Promise<void>((resolve) => { begin = resolve; });
+      let writes = 0;
+      const held = (["write", "writev"] as const).map((call) => {
+        const send = fs[call] as (...args: unknown[]) => void;
+        return vi.spyOn(fs, call).mockImplementation(((...args: unknown[]) => {
+          writes += 1;
+          begin();
+          setTimeout(() => {
+            writes -= 1;
+            send(...args);
+          }, 50);
+        }) as never);
+      });
+      deps.readBlob = async () => {
+        await started;
+        throw new Error("the file is damaged");
+      };
+      const unheard: unknown[] = [];
+      const hear = (reason: unknown): void => { unheard.push(reason); };
+      process.on("unhandledRejection", hear);
+      try {
+        await expect(handleExport(deps, profile(profileA), null)).rejects.toThrow("the file is damaged");
+        expect(writes).toBe(0);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(unheard).toEqual([]);
+      } finally {
+        process.off("unhandledRejection", hear);
+        for (const spy of held) spy.mockRestore();
+      }
+    });
+
+    it("refuses a module's section that its own module would refuse, and names the module", async () => {
+      const profileA = createProfile(dbA, "A");
+      const modules = moduleSeam();
+      modules.exportsByProfile.set(profileA, [{ moduleId: "timers", payload: { presets: "nijedan" } }]);
+      modules.parsers.set("timers", () => {
+        throw new Error("presets");
+      });
+      const test = makeTestDeps(dbA, null, null, null, null, null, modules);
+      const filePath = fixturePath("export.nexus.zip");
+      showSaveDialog.mockResolvedValue({ canceled: false, filePath });
+      vi.spyOn(console, "error").mockImplementation(() => {});
+
+      expect(await handleExport(exportDeps(test, new Map()), profile(profileA), null)).toEqual({
+        canceled: false,
+        refused: true,
+        tooLarge: false,
+        module: "timers",
+        recordName: null,
+      });
+      await expect(readFile(filePath)).rejects.toThrow("ENOENT");
+    });
+
+    it("refuses a file larger than a restore opens, before any of it is written", async () => {
+      const profileA = createProfile(dbA, "A");
+      const filePath = fixturePath("export.nexus.zip");
+      showSaveDialog.mockResolvedValue({ canceled: false, filePath });
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const deps = exportDeps(makeTestDeps(dbA, null), new Map());
+      const sizeBytes = archiveReaderModule.DEFAULT_ARCHIVE_LIMITS.maxBlobBytes + 1;
+      deps.moduleBlobs = () => [{ sha256: "a".repeat(64), sizeBytes }];
+
+      expect(await handleExport(deps, profile(profileA), null)).toEqual({
+        canceled: false,
+        refused: true,
+        tooLarge: true,
+        module: null,
+        recordName: null,
+      });
+      await expect(readFile(filePath)).rejects.toThrow("ENOENT");
+    });
+
+    it("refuses at the very size the reader refuses, for each of its limits", async () => {
+      const profileA = createProfile(dbA, "A");
+      const fixtureA = seedProfile(dbA, profileA, "A");
+      const archive = buildArchiveFor(fixtureA, profileA, "A", "personal", archivePrivateNotes());
+      const blobBytes = new Map(fixtureA.blobBytes);
+      blobBytes.set(ARCHIVE_PRIVATE_ATT, ARCHIVE_PRIVATE_ATT_BYTES);
+      blobBytes.set(ARCHIVE_PRIVATE_ATT_MISSING, new Uint8Array(5));
+      const filePath = fixturePath("limits.nexus.zip");
+      await writeFile(filePath, await buildArchiveZip(archive, blobBytes));
+
+      const { DEFAULT_ARCHIVE_LIMITS, openArchive } = archiveReaderModule;
+      const accepted = (limits: archiveReaderModule.ArchiveLimits): boolean => {
+        try {
+          assertArchiveReadable(archive, () => {}, limits);
+          return true;
+        } catch (error) {
+          expect(error).toMatchObject({ name: "ArchiveUnreadableError", at: { tooLarge: true } });
+          return false;
+        }
+      };
+      const sizes = (kind: string): number[] =>
+        archive.binaries.flatMap((entry) => (entry.kind === kind && entry.kind !== "bytes" ? [entry.sizeBytes] : []));
+      const exact: Partial<archiveReaderModule.ArchiveLimits> = {
+        maxEntries: archive.files.size + archive.binaries.length,
+        maxBlobBytes: Math.max(...sizes("attachment")),
+        maxPrivateBlobBytes: Math.max(...sizes("private-blob")),
+      };
+      for (const limit of Object.keys(DEFAULT_ARCHIVE_LIMITS) as (keyof archiveReaderModule.ArchiveLimits)[]) {
+        // The smallest value under which the export writes this archive.
+        let [refused, smallest] = [0, DEFAULT_ARCHIVE_LIMITS[limit]];
+        while (smallest - refused > 1) {
+          const middle = Math.floor((refused + smallest) / 2);
+          if (accepted({ ...DEFAULT_ARCHIVE_LIMITS, [limit]: middle })) smallest = middle;
+          else refused = middle;
+        }
+        expect(smallest, limit).toBeLessThan(DEFAULT_ARCHIVE_LIMITS[limit]);
+        if (exact[limit] !== undefined) expect(smallest, limit).toBe(exact[limit]);
+        await (await openArchive(filePath, null, { ...DEFAULT_ARCHIVE_LIMITS, [limit]: smallest })).close();
+        await expect(
+          openArchive(filePath, null, { ...DEFAULT_ARCHIVE_LIMITS, [limit]: smallest - 1 }),
+          limit,
+        ).rejects.toMatchObject({ code: "too-large" });
+      }
+    });
+
+    it.each([
+      ["data/finance.ndjson", "finance"],
+      ["data/notes/n1.ydoc", "notes"],
+      ["data/note-versions/n1/2.ydoc", "notes"],
+      ["data/modules.ndjson", null],
+      ["manifest.json", null],
+    ])("names the module whose part is too large: %s", (path, module) => {
+      const bytes = new Uint8Array(20);
+      const archive = path.endsWith(".ydoc")
+        ? { files: new Map(), binaries: [{ kind: "bytes" as const, path, bytes }] }
+        : { files: new Map([[path, "š".repeat(10)]]), binaries: [] };
+      const limits = { ...archiveReaderModule.DEFAULT_ARCHIVE_LIMITS, maxEntryBytes: 19 };
+      expect(() => assertArchiveReadable(archive, () => {}, limits)).toThrow(
+        expect.objectContaining({ at: { tooLarge: true, module, recordName: null } }),
+      );
+    });
+
+    it.each<[string, string, string[], BackupRunnerDeps["writeArchive"]]>([
+      [
+        "could not be restored", "archive-unreadable", [],
+        async () => {
+          throw new ArchiveUnreadableError(
+            { tooLarge: false, module: "finance", recordName: "Struja" },
+            "invalid-record",
+          );
+        },
+      ],
+      [
+        "breaks off half way", "write-failed", [],
+        async (_profile, _passphrase, filePath) => {
+          await writeFile(filePath, "half");
+          throw new Error("the disk is full");
+        },
+      ],
+      [
+        "has no longer every attached file", "files-missing", ["new"],
+        async (_profile, _passphrase, filePath) => {
+          await writeFile(filePath, "new");
+          return { missingAttachments: 1 };
+        },
+      ],
+    ])("fails a scheduled backup that %s, and keeps every older one", async (_, code, written, writeArchive) => {
+      const profileA = createProfile(dbA, "A");
+      const settings = new BackupSettingsStore(dbA.raw, profileA);
+      const at = "2026-01-01T00:00:00.000Z";
+      settings.setFolderPath(dir, at);
+      settings.setPassphraseWrapped("wrapped", at);
+      settings.setSchedule({ enabled: true, cadence: "daily", keepLast: 2 }, at);
+      const older = ["20260101-080000", "20260102-080000", "20260103-080000"].map((at) => `nexus-auto-a-${at}.nexus`);
+      for (const name of older) await writeFile(fixturePath(name), "older");
+      const deps: BackupRunnerDeps = {
+        listProfileIds: () => [profileA],
+        backupSettings: () => settings,
+        archiveProfile: profile,
+        unwrapPassphrase: async () => "lozinka",
+        writeArchive,
+        stillThisSession: () => true,
+        now: () => new Date("2026-02-01T08:00:00.000Z"),
+      };
+
+      await runBackupNow(deps, profileA);
+      expect(settings.get()).toMatchObject({ lastStatus: "failed", lastError: code });
+      const left = (await readdir(dir)).filter((name) => name.startsWith("nexus-auto-"));
+      const contents = await Promise.all(left.map((name) => readFile(fixturePath(name), "utf8")));
+      expect(contents).toEqual(["older", "older", "older", ...written]);
     });
   });
 

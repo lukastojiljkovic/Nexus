@@ -50,6 +50,30 @@ dependency updates since 3.0.0.
   whose pantry item was removed, kept its link in the backup, and restoring
   refused the whole profile. Such backups, including the ones 3.0.0 wrote, now
   restore; the row keeps the venue's or the item's name.
+- **The same happened after many other ordinary deletions**: a deck or a card
+  that was already practised, a subject, an exam, an account, a subscription, or
+  a task with subtasks. Such backups, including the ones 3.0.0 wrote, now
+  restore. The preview lists by name the records that come back on their own and
+  the few that cannot, such as a card without its deck, before you confirm. A
+  deleted account that still has transactions comes back as archived, so the
+  balances stay right, and so does a deleted subject that still has a deck or an
+  exam, with its cards.
+- **A backup with a recording or a music file over 50 MB could not be opened.**
+  The limit is now the largest file Nexus itself accepts, 512 MB.
+- **A backup could also be refused** because of an Anki card with an empty
+  side, a payee or a note cut in the middle by a bank CSV import, a transfer
+  between two accounts of which one later changed its currency, more than ten
+  thousand changes in Pantry, or two odometer readings on one day in Car.
+- **An export is now read back before it is written.** If a restore would refuse
+  it, for its content or its size, nothing is written, the older file stays, and
+  the message names the module and the record. An export that fails for any reason
+  no longer destroys the file it was saved over.
+- **An automatic backup that could not find some attached files counted as
+  successful**, and older copies were deleted after it. It now says that files are
+  missing. The copy is kept without them, and no older copy is deleted.
+- **A restore or its undo that failed halfway could leave the profile without
+  part of its data.** Both now change everything or nothing, modules included,
+  and work for a study plan with several topics on one day.
 
 ### Security
 

@@ -3,6 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  DeckStore,
+  ExamStore,
   NexusDatabase,
   openDatabase,
   StudySettingsValidationError,
@@ -139,6 +141,25 @@ describe("SubjectStore", () => {
     // double delete -> the second finds no active row.
     subjects.softDelete(created.id);
     expect(() => subjects.softDelete(created.id)).toThrow(SubjectNotFoundError);
+  });
+
+  it("exports a deleted subject as archived while a live deck or exam names it", () => {
+    const profileId = createProfile();
+    const subjects = new SubjectStore(db.raw, profileId);
+    const decks = new DeckStore(db.raw, profileId);
+    const [live, withDeck, withExam, empty] = ["Analiza", "Fizika", "Hemija", "Prazan"].map((name) =>
+      subjects.create({ name }),
+    );
+    if (!live || !withDeck || !withExam || !empty) throw new Error("Test setup: four subjects.");
+    const deck = decks.create({ subjectId: withDeck.id, name: "Mehanika" });
+    new ExamStore(db.raw, profileId).create({ subjectId: withExam.id, examType: "pismeni", examDate: "2026-09-01" });
+    for (const subject of [withDeck, withExam, empty]) subjects.softDelete(subject.id);
+
+    const exported = (): [string, boolean][] => subjects.listForExport().map((row) => [row.name, row.archived]);
+    expect(exported()).toEqual([["Analiza", false], ["Fizika", true], ["Hemija", true]]);
+    decks.softDelete(deck.id);
+    expect(exported()).toEqual([["Analiza", false], ["Hemija", true]]);
+    expect(new SubjectStore(db.raw, createProfile()).listForExport()).toEqual([]);
   });
 
   it("isolates subjects between profiles", () => {

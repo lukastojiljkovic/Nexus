@@ -96,14 +96,15 @@ export const RESTORE_WIPE_TABLES = [
   "document_renewals",
   "review_log",
   "cards",
-  "decks",
-  "exams",
+  // The blocks, then the topics their `topic_id` names, then the plans, and
+  // only then the exam all three hang off. Here the order is more than tidiness:
+  // two blocks of one day can differ in nothing but their topic, so migration
+  // 046's SET NULL would make them the same block, its unique index would refuse
+  // that, and the whole wipe with it.
   "study_blocks",
-  // After the blocks whose `topic_id` names them (children before parents —
-  // migration 046's SET NULL is never leaned on), before the plans beside
-  // which their exam cascade would otherwise be the only reach.
   "exam_topics",
   "study_plans",
+  "exams",
   "focus_sessions",
   "tracked_documents",
   // A subject's materials and its note links, before the subjects they hang off
@@ -111,7 +112,6 @@ export const RESTORE_WIPE_TABLES = [
   // before parents, never leaning on `ON DELETE CASCADE` to reach a row.
   "subject_attachments",
   "subject_note_links",
-  "subjects",
   "events",
   // Beside the events, and free to sit anywhere for migration 027's reason one
   // module over: a template hangs off nothing but `profiles` and nothing hangs
@@ -148,6 +148,10 @@ export const RESTORE_WIPE_TABLES = [
   // never leaned on here for the same reason the folder's is not.
   "note_categories",
   "note_templates",
+  // The decks after everything that names one - the cards, the topics and the
+  // notes a deck was made from - and the subjects after their exams and decks.
+  "decks",
+  "subjects",
   "feature_flags",
   "ntf_settings",
   "ntf_source_settings",
@@ -804,8 +808,12 @@ export class RestoreStore {
    * and a note-sourced card's `source_note_id` is written before or after its note
    * depending on table order below — deferring every FK check to commit is what
    * makes insertion order matter for readability only, never correctness.
+   *
+   * `replaceModules` puts the modules' own tables back, which this store does not
+   * know. It runs last inside the same transaction, so a module that refuses its
+   * part undoes the whole replacement instead of leaving the profile half replaced.
    */
-  replaceProfileData(input: RestoreProfileInput, now: string): number {
+  replaceProfileData(input: RestoreProfileInput, now: string, replaceModules: () => void = () => {}): number {
     return this.db.transaction((): number => {
       this.db.pragma("defer_foreign_keys = ON");
 
@@ -1662,6 +1670,7 @@ export class RestoreStore {
         }
       }
 
+      replaceModules();
       return written;
     })();
   }

@@ -456,8 +456,8 @@ export function sniffCsvFinanceDateFormat(cells: readonly string[]): CsvFinanceD
  * statement twice add nothing (migration 052).
  *
  * **Its inputs are the row's own facts, and only those**: the local day, the
- * signed minor units, and the two texts the row carries as it is STORED (payee
- * and note, already trimmed and capped). Nothing about the file is in it — not
+ * signed minor units, and the two texts of the row (payee and note, trimmed and
+ * then cut to what the ledger holds). Nothing about the file is in it — not
  * its name, not its line number, not the mapping that read it — because the
  * same row can perfectly well arrive next month in a differently-shaped export
  * of an overlapping period, and it must be recognised then too. Nor is the
@@ -653,12 +653,17 @@ function columnCells(rows: readonly (readonly string[])[], index: number): strin
   return rows.map((row) => row[index] ?? "");
 }
 
-/** Trims to the ledger's own cap; `truncated` is what the report names, never a silent shortening. */
-function cappedText(cell: string, max: number): { value: string | null; truncated: boolean } {
+/**
+ * Trims to the ledger's own cap; `truncated` is what the report names, never a
+ * silent shortening. The cut can fall on a space, and the ledger keeps no outer
+ * whitespace, so `value` is trimmed again. `keyed` is not: up to 3.0.0 such a
+ * row was stored with its space, and its import key was made from that.
+ */
+function cappedText(cell: string, max: number): { value: string | null; keyed: string; truncated: boolean } {
   const trimmed = cell.trim();
-  if (trimmed.length === 0) return { value: null, truncated: false };
-  if (trimmed.length <= max) return { value: trimmed, truncated: false };
-  return { value: trimmed.slice(0, max), truncated: true };
+  if (trimmed.length === 0) return { value: null, keyed: "", truncated: false };
+  const cut = trimmed.slice(0, max);
+  return { value: cut.trimEnd(), keyed: cut, truncated: cut.length < trimmed.length };
 }
 
 /**
@@ -838,14 +843,14 @@ export function translateCsvFinance(
     // The occurrence number is taken BEFORE the known-key check, and a skipped
     // row still consumes it: that is what makes the second import of a
     // two-coffee day recognise both coffees rather than skip one and add one.
-    const bucket = JSON.stringify([date, amount, payee.value ?? "", note.value ?? ""]);
+    const bucket = JSON.stringify([date, amount, payee.keyed, note.keyed]);
     const ordinal = (occurrences.get(bucket) ?? 0) + 1;
     occurrences.set(bucket, ordinal);
     const importKey = finImportKey({
       date,
       amount,
-      payee: payee.value,
-      note: note.value,
+      payee: payee.keyed,
+      note: note.keyed,
       ordinal,
     });
 

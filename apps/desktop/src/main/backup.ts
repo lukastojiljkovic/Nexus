@@ -30,6 +30,8 @@ import { join } from "node:path";
 import { sanitizePathSegment, type ExportArchiveInput } from "@nexus/core";
 import { KeyUnwrapError } from "@nexus/core/auth";
 import type { BackupSettingsStore } from "@nexus/db";
+import { ArchiveUnreadableError } from "./archiveCheck.js";
+import type { ArchiveWriteOutcome } from "./imex.js";
 import { shellStrings } from "./shellStrings.js";
 import type { BackupCadence, BackupRunErrorCode } from "../shared/ipc.js";
 
@@ -143,7 +145,7 @@ export interface BackupRunnerDeps {
     profile: ExportArchiveInput["profile"],
     passphrase: string,
     filePath: string,
-  ): Promise<void>;
+  ): Promise<Pick<ArchiveWriteOutcome, "missingAttachments">>;
   /** The `db === session` identity guard (the house idiom for work outliving a lock). */
   stillThisSession(): boolean;
   now(): Date;
@@ -281,12 +283,22 @@ async function runBackup(deps: BackupRunnerDeps, profileId: string): Promise<voi
     const profile = deps.archiveProfile(profileId);
     const finalPath = join(folder, backupFileName(profile.name, startedAt));
     const partialPath = `${finalPath}.partial`;
+    let missing: number;
     try {
-      await deps.writeArchive(profile, passphrase, partialPath);
+      ({ missingAttachments: missing } = await deps.writeArchive(profile, passphrase, partialPath));
       await rename(partialPath, finalPath);
     } catch (error) {
       await unlink(partialPath).catch(() => {}); // best-effort: never leave the partial when we know it is dead
+      if (error instanceof ArchiveUnreadableError) {
+        throw new BackupRunError("archive-unreadable", error.message, { cause: error });
+      }
       throw new BackupRunError("write-failed", `Writing the archive failed.`, { cause: error });
+    }
+
+    // Kept, because it has everything else. But an older backup may be the only
+    // place the missing files still are, so none of them goes.
+    if (missing > 0) {
+      throw new BackupRunError("files-missing", `${String(missing)} stored files were not found.`);
     }
 
     // Retention, only AFTER the successful rename — and its own failure is not
