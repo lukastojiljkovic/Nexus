@@ -179,13 +179,20 @@ boundary, not an inconvenience to be removed later.
 - **Deleting a local account** from the application erases that account's
   directory — its database, its attachment store and its key chain — after
   offering an export. It is immediate, and there is no grace period and no undo.
-- **Deleting a note, a task or another record** takes it off every page and out
-  of the search. For most kinds of record that is a mark: the row stays in your
-  encrypted database, which is how an undo brings it back, until the profile or
-  the account is deleted or a restore replaces the profile. What is removed from
-  the database is not overwritten at once; how long it can still be found inside
-  the file is a property of SQLite's own page handling. There is no copy on a
-  server, because there is no server.
+- **Deleting a note, a task or another record** takes it off its page and out of
+  the search. Most kinds of record are only marked as deleted: the row stays in
+  your encrypted database until the profile or the account is deleted or a
+  restore replaces the profile, and a file attached to it usually stays in the
+  encrypted attachment store. Where Nexus offers an undo, it takes that mark
+  away. Private notes and conversations with the assistant are not marked but
+  removed.
+  - A notification that was already shown keeps its title.
+  - The assistant can still quote a deleted record until its index is refreshed,
+    which happens when you first use the assistant after an unlock.
+  - An export still names a deleted subject or account that other records use.
+  - What is removed from the database is not overwritten at once. How long it can
+    still be found inside the file is a property of SQLite's own page handling.
+  - There is no copy on a server, because there is no server.
 - **Uninstalling** the application does not delete your data folder. The
   uninstaller offers to remove it — with the update cache and the folder Nexus
   2.0.0 to 2.0.2 wrote under `%APPDATA%\@nexus\desktop` by mistake — and keeps
