@@ -272,7 +272,7 @@ The sixteen, in registry order:
 | **Tasks** (TASK) | Complete — priorities, due dates, sub-tasks, lists and sections, recurrence, dependencies, templates, attachments, four views, smart lists, batch edits, undo. |
 | **Calendar** (CAL) | Complete — month/week/day/agenda, drag and resize, recurrence, birthdays, semester dates, the document-expiry tracker with per-type reminder ladders, ICS in and out. |
 | **Notes** (NOTE) | Complete — Yjs CRDT documents, folders, categories, tags, attachments, wiki links with backlinks, version history, templates, inline flashcards. |
-| **Private notes** (PRIV) | Built — zero-knowledge vault with its own Recovery Kit, separate from the account's. |
+| **Private notes** (PRIV) | Built — zero-knowledge vault under a key of its own, which its password or the code of the account's Recovery Kit opens. |
 | **Files** (DOC) | Built — tiered preview for PDF, images, text, code, spreadsheets and archives, all sandboxed. |
 | **Study** (STUDY) | Complete — FSRS scheduling, cloze and problem cards, KaTeX, interleaved practice, the backward exam planner with re-planning, Anki import, honest statistics. |
 | **Finance** (FIN) | Complete — accounts, transactions, categories, budgets, subscriptions with pause, CSV statement import. Each currency separate; **Nexus never converts**. |

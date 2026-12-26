@@ -1,6 +1,6 @@
 # Privacy
 
-**Last updated:** 2026-12-24
+**Last updated:** 2026-12-26
 
 Nexus is a desktop application with no server. It is built so that the answer to
 "what does this app send?" is short, and so that the short answer can be checked
@@ -101,8 +101,11 @@ matched exactly, over `https`:
 - `build-metadata.protomaps.dev` and `build.protomaps.com` — the list of map
   builds, and the parts of one build a map region is cut from.
 
-Nothing is fetched until you ask for it. A search for a model sends the words you
-typed to Hugging Face; the catalogues and downloads send nothing about you beyond
+No content is downloaded until you ask for it. Two things are read when you open
+their place: the catalogue, by the card of the content packs in Settings, and the
+list of map builds with the parts of the newest one that give a region's size, by the
+card of that region on the map. A search for a model sends the words you typed to
+Hugging Face; the catalogues and downloads send nothing about you beyond
 what any HTTP request carries — your IP address and the user agent. Packs,
 libraries and models are checked against a signature or a checksum; a map region
 that is cut from a build has no published checksum and is checked by size.
