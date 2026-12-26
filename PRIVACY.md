@@ -55,9 +55,9 @@ local account.
 | The list of local accounts, as the lock screen shows it (names and creation dates), and which one was used last | `accounts.json` | No, deliberately: the lock screen lists these before anything is unlocked |
 | The key chain: the key of the database, wrapped, with the salts and parameters the wraps need | `<account>/keychain.json` | Wrapped twice. One wrap opens with the code of the Recovery Kit. The other opens with your passcode together with a secret of this device; in an account without a passcode, with that secret alone. The secret is encrypted by the system's key store (DPAPI on Windows) |
 | That secret of the device and the count of wrong passcodes, where the system has no key store Nexus can use, such as Linux without a keyring | `<account>/guard.json` | No — a file only your system user can read. Whoever has a copy of the account's folder can open an account without a passcode; an account with one still needs its passcode or its Recovery Kit |
-| Your choice under **Ask for the passcode** and, unless it is "Every time Nexus starts", the key of the database | `<account>/remembered-unlock.json` | The key is encrypted by the system's key store. While it is there, anyone who can use your session on this computer, and any program the key store answers, can open the account without the passcode. It is removed when Nexus locks and at the first start after the chosen time |
-| A decrypted copy of a file you asked to open in another application | `<account>/tmp-open/` | No — it is the plaintext file the other application needs. It is deleted when Nexus locks and swept again at the next start |
-| The code generated from a circuit you ran in Electronics, with what its build made | `<account>/elec-run/` | No. It is replaced at the next run of that circuit |
+| Your choice under **Ask for the passcode** and, unless it is "Every time Nexus starts", the key of the database | `<account>/remembered-unlock.json` | The key is encrypted by the system's key store. While it is there, anyone who can use your session on this computer, and any program the key store answers, can open the account without the passcode. It is removed when Nexus locks and at the first start after the chosen time; with "Never" there is no such time, so it stays until Nexus locks |
+| A decrypted copy of a file you asked to open in another application | `<account>/tmp-open/` | No — it is the plaintext file the other application needs. It is deleted when Nexus locks. Closing Nexus does not delete it: then it stays until the next start, so lock Nexus before you close it |
+| The code generated from a circuit you ran in Electronics, with what its build made | `<account>/elec-run/` | No. It is replaced at the next run of that circuit, and it stays when the circuit is deleted |
 | What a version from before encryption left, until the first unlock has encrypted it | `<account>/nexus.db.pre-encryption`, `<account>/attachments/` | No. It is deleted when the encrypted copy is in place |
 | The network mode | `network.json` | No — it is a preference, not data |
 | Which modules are shown, and their order | `visibility.json` | No — a preference |
@@ -88,7 +88,8 @@ Outside that folder Nexus writes in two cases:
   file: the page the Reader is printing, the battery report in the Lab, and the
   working folder of the chess engine and of the converter of DWG drawings, with a
   copy of the drawing. Each is deleted when the job ends, but can stay behind after a
-  crash.
+  crash. And when a very large list is sorted, such as a deck of tens of thousands of
+  cards, a part of it, unencrypted, for as long as the sorting lasts.
 
 A notification is handed to your operating system with its text, such as the title of
 a task or an event.
@@ -215,9 +216,14 @@ boundary, not an inconvenience to be removed later.
   directory, with its database, its attachments and its key chain. It is immediate,
   and there is no grace period and no undo; the dialog reminds you to export first.
   A file that another program holds open is erased at the next start.
-- **Outside the account's directory** two things stay after an account or a profile is
-  deleted: the lists and settings of its profiles in Chromium's storage, and the
-  Reader's search index of the packs in `reader-cache/`.
+- **Outside the account's directory** nothing is erased with an account. The lists and
+  settings of its profiles stay in Chromium's storage, and so does the Reader's search
+  index in `reader-cache/`. So does what belongs to the device: its preferences, a Brave
+  Search key, and downloaded packs, libraries, maps and models with their lists.
+- **After a profile is deleted**, the same lists, settings and search index of that
+  profile stay. Its Gallery pictures and the tickets of its Culture plans stay in the
+  encrypted attachment store, and code generated from its circuits stays unencrypted in
+  `elec-run/`, until the account is deleted.
 - **Deleting a note, a task or another record** takes it off its page and out of
   the search. Most kinds of record are only marked as deleted: the row stays in
   your encrypted database until the profile or the account is deleted or a

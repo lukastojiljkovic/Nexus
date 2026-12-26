@@ -91,7 +91,8 @@ once for this device.
 - **A remembered unlock**: when "Ask for the passcode" is set to anything but every
   time, the database key is also kept encrypted by the system's key store, without
   the passcode. It is removed when Nexus locks and at the first start after the
-  chosen time. Without a usable key store nothing is remembered.
+  chosen time; with "Never" it stays until Nexus locks. Without a usable key store
+  nothing is remembered.
 
 The wraps are AES-GCM, so a wrong passcode or a tampered key chain fails to open
 rather than opening to something else.
