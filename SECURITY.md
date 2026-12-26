@@ -122,9 +122,10 @@ hosts the content you choose to fetch is served from, matched exactly over
 - `build-metadata.protomaps.dev` and `build.protomaps.com` — the list of map builds,
   and the byte ranges of one build a map region is cut from.
 
-Nothing is fetched until you ask for it. The assistant's web search is a
-separate switch on top of a connected mode, off until you turn it on, and it
-asks before every request.
+No content is downloaded until you ask for it. The catalogue of the content packs
+and the size of a map region are read when the card that shows them opens. The
+assistant's web search is a separate switch on top of a connected mode, off until
+you turn it on, and it asks before every request.
 
 ### Update verification
 

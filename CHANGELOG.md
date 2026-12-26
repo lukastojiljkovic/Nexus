@@ -6,6 +6,15 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **The privacy and security pages name what is read when a card opens**, in the
+  Downloads mode: the catalogue of the content packs, and the list of map builds with
+  the size of a region. No content is downloaded until you ask for it.
+- **The website and the documents say which code opens the private notes.** They have
+  a key of their own, and their password or the code of the account's Recovery Kit
+  opens it. There is no second kit.
+
 ## [3.0.1] - 2026-12-24
 
 A security release: every Nexus 3.0.0 user should update. It also carries the

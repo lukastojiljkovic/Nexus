@@ -192,7 +192,7 @@ describes the intended product in full.
   documents (Yjs) with markdown in/out, a derived plaintext column for search,
   version history, templates, and links with backlinks.
 - **Private Notes (PRIV) — Must (privacy flagship).** *Plain:* a vault of notes only
-  you can ever read. *Technical:* zero-knowledge encryption, local-first ([ADR-057](architecture/adr/057-private-notes-local.md)); Recovery Kit for data recovery separate from account recovery.
+  you can ever read. *Technical:* zero-knowledge encryption, local-first ([ADR-057](architecture/adr/057-private-notes-local.md)); the code of the account's Recovery Kit opens the vault's key too.
 - **Infinite Canvas (CANV) — Should.** *Plain:* a Milanote-style boundless board
   where notes become cards you arrange spatially, with links drawn as arrows —
   and it works offline (the market gap). *Technical:* **Excalidraw, used as a canvas

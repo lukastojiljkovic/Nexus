@@ -131,8 +131,8 @@ grouped the way the sidebar groups them.
 ### Life
 
 - **Private notes** — a vault whose contents are encrypted so that nobody but you —
-  not even us — can read them. It has its own Recovery Kit, separate from your
-  account, so losing one doesn't lose the other.
+  not even us — can read them. It has a key of its own, which its password or the
+  code of your account's Recovery Kit opens. If both are lost, nobody can recover the notes.
 - **Finance** — accounts, transactions, categories, budgets and subscriptions,
   including pausing one. Each currency is tracked **separately** and never
   converted, because a rate the app can't verify would silently misstate money.

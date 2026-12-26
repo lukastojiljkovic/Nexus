@@ -36,8 +36,8 @@ Add new terms alphabetically as modules are written.
   verification status, last-verified date); mandatory for food DB entries.
 - **Quick capture inbox** — the single global capture target (hotkey/share);
   items are triaged into modules later.
-- **Recovery Kit** — user-held file/printout containing the private-notes
-  recovery key; the only data-recovery path for private notes.
+- **Recovery Kit** — user-held file/printout with the account's recovery
+  code; it also opens the key of the private notes and is their only recovery path.
 - **Reference-only data** — informational data (e.g. nutrition values) with
   an explicit disclaimer and a "report incorrect data" action.
 - **Saved meal** — user-defined composition of food entries logged with one
