@@ -1,7 +1,8 @@
 # Security policy
 
 Nexus is a desktop application that keeps your data on your own device,
-encrypted at rest, and makes no network call of any kind unless you choose a
+encrypted at rest except for what [PRIVACY.md](PRIVACY.md) lists as unencrypted,
+and makes no network call of any kind unless you choose a
 mode that allows one. There is no server to compromise and none to defend.
 Security reports are welcome and are taken seriously.
 
@@ -36,8 +37,9 @@ did, what happened, and a proof of concept if you have one. A report that says
 
 ## What is in scope
 
-- **Encryption at rest and key handling** — the passcode-derived local data key,
-  the key chain that wraps it, the Recovery Kit, the private-notes credential,
+- **Encryption at rest and key handling** — the data key of a local account, the key
+  chain that wraps it, the device secret, the remembered unlock, the Recovery Kit,
+  the private-notes credential,
   the attachment containers, the archive format, and anything that would expose
   a key to a process, a log or a backup that should not see it.
 - **The main/renderer boundary** — the IPC channel allowlist, the preload
@@ -69,20 +71,36 @@ did, what happened, and a proof of concept if you have one. A report that says
 
 ### Encryption at rest, and the keys
 
-Everything a local account holds lives in one SQLite database, opened through
-SQLCipher with a raw 256-bit key. The key is not stored beside the database: the
-key chain keeps it wrapped twice — once under a key derived from your passcode,
-once under a key derived from the Recovery Kit code — while the passcode-derived
-wrap additionally mixes in a device secret that is itself encrypted by the
-operating system's key store (DPAPI on Windows), which is what binds the key
-chain to this machine. The passcode is stretched with Argon2id and the wraps are
-AES-GCM, so a wrong passcode or a tampered key chain fails to open rather than
-opening to something else. The failed-attempt counter and its lockout live
-inside that OS-protected blob too, so a text editor cannot reset the throttle.
+The records of a local account live in one SQLite database, opened through
+SQLCipher with a raw 256-bit key. The key chain beside the database holds that key
+only wrapped, and twice: once under a key derived from the Recovery Kit code, and
+once for this device.
+
+- **With a passcode**, the second wrap is under a key derived from the passcode and a
+  device secret. The passcode is stretched with Argon2id.
+- **Without a passcode**, the second wrap is under the device secret alone, so anyone
+  who can use your session on the computer can open the account.
+- **The device secret** is encrypted by the operating system's key store (DPAPI on
+  Windows), which binds the key chain to this machine. The count of failed attempts
+  and the lockout are inside the same encrypted blob, so a text editor cannot reset
+  the throttle.
+- **Without a usable key store**, such as on Linux without a keyring, the device
+  secret and the count of attempts are in `guard.json`, a plain file that only your
+  user can read. Whoever has a copy of the account's folder can then open an account
+  without a passcode, and an edit of that file resets the count of attempts.
+- **A remembered unlock**: when "Ask for the passcode" is set to anything but every
+  time, the database key is also kept encrypted by the system's key store, without
+  the passcode. It is removed when Nexus locks and at the first start after the
+  chosen time. Without a usable key store nothing is remembered.
+
+The wraps are AES-GCM, so a wrong passcode or a tampered key chain fails to open
+rather than opening to something else.
 
 Attachments and processed images are stored as their own AES-256-GCM containers
 in a content-addressed store, keyed from the same data key, so a blob copied out
-of the folder is not readable without it.
+of the folder is not readable without it. The settings of the device and four short
+lists of each profile are kept outside the database, unencrypted; the table in
+[PRIVACY.md](PRIVACY.md) names every file and how it is protected.
 
 ### Electron hardening
 

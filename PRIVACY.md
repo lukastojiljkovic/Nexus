@@ -8,8 +8,12 @@ in the source rather than believed.
 
 ## The short version
 
-- Everything you write lives in **one encrypted database per local account**, on
-  your own device, with the files you attach stored encrypted beside it.
+- What you write lives in **one encrypted database per local account**, on your
+  own device, with the files you attach stored encrypted beside it. Outside it,
+  unencrypted, are the settings of the device and four short lists of each
+  profile: the words you looked up in the dictionary, the files you opened in the
+  Workshop, your 72-hour kit and the place you set in Astronomy. The table below
+  names every file Nexus writes.
 - **There is no telemetry, no analytics and no crash reporting.** Nexus contains
   no code for any of them, and starts the one dependency that brings its own
   telemetry with its sending switched off (see below). None can be added
@@ -19,9 +23,9 @@ in the source rather than believed.
   once what it may use the network for, and the default — and the fail-closed
   answer — is **Offline only**, in which no connection is opened at all, not
   even a version check.
-- **The app requires no online account.** A Nexus "account" is a local,
-  passcode-protected set of profiles on your machine; it is not registered
-  anywhere and there is nothing to sign up for.
+- **The app requires no online account.** A Nexus "account" is a local set of
+  profiles on your machine, opened with a passcode or, if you choose so, without
+  one; it is not registered anywhere and there is nothing to sign up for.
 - **No Nexus server exists to send anything to.** No hosted backend has ever
   run, and Nexus has no online service to sign into.
 - **Which parts of Nexus may touch the network is a mode of the whole device**,
@@ -33,32 +37,61 @@ in the source rather than believed.
 
 ## What Nexus stores, and where
 
-Everything the application writes lives under its own data folder. On Windows
-that is `%APPDATA%\Nexus`; on Linux it is `~/.config/Nexus`. The **About** card in
-Settings prints the exact path for your installation. In a portable build — one
-with the `portable.txt` marker beside the executable — that folder is
-`NexusData` next to the executable instead, on the USB stick or disk it was
-started from.
+What Nexus keeps, it keeps in its own data folder. On Windows that is
+`%APPDATA%\Nexus`, on Linux `~/.config/Nexus`, on macOS
+`~/Library/Application Support/Nexus`. The **About** card in Settings prints the
+exact path for your installation. In a portable build — one with the
+`portable.txt` marker beside the executable — that folder is `NexusData` next to
+the executable instead, on the USB stick or disk it was started from.
+
+In the table, `<account>` stands for `accounts/<accountId>`, the folder of one
+local account.
 
 | What | Where | Encrypted at rest? |
 | --- | --- | --- |
-| Your notes, tasks, calendar, documents, study cards, finances, habits, focus sessions and the rest | One database per local account: `accounts/<accountId>/nexus.db` | **Yes** — SQLCipher, opened with a raw 256-bit key |
-| Everything kept as a file rather than a row: attachments on notes and tasks, document previews, and your profile picture | `accounts/<accountId>/blobs/` | **Yes** — an AES-256-GCM container per file |
-| The list of local accounts, as the lock screen shows it (names and creation dates) | `accounts.json` | No, deliberately: the lock screen lists these before anything is unlocked |
-| The key chain: your data key wrapped under your passcode and under the Recovery Kit, with the salts and parameters the wrap needs | `accounts/<accountId>/keychain.json` | Wrapped; the copy of the wrap added to the OS keystore is encrypted by the OS |
-| The network mode, and whether you allowed the update check | `network.json` | No — it is a preference, not data |
+| Your notes, tasks, calendar, documents, study cards, finances, habits, focus sessions and the rest | One database per local account: `<account>/nexus.db`, with `nexus.db-wal` and `nexus.db-shm` beside it while it is open | **Yes** — SQLCipher, opened with a raw 256-bit key |
+| Everything kept as a file rather than a row: attachments on notes and tasks, document previews, and your profile picture | `<account>/blobs/` | **Yes** — an AES-256-GCM container per file |
+| Files attached to private notes | `<account>/private-blobs/` | **Yes** — an AES-256-GCM container per file, under the key of the private notes |
+| The list of local accounts, as the lock screen shows it (names and creation dates), and which one was used last | `accounts.json` | No, deliberately: the lock screen lists these before anything is unlocked |
+| The key chain: the key of the database, wrapped, with the salts and parameters the wraps need | `<account>/keychain.json` | Wrapped twice. One wrap opens with the code of the Recovery Kit. The other opens with your passcode together with a secret of this device; in an account without a passcode, with that secret alone. The secret is encrypted by the system's key store (DPAPI on Windows) |
+| That secret of the device and the count of wrong passcodes, where the system has no key store Nexus can use, such as Linux without a keyring | `<account>/guard.json` | No — a file only your system user can read. Whoever has a copy of the account's folder can open an account without a passcode; an account with one still needs its passcode or its Recovery Kit |
+| Your choice under **Ask for the passcode** and, unless it is "Every time Nexus starts", the key of the database | `<account>/remembered-unlock.json` | The key is encrypted by the system's key store. While it is there, anyone who can use your session on this computer, and any program the key store answers, can open the account without the passcode. It is removed when Nexus locks and at the first start after the chosen time |
+| A decrypted copy of a file you asked to open in another application | `<account>/tmp-open/` | No — it is the plaintext file the other application needs. It is deleted when Nexus locks and swept again at the next start |
+| The code generated from a circuit you ran in Electronics, with what its build made | `<account>/elec-run/` | No. It is replaced at the next run of that circuit |
+| What a version from before encryption left, until the first unlock has encrypted it | `<account>/nexus.db.pre-encryption`, `<account>/attachments/` | No. It is deleted when the encrypted copy is in place |
+| The network mode | `network.json` | No — it is a preference, not data |
+| Which modules are shown, and their order | `visibility.json` | No — a preference |
 | When the last update check ran | `updates/last-check.json` | No — a timestamp |
+| The installer of an update you started. It stays after the update | `updates/` | No — a public file |
+| A download that is not finished | `downloads/` | No — public content |
 | Content packs you installed | `packs/` | No — public content, each pack signed and checked file by file |
-| Wikipedia and other Kiwix libraries you downloaded | `zim/` | No — public content |
-| Language models you downloaded or imported | `models/` | No — public files |
+| The Reader's search index of those packs, in a folder per profile | `reader-cache/` | No — text of the packs |
+| Wikipedia and other Kiwix libraries you downloaded, and a list that also holds the paths of the ones you added from your disk | `zim/` | No — public content |
+| Map regions you downloaded | `maps/` | No — public content |
+| Language models you downloaded, and a list that also holds the paths of the ones you imported from your disk | `models/` | No — public files |
 | Whether the assistant may search the web, and the SearXNG instance you named | `assistant-web.json` | No — a preference |
-| A Brave Search key, if you gave one | `assistant-web-secrets.json` | **Yes** — encrypted by the operating system (DPAPI on Windows), never written to a log |
-| Device preferences: theme, accent, language, week start, calendar view, and the in-progress onboarding questionnaire | Chromium's own storage for the app (its profile data) | No — preferences only, never content |
-| A decrypted copy of a file you asked to open in another application | `accounts/<accountId>/tmp-open/` | No — it is the plaintext file the other application needs. It is deleted when Nexus locks and swept again at the next start |
+| A Brave Search key, if you gave one | `assistant-web-secrets.json` | **Yes** — by the system's key store (DPAPI on Windows), and never written to a log. Where the system has no key store, Nexus does not keep the key |
+| Settings of this device: theme, accent, language, shortcuts, defaults and how pages are shown, and your answers to the setup questions, with your trade in your own words | `Local Storage/`, part of Chromium's own storage; in a portable build `session/Local Storage/` | No |
+| Four lists of each profile: the words you looked up in the dictionary, the names and paths of the last files you opened in the Workshop, your 72-hour kit, and the coordinates of the place you set in Astronomy | The same `Local Storage/` | No. No archive carries them, and they stay when the profile or the account is deleted. The words and the files can be cleared on their pages |
+| On Windows, the key that the entries above marked "by the system's key store" are encrypted with | `Local State`, and an older copy in `Local State.before-2.0.3` after an upgrade from 2.0.0 to 2.0.2; in a portable build under `session/` | The key is, by Windows (DPAPI) |
+| Caches and state that Chromium keeps for itself | `Code Cache/`, `GPUCache/`, `Network/`, `Preferences` and others beside them | No. Nexus does not write to them |
 
-Nothing else is stored. The application keeps **no record of the window's
-position or size**, and it writes **no log file**: diagnostics go to the
+Nexus writes nothing else to that folder. It keeps **no record of the window's
+position or size**, and it writes **no log file** of its own: diagnostics go to the
 developer console, not to a file beside your data.
+
+Outside that folder Nexus writes in two cases:
+
+- **Where you tell it to**: an export, a backup, a PDF, a converted file, generated
+  code.
+- **In the system's temporary folder**, in a portable build too, while a job needs a
+  file: the page the Reader is printing, the battery report in the Lab, and the
+  working folder of the chess engine and of the converter of DWG drawings, with a
+  copy of the drawing. Each is deleted when the job ends, but can stay behind after a
+  crash.
+
+A notification is handed to your operating system with its text, such as the title of
+a task or an event.
 
 ## What leaves the machine
 
@@ -82,9 +115,11 @@ The check itself is a single `GET` of
 `https://api.github.com/repos/lukastojiljkovic/Nexus/releases/latest` with the
 two headers GitHub's API asks for (`Accept: application/vnd.github+json` and
 `X-GitHub-Api-Version: 2022-11-28`). As with any HTTP request, GitHub also sees
-the device's IP address and the user agent the request went out with. **Nothing
-about your notes, your files or your settings is in that request or in any
-other.** The automatic check runs at most once a day, and a check downloads the
+the device's IP address, and Chromium adds the user agent, which names Nexus, its
+version and your operating system, and the language of your system. A cookie that a
+host sets is kept in memory, goes back to it with a later request, and is gone when
+Nexus closes. **Nothing about your notes, your files or your settings in Nexus is in that
+request.** The automatic check runs at most once a day, and a check downloads the
 release description and nothing else — an installer is fetched only after you
 press Install.
 
@@ -106,7 +141,7 @@ catalogue, when the card of the content packs opens in Settings or the assistant
 looks up a pack, and the list of map builds with the parts of the newest one that
 give a region's size, when the card of that region opens on the map. A search for a model sends the words you typed to
 Hugging Face; the catalogues and downloads send nothing about you beyond
-what any HTTP request carries — your IP address and the user agent. Packs,
+your IP address, the user agent and the language of your system. Packs,
 libraries and models are checked against a signature or a checksum; a map region
 that is cut from a build has no published checksum and is checked by size.
 
@@ -177,8 +212,12 @@ boundary, not an inconvenience to be removed later.
 ## Retention and deletion
 
 - **Deleting a local account** from the application erases that account's
-  directory — its database, its attachment store and its key chain — after
-  offering an export. It is immediate, and there is no grace period and no undo.
+  directory, with its database, its attachments and its key chain. It is immediate,
+  and there is no grace period and no undo; the dialog reminds you to export first.
+  A file that another program holds open is erased at the next start.
+- **Outside the account's directory** two things stay after an account or a profile is
+  deleted: the lists and settings of its profiles in Chromium's storage, and the
+  Reader's search index of the packs in `reader-cache/`.
 - **Deleting a note, a task or another record** takes it off its page and out of
   the search. Most kinds of record are only marked as deleted: the row stays in
   your encrypted database until the profile or the account is deleted or a
