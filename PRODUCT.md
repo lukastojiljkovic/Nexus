@@ -39,13 +39,13 @@ Three commitments distinguish it from the tools it replaces:
 
 - Everything works with the network off, and nothing needs a server or an
   online account.
-- Privacy is structural. Private notes are encrypted under their own credential,
+- Privacy is structural. Private notes are encrypted under a key of their own,
   the app cannot reach the network unless the user turns on update checks or
   downloads (and then reaches only the hosts compiled into the app), and that
   limit is enforced by a CI gate
   rather than promised in copy.
-- The full data set can always be exported, so the product never holds the
-  user's data hostage.
+- The data can always be exported (private notes with a password, while Private is
+  unlocked), so the product never holds the user's data hostage.
 
 ## Operating Context
 
@@ -137,8 +137,8 @@ states plans without dates, and nothing here should claim otherwise.
 
 1. **Offline, forever.** Every feature works with no internet, and nothing needs
    a server.
-2. **Privacy as architecture.** Private notes are encrypted under their own
-   credential, the app cannot reach the network unless the user turns on update
+2. **Privacy as architecture.** Private notes are encrypted under a key
+   of their own, the app cannot reach the network unless the user turns on update
    checks or downloads, and the guarantees are enforced by checks rather than stated only in
    prose.
 3. **Modular from the first screen.** Every module is available immediately; a

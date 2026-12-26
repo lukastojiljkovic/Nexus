@@ -51,7 +51,7 @@ make one in the default mode.
 **2. Your privacy is built in, not promised.**
 Private notes are locked so securely that **not even the people who make Nexus could
 read them**. This isn't a policy on a website — it's how the app is built. And you
-can always export **all** of your data and take it with you. Nexus never holds your
+can always export your data and take it with you. Nexus never holds your
 information hostage.
 
 **3. You see everything, then make it yours.**
@@ -131,8 +131,11 @@ grouped the way the sidebar groups them.
 ### Life
 
 - **Private notes** — a vault whose contents are encrypted so that nobody but you —
-  not even us — can read them. It has a key of its own, which its password or the
-  code of your account's Recovery Kit opens. If both are lost, nobody can recover the notes.
+  not even us — can read them. It has a key of its own. A password of its own
+  or your account passcode, whichever you chose, opens it. The code of your account's
+  Recovery Kit opens it too, if the notes have a recovery code. Once the data folder
+  is on another computer or in another system account, or the system was reinstalled,
+  only the code does. If you lose every way in, nobody can recover the notes.
 - **Finance** — accounts, transactions, categories, budgets and subscriptions,
   including pausing one. Each currency is tracked **separately** and never
   converted, because a rate the app can't verify would silently misstate money.
@@ -206,9 +209,12 @@ grouped the way the sidebar groups them.
   scheduled encrypted backups, the network modes and the third-party notices.
 
 **Across all of it.** One search box that finds anything anywhere. Reminders you can
-snooze. Undo on deletes. And a full export of **everything** into a single sealed
+snooze. Undo on deletes. And an export of a whole profile into a single
 archive you can carry away or restore — including someone else's archive merged into
-yours.
+yours. Private notes go along only when the archive has a password and Private is
+unlocked, and only a restore brings them back. The
+[backup page of the guide](../apps/desktop/src/main/assistant/manual/en/backup.md)
+lists what no archive carries.
 
 **Content packs** are signed packages you install from a file, a USB stick or the
 app's download screen, with the network mode switched on. Each one carries its own

@@ -37,7 +37,9 @@ Add new terms alphabetically as modules are written.
 - **Quick capture inbox** — the single global capture target (hotkey/share);
   items are triaged into modules later.
 - **Recovery Kit** — user-held file/printout with the account's recovery
-  code; it also opens the key of the private notes and is their only recovery path.
+  code. It also opens the key of the private notes, if they have a recovery code;
+  once the data folder is on another computer or in another system account, nothing
+  else does.
 - **Reference-only data** — informational data (e.g. nutrition values) with
   an explicit disclaimer and a "report incorrect data" action.
 - **Saved meal** — user-defined composition of food entries logged with one

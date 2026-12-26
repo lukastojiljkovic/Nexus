@@ -101,10 +101,10 @@ matched exactly, over `https`:
 - `build-metadata.protomaps.dev` and `build.protomaps.com` — the list of map
   builds, and the parts of one build a map region is cut from.
 
-No content is downloaded until you ask for it. Two things are read when you open
-their place: the catalogue, by the card of the content packs in Settings, and the
-list of map builds with the parts of the newest one that give a region's size, by the
-card of that region on the map. A search for a model sends the words you typed to
+No content is downloaded until you ask for it. Two lists are read before that: the
+catalogue, when the card of the content packs opens in Settings or the assistant
+looks up a pack, and the list of map builds with the parts of the newest one that
+give a region's size, when the card of that region opens on the map. A search for a model sends the words you typed to
 Hugging Face; the catalogues and downloads send nothing about you beyond
 what any HTTP request carries — your IP address and the user agent. Packs,
 libraries and models are checked against a signature or a checksum; a map region
@@ -150,7 +150,8 @@ mode — "I could not tell" and "it is off" are the same outcome.
 
 **Offline + update checks.** Only the update check described above.
 
-**Downloads.** The update check, and the downloads you start yourself.
+**Downloads.** The update check, the downloads you start yourself, and the two lists
+described above.
 
 You can change the mode at any time in **Settings → Privacy → Network and
 updates**. The change takes effect after a restart, because the network boundary
@@ -164,9 +165,10 @@ boundary, not an inconvenience to be removed later.
   which case the archive is sealed under a key derived from it (Argon2id). If
   you leave the passphrase empty, the archive is a plain file — that is a
   deliberate, confirmed choice, and the copy is then no better protected than
-  the folder you put it in.
-- **A scheduled backup** copies the same archive to a folder you choose, and it
-  is always encrypted: a schedule cannot ask for confirmation, so this surface
+  the folder you put it in. Private notes are in the archive only when it has a
+  passphrase and Private is unlocked during the export.
+- **A scheduled backup** copies the same archive, without the private notes, to a
+  folder you choose, and it is always encrypted: a schedule cannot ask for confirmation, so this surface
   has no plaintext branch at all. The passphrase is stored wrapped under your
   data key and is only readable while the application is unlocked.
 - **Neither form is sent anywhere.** Both are written to a location you named,

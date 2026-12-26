@@ -96,7 +96,8 @@ tools.
 ### 3.3 Accounts & privacy
 - **Plain.** You can use Nexus with a fully **local account** — no
   server ever involved. Private notes are locked so thoroughly that **not even we
-  could read them**. You can always export **all** of your data.
+  could read them**. You can always export your data; private notes only with a
+  password, while Private is unlocked.
 - **Technical.** Local accounts wrap one random data key with the OS vault when
   available, or an owner-only local guard when not. An account passcode is
   optional; Private
@@ -171,7 +172,7 @@ describes the intended product in full.
   server at all, protected by a passcode or explicit device-convenience mode.
   *Technical:* local accounts are **built** (optional passcode wrap plus a system
   vault or owner-only guard, and a Recovery Kit), and they are the shipped account
-  type. Private notes retain their own mandatory credential. The cloud account
+  type. Private notes are always unlocked separately. The cloud account
   (Supabase auth, MFA through aal2-restrictive RLS) is
   built on the server side and **parked** with the rest of the cloud phase (§2):
   the master sync key it mints is wrapped twice so that nothing about local
@@ -192,7 +193,7 @@ describes the intended product in full.
   documents (Yjs) with markdown in/out, a derived plaintext column for search,
   version history, templates, and links with backlinks.
 - **Private Notes (PRIV) — Must (privacy flagship).** *Plain:* a vault of notes only
-  you can ever read. *Technical:* zero-knowledge encryption, local-first ([ADR-057](architecture/adr/057-private-notes-local.md)); the code of the account's Recovery Kit opens the vault's key too.
+  you can ever read. *Technical:* zero-knowledge encryption, local-first ([ADR-057](architecture/adr/057-private-notes-local.md)); a password of its own or the account passcode opens the vault's key; the code of the account's Recovery Kit opens it too, if the vault has a recovery code, and once the data folder is on another computer or in another system account, only the code does.
 - **Infinite Canvas (CANV) — Should.** *Plain:* a Milanote-style boundless board
   where notes become cards you arrange spatially, with links drawn as arrows —
   and it works offline (the market gap). *Technical:* **Excalidraw, used as a canvas
@@ -206,8 +207,8 @@ describes the intended product in full.
   documents, images, media, archives — right inside Nexus. *Technical:* per-format
   tiered viewers (PDF.js, Office previews labelled approximate, Chromium-native
   media, safe archive listing), all sandboxed per the security baseline.
-- **Import / Export (IMEX) — Must.** *Plain:* bring data in and take **all** of it
-  out at any time — a permanent guarantee. *Technical:* a `.nexus.zip` archive
+- **Import / Export (IMEX) — Must.** *Plain:* bring data in and take it out at any time
+  — a permanent guarantee; private notes leave only with a password, while Private is unlocked. *Technical:* a `.nexus.zip` archive
   (versioned manifest, NDJSON + human-readable Markdown/CSV/Yjs mirrors); per-module
   import/export contract; LLM-assisted import later.
 
