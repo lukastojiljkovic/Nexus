@@ -38,8 +38,8 @@ Add new terms alphabetically as modules are written.
   items are triaged into modules later.
 - **Recovery Kit** — user-held file/printout with the account's recovery
   code. It also opens the key of the private notes, if they have a recovery code;
-  once the data folder is on another computer or in another system account, nothing
-  else does.
+  after the data folder moves to another computer or system account, it can be the
+  only way in until it has been used there once.
 - **Reference-only data** — informational data (e.g. nutrition values) with
   an explicit disclaimer and a "report incorrect data" action.
 - **Saved meal** — user-defined composition of food entries logged with one

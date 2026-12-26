@@ -14,9 +14,9 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   content is downloaded until you ask for it.
 - **The website and the documents say what opens the private notes.** They have a key
   of their own. A password of their own or the account passcode opens it. The code of
-  the account's Recovery Kit opens it too, if the notes have a recovery code, and once
-  the data folder is on another computer or in another system account, only the code
-  does. There is no second kit.
+  the account's Recovery Kit opens it too, if the notes have a recovery code. After
+  the data folder moves to another computer or system account, the old password can be
+  refused until the code has opened them once. There is no second kit.
 - **The website and the documents say what an archive leaves out.** Private notes go
   along only when the archive has a password and Private is unlocked, and only a
   restore brings them back. A scheduled backup never carries them.

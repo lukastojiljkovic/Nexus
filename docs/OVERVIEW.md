@@ -133,9 +133,9 @@ grouped the way the sidebar groups them.
 - **Private notes** — a vault whose contents are encrypted so that nobody but you —
   not even us — can read them. It has a key of its own. A password of its own
   or your account passcode, whichever you chose, opens it. The code of your account's
-  Recovery Kit opens it too, if the notes have a recovery code. Once the data folder
-  is on another computer or in another system account, or the system was reinstalled,
-  only the code does. If you lose every way in, nobody can recover the notes.
+  Recovery Kit opens it too, if the notes have a recovery code. After the data folder
+  moves to another computer or system account, or the system is reinstalled, the old
+  password can be refused until the code has opened the notes once. If you lose every way in, nobody can recover the notes.
 - **Finance** — accounts, transactions, categories, budgets and subscriptions,
   including pausing one. Each currency is tracked **separately** and never
   converted, because a rate the app can't verify would silently misstate money.
