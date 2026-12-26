@@ -8,6 +8,11 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **The privacy and security pages name every file Nexus writes and how it is
+  protected**: also what is kept outside the encrypted database, what an account
+  without a passcode, a remembered unlock and a system without a key store change,
+  what stays after an account or a profile is deleted, and the language of the system
+  and the cookies that go with a request.
 - **The privacy page says what deleting a record does.** Most deleted records stay in
   the encrypted database, marked as deleted, until the profile or the account is
   deleted or a restore replaces the profile. The page said that they are removed.
@@ -19,7 +24,8 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   of their own. A password of their own or the account passcode opens it. The code of
   the account's Recovery Kit opens it too, if the notes have a recovery code. After
   the data folder moves to another computer or system account, the old password can be
-  refused until the code has opened them once. There is no second kit.
+  refused until the code has opened them once, and notes without a recovery code may
+  then not open at all: export them before the move. There is no second kit.
 - **The website and the documents say what an archive leaves out.** Private notes go
   along only when the archive has a password and Private is unlocked, and only a
   restore brings them back. A scheduled backup never carries them.
