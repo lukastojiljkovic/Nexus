@@ -123,8 +123,8 @@ hosts the content you choose to fetch is served from, matched exactly over
   and the byte ranges of one build a map region is cut from.
 
 No content is downloaded until you ask for it. The catalogue of the content packs
-and the size of a map region are read when the card that shows them opens. The
-assistant's web search is a separate switch on top of a connected mode, off until
+and the size of a map region are read when the card that shows them opens, and the
+catalogue also when the assistant looks up a pack. The assistant's web search is a separate switch on top of a connected mode, off until
 you turn it on, and it asks before every request.
 
 ### Update verification

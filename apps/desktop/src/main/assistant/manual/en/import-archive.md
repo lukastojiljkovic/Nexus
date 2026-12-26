@@ -14,6 +14,6 @@ How to import:
 4. If the archive carries records the profile already has, you choose between skipping them and importing anyway ("Import anyway").
 5. Click "Import". An import can be undone with one click, but only until you lock or close the app.
 
-Limits: the archive carries only what that version of Nexus knows — an unknown module or a newer record is refused with an explanation. A damaged archive, or one whose checksum does not match, is refused whole. Private notes from the archive come in only while the section is unlocked.
+Limits: the archive carries only what that version of Nexus knows — an unknown module or a newer record is refused with an explanation. A damaged archive, or one whose checksum does not match, is refused whole. Private notes from the archive are never imported; only a restore brings them back.
 
 Related: restore, settings-data

@@ -9,11 +9,17 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - **The privacy and security pages name what is read when a card opens**, in the
-  Downloads mode: the catalogue of the content packs, and the list of map builds with
-  the size of a region. No content is downloaded until you ask for it.
-- **The website and the documents say which code opens the private notes.** They have
-  a key of their own, and their password or the code of the account's Recovery Kit
-  opens it. There is no second kit.
+  Downloads mode: the catalogue of the content packs, which the assistant also reads
+  when it looks up a pack, and the list of map builds with the size of a region. No
+  content is downloaded until you ask for it.
+- **The website and the documents say what opens the private notes.** They have a key
+  of their own. A password of their own or the account passcode opens it. The code of
+  the account's Recovery Kit opens it too, if the notes have a recovery code. After
+  the data folder moves to another computer or system account, the old password can be
+  refused until the code has opened them once. There is no second kit.
+- **The website and the documents say what an archive leaves out.** Private notes go
+  along only when the archive has a password and Private is unlocked, and only a
+  restore brings them back. A scheduled backup never carries them.
 
 ## [3.0.1] - 2026-12-24
 

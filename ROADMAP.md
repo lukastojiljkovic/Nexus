@@ -44,8 +44,9 @@ is open. It is the one item that depends on something outside the repository.
 Nexus stays an offline application. A sync engine, its cryptography, a server
 schema and a browser build of the interface were built and tested earlier; they
 stay in the repository, hidden in the app, and no work on them is planned. Moving
-to another computer is an export: one archive, protected with a password if you
-like, imported on the other machine.
+to another computer is an export: one archive for each profile, protected with a
+password if you like, restored on the other machine. Private notes go along only
+with a password, and while Private is unlocked during the export and the restore.
 
 ## Later — the wider catalogue
 

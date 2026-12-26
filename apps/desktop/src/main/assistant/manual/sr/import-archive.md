@@ -14,6 +14,6 @@ Kako se uvozi:
 4. Ako arhiva nosi zapise koje profil već ima, biraš između „Preskoči“ i „Uvezi svejedno“.
 5. Klikni „Uvezi“. Uvoz možeš opozvati jednim klikom, ali samo dok ne zaključaš ili ne zatvoriš aplikaciju.
 
-Ograničenja: arhiva nosi samo ono što ta verzija Nexusa poznaje — nepoznat modul ili noviji zapis se odbija uz objašnjenje. Ako je arhiva oštećena ili joj kontrolni zbir ne odgovara, uvoz se odbija u celini. Privatne beleške iz arhive ulaze samo ako je sekcija otključana.
+Ograničenja: arhiva nosi samo ono što ta verzija Nexusa poznaje — nepoznat modul ili noviji zapis se odbija uz objašnjenje. Ako je arhiva oštećena ili joj kontrolni zbir ne odgovara, uvoz se odbija u celini. Privatne beleške iz arhive se nikada ne uvoze; donosi ih samo vraćanje iz arhive.
 
 Povezano: restore, settings-data
