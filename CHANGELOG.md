@@ -8,6 +8,9 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **The privacy page says what deleting a record does.** Most deleted records stay in
+  the encrypted database, marked as deleted, until the profile or the account is
+  deleted or a restore replaces the profile. The page said that they are removed.
 - **The privacy and security pages name what is read when a card opens**, in the
   Downloads mode: the catalogue of the content packs, which the assistant also reads
   when it looks up a pack, and the list of map builds with the size of a region. No
